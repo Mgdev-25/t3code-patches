@@ -770,11 +770,11 @@ index 0000000000..f7f8c39c6e
 +  screen.unmount();
 +});
 diff --git a/apps/mobile/vite.config.ts b/apps/mobile/vite.config.ts
-index 8ace8a6ec1..ac2b5eed63 100644
+index 5bf7ebe080..d58bff1ede 100644
 --- a/apps/mobile/vite.config.ts
 +++ b/apps/mobile/vite.config.ts
-@@ -46,6 +46,7 @@ const reactTests = [
-   "src/components/ui/FilePreviewSession.test.tsx",
+@@ -47,6 +47,7 @@ const reactTests = [
+   "src/components/ComposerContextSheet.test.tsx",
    "src/features/threads/UsageLimitRecoveryCard.test.tsx",
    "src/features/threads/PendingUserInputCard.test.tsx",
 +  "src/features/threads/QuestionAttachments.voice.test.tsx",
