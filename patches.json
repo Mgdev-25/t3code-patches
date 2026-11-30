@@ -32,14 +32,6 @@
       "file": "patches/upstream/pr-40244.patch",
       "title": "Antigravity quota auto-resume",
       "summary": "Reads Antigravity quota reset times so rate-limited threads resume automatically."
-    },
-    {
-      "pr": 40547,
-      "head": "a63f44ffae84c69f10fb8a68c9ca5524b735f44f",
-      "bug": 1630,
-      "file": "patches/upstream/pr-40547.patch",
-      "title": "Antigravity question forms",
-      "summary": "Folds single- and multi-select Antigravity ask_question choices with their Other field and orders them numerically."
     }
   ],
   "own": [
