@@ -10,14 +10,6 @@
       "summary": "Shows Muse Code subscription usage in Usage and Limits."
     },
     {
-      "pr": 36186,
-      "head": "ac701d674ae393df510e68220291efc89fffcb6f",
-      "bug": 1409,
-      "file": "patches/upstream/pr-36186.patch",
-      "title": "Remote dictation language",
-      "summary": "Sends the selected language for remote phone dictation."
-    },
-    {
       "pr": 39799,
       "head": "da4e902702f1b6e874440b7dcc0cf812518e2354",
       "bug": 1578,
@@ -43,6 +35,15 @@
       "summary": "Opens the chat of a tapped notification after the phone app was closed.",
       "check": "Kill the app from Recents, tap a T3 notice: the app opens the chat of the notice, not the last chat. Steps: own-patches/1407-notice-link/report.md of Shell issue 1411.",
       "dropWhen": "The upstream MainActivity of the tag already calls setIntent(intent) in onNewIntent."
+    },
+    {
+      "id": "1409-remote-dictation-language",
+      "bug": 1409,
+      "file": "patches/own/1409-remote-dictation-language.patch",
+      "title": "Remote dictation language",
+      "summary": "Sends the selected language for remote phone dictation.",
+      "check": "Run vp test run src/features/voice-input/voiceDestination.test.ts src/lib/storage.test.ts in apps/mobile to verify speechLanguage storage and remote/cloud PCM request options. Manual check: open Settings -> Voice on the preview app and confirm the Transcription language picker lists supported languages for remote and cloud dictation and saves the choice. Moved from closed upstream PR 36186 on 2026-12-01 per Morgan's decision.",
+      "dropWhen": "Upstream apps/mobile persists speechLanguage in mobile preferences, shows a Transcription language picker for remote and cloud dictation, and sends speechLanguage instead of hardcoded auto in voiceDestination.ts."
     },
     {
       "id": "1409-server-voice-settings",

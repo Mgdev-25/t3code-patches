@@ -1,16 +1,17 @@
 diff --git a/apps/mobile/src/features/issues/IssueCommentComposer.tsx b/apps/mobile/src/features/issues/IssueCommentComposer.tsx
-index b6e31687f8..ab5f57a4ac 100644
+index 9891c7d289..64719df763 100644
 --- a/apps/mobile/src/features/issues/IssueCommentComposer.tsx
 +++ b/apps/mobile/src/features/issues/IssueCommentComposer.tsx
-@@ -1,6 +1,6 @@
- import type { IssueCommentAudience } from "@t3tools/contracts";
+@@ -7,7 +7,7 @@ import {
+ } from "@t3tools/client-runtime/state/issues";
+ import type { EnvironmentId, IssueCommentAudience } from "@t3tools/contracts";
  import { useGT } from "gt-react-native";
--import { useRef, useState } from "react";
-+import { useEffect, useRef, useState } from "react";
+-import { useContext, useRef, useState } from "react";
++import { useContext, useEffect, useRef, useState } from "react";
  import { Platform, View } from "react-native";
  import Animated from "react-native-reanimated";
  
-@@ -76,6 +76,7 @@ export function IssueCommentComposer(props: {
+@@ -79,6 +79,7 @@ export function IssueCommentComposer(props: {
    const textStyle = useComposerTextStyle(bodyText);
    const chrome = useComposerChrome();
    const [focused, setFocused] = useState(false);
@@ -18,12 +19,12 @@ index b6e31687f8..ab5f57a4ac 100644
    // Animate only while typing, as the thread composer does; a restored draft lands in place.
    const compactEditor = useCompactComposerEditor(bodyText, draft, Platform.OS === "ios" && focused);
    const [contentHeight, setContentHeight] = useState(0);
-@@ -86,13 +87,26 @@ export function IssueCommentComposer(props: {
+@@ -89,13 +90,26 @@ export function IssueCommentComposer(props: {
    const voiceInput = useVoiceInputController({
      ownerKey: props.ownerKey,
      label: props.label,
--    readDraftMessage: () => latestDraft.current,
-+    readDraftMessage: () => (mounted.current ? latestDraft.current : null),
+-    readDraftMessage: () => registry.get(draftAtom).body,
++    readDraftMessage: () => (mounted.current ? registry.get(draftAtom).body : null),
      selection,
      disabled: props.blocked !== null,
      hidden: props.blocked !== null,
@@ -34,9 +35,9 @@ index b6e31687f8..ab5f57a4ac 100644
      onChangeSelection: setSelection,
    });
 +  const cancelVoiceOnUnmount = useRef(voiceInput.cancel);
-+  // oxlint-disable-next-line react/refs -- Unmount must cancel any in-flight or saved recording for this local-state comment draft.
++  // oxlint-disable-next-line react/refs -- Unmount must cancel any in-flight or saved recording for this comment composer.
 +  cancelVoiceOnUnmount.current = voiceInput.cancel;
-+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount and cancels any active or saved recording when this local comment box unmounts
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount and cancels any active or saved recording when this comment box unmounts
 +  useEffect(() => {
 +    mounted.current = true;
 +    return () => {
@@ -47,19 +48,17 @@ index b6e31687f8..ab5f57a4ac 100644
    const voicePresentation = resolveVoiceComposerPresentation(
      voiceInput.state,
      voiceInput.elapsedSeconds,
-@@ -107,7 +121,10 @@ export function IssueCommentComposer(props: {
-     const submitted = latestDraft.current;
-     if (submitted.trim().length === 0) return;
-     const sent = await props.onSubmit(submitted, props.audiences ? audience : undefined);
--    if (sent && latestDraft.current === submitted) changeDraft("");
-+    if (sent && latestDraft.current === submitted) {
-+      changeDraft("");
-+      voiceInput.cancel();
-+    }
+@@ -110,7 +124,9 @@ export function IssueCommentComposer(props: {
+     const pending = beginIssueCommentPost(registry, draftAtom);
+     if (pending === null) return;
+     const sent = await props.onSubmit(pending.body, props.audiences ? pending.audience : undefined);
++    const cleared = sent && registry.get(draftAtom) === pending;
+     finishIssueCommentPost(registry, draftAtom, pending, sent);
++    if (cleared) voiceInput.cancel();
    };
    const send = () => {
      if (!canSend || sending.current) return Promise.resolve();
-@@ -245,6 +262,9 @@ export function IssueCommentComposer(props: {
+@@ -248,6 +264,9 @@ export function IssueCommentComposer(props: {
              <>
                <ComposerDictationError
                  error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
@@ -70,10 +69,10 @@ index b6e31687f8..ab5f57a4ac 100644
                />
                {props.audiences ? (
 diff --git a/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
-index a4d5c5e694..08a0b3669b 100644
+index 0fe22d3202..b312011f5d 100644
 --- a/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
 +++ b/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
-@@ -558,7 +558,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
+@@ -559,7 +559,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
    const insets = useSafeAreaInsets();
    // Set once the save lands, so the removal guard lets the editor close.
    const saved = useRef(false);
@@ -82,7 +81,7 @@ index a4d5c5e694..08a0b3669b 100644
    const prompt = editor?.draft.prompt ?? "";
    const [selectionState, setSelectionState] = useState<{
      readonly ownerKey: string | null;
-@@ -583,14 +583,10 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
+@@ -584,14 +584,10 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
      ownerKey,
      label: editor?.draft.title.trim() || title,
      selection,
@@ -99,7 +98,7 @@ index a4d5c5e694..08a0b3669b 100644
      },
      disabled: saving,
    });
-@@ -610,7 +606,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
+@@ -611,7 +607,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
          text: gt("Discard changes"),
          style: "destructive",
          onPress: () => {
@@ -519,10 +518,10 @@ index b8455f17c6..50dd1c2b14 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/threads/ThreadComposer.tsx b/apps/mobile/src/features/threads/ThreadComposer.tsx
-index 2d108bde51..66936ec592 100644
+index 0965902fd3..563852ad98 100644
 --- a/apps/mobile/src/features/threads/ThreadComposer.tsx
 +++ b/apps/mobile/src/features/threads/ThreadComposer.tsx
-@@ -808,6 +808,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+@@ -826,6 +826,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
          >
            <ComposerDictationError
              error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
@@ -1652,7 +1651,7 @@ index 0000000000..fa1c525485
 +  });
 +}
 diff --git a/apps/mobile/src/state/use-composer-drafts.ts b/apps/mobile/src/state/use-composer-drafts.ts
-index 8bf91eaf92..feb5baeb46 100644
+index 6b5deca1ab..2758ccc385 100644
 --- a/apps/mobile/src/state/use-composer-drafts.ts
 +++ b/apps/mobile/src/state/use-composer-drafts.ts
 @@ -57,6 +57,7 @@ import {
@@ -1671,7 +1670,7 @@ index 8bf91eaf92..feb5baeb46 100644
  }
  
  /**
-@@ -2126,10 +2128,14 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
+@@ -2143,10 +2145,14 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
      .flatMap(([, draft]) => draft.attachments);
    // Keys with no stored draft yet (an empty thread composer) can still have a pick running.
    const environmentPrefix = `${environmentId}:`;
