@@ -1,5 +1,5 @@
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx
-index 8dcfb78747..98452ab05a 100644
+index 8dcfb787..98452ab0 100644
 --- a/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx
 @@ -9,6 +9,9 @@ import type { PendingUserInput } from "../../lib/threadActivity";
@@ -167,7 +167,7 @@ index 8dcfb78747..98452ab05a 100644
 +  harness.voice = { isBusy: false, ownerKey: null };
 +});
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
-index 34d44a3098..0fed085b3f 100644
+index b6bdf25f..704e2c63 100644
 --- a/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 @@ -37,6 +37,8 @@ import {
@@ -218,7 +218,7 @@ index 34d44a3098..0fed085b3f 100644
                    onChangeText={(value) =>
                      props.onChangeCustomAnswer(props.pendingUserInput.requestId, question.id, value)
 @@ -383,7 +402,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
-         label={gt("Submit answers")}
+         label={gt`Submit answers`}
          fullWidth
          tone={props.answers ? "primary" : "secondary"}
 -        disabled={!props.canOperateThread || responseDisabled || props.answers === null}
@@ -229,7 +229,7 @@ index 34d44a3098..0fed085b3f 100644
        />
        {props.pendingUserInput.dismissible ? (
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.tsx b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-index 176f23773a..c3d59c7cae 100644
+index 067e6ffa..b9b0f976 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.tsx
 @@ -8,7 +8,7 @@ import { useNativePaste } from "../../lib/useNativePaste";
@@ -344,7 +344,7 @@ index 176f23773a..c3d59c7cae 100644
    }, [props.value]);
    const append = (
      key: string,
-@@ -192,29 +262,80 @@ export function QuestionAttachments(props: {
+@@ -189,29 +259,80 @@ export function QuestionAttachments(props: {
        />
        <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
        <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
@@ -367,7 +367,7 @@ index 176f23773a..c3d59c7cae 100644
 -            focusedRef.current = false;
 -            onInputFocusChange?.(false);
 -          }}
--          placeholder={gt("Or type a custom answer")}
+-          placeholder={gt`Or type a custom answer`}
 -          className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
 -        />
 -      </TextInputWrapper>
@@ -397,7 +397,7 @@ index 176f23773a..c3d59c7cae 100644
 +                focusedRef.current = false;
 +                onInputFocusChange?.(false);
 +              }}
-+              placeholder={gt("Or type a custom answer")}
++              placeholder={gt`Or type a custom answer`}
 +              className="min-h-[52px] rounded-none border-0 bg-transparent px-3.5 py-3 font-sans text-base text-foreground"
 +            />
 +          </TextInputWrapper>
@@ -450,7 +450,7 @@ index 176f23773a..c3d59c7cae 100644
  }
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 new file mode 100644
-index 0000000000..f7f8c39c6e
+index 00000000..f7f8c39c
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 @@ -0,0 +1,315 @@
@@ -770,10 +770,10 @@ index 0000000000..f7f8c39c6e
 +  screen.unmount();
 +});
 diff --git a/apps/mobile/vite.config.ts b/apps/mobile/vite.config.ts
-index 5bf7ebe080..d58bff1ede 100644
+index e2c5e68d..0ad17759 100644
 --- a/apps/mobile/vite.config.ts
 +++ b/apps/mobile/vite.config.ts
-@@ -47,6 +47,7 @@ const reactTests = [
+@@ -49,6 +49,7 @@ const reactTests = [
    "src/components/ComposerContextSheet.test.tsx",
    "src/features/threads/UsageLimitRecoveryCard.test.tsx",
    "src/features/threads/PendingUserInputCard.test.tsx",
