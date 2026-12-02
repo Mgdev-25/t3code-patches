@@ -1,10 +1,10 @@
 diff --git a/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
-index 6e18e214..a409813f 100644
+index 7b69bb1c..f5e30fa6 100644
 --- a/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
 +++ b/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
 @@ -1,9 +1,10 @@
--import { msg, useGT, useMessages } from "gt-react-native";
-+import { msg, useGT, useLocale, useMessages } from "gt-react-native";
+-import { msg, useGT, useMessages, type Msg } from "gt-react-native";
++import { msg, useGT, useLocale, useMessages, type Msg } from "gt-react-native";
  import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
  import { useAtomSet, useAtomValue } from "@effect/atom-react";
  import { AsyncResult } from "effect/reactivity";
@@ -34,7 +34,7 @@ index 6e18e214..a409813f 100644
  import { CloudVoiceChoice } from "./CloudVoiceSection";
  import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
  import type { EnvironmentId } from "@t3tools/contracts";
-@@ -219,6 +222,69 @@ function EnvironmentMethodSection({
+@@ -216,6 +219,69 @@ function EnvironmentMethodSection({
    );
  }
  
@@ -104,7 +104,7 @@ index 6e18e214..a409813f 100644
  export function SettingsVoiceRouteScreen() {
    const gt = useGT();
    const m = useMessages();
-@@ -340,6 +406,9 @@ export function SettingsVoiceRouteScreen() {
+@@ -337,6 +403,9 @@ export function SettingsVoiceRouteScreen() {
              }
            />
          ) : null}
@@ -115,10 +115,10 @@ index 6e18e214..a409813f 100644
            <Text className="px-2 text-sm text-foreground-muted">{m(UNAVAILABLE_EXPLANATION)}</Text>
          ) : null}
 diff --git a/apps/mobile/src/features/settings/VoiceModelSection.tsx b/apps/mobile/src/features/settings/VoiceModelSection.tsx
-index ea5dd905..89585fc0 100644
+index c604a440..28613f43 100644
 --- a/apps/mobile/src/features/settings/VoiceModelSection.tsx
 +++ b/apps/mobile/src/features/settings/VoiceModelSection.tsx
-@@ -122,7 +122,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
+@@ -119,7 +119,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
  export type VoiceModels = ReturnType<typeof useVoiceModels>;
  
  const languageNames = new Map<string, Intl.DisplayNames>();
@@ -315,10 +315,10 @@ index 726eea9e..d737cfa1 100644
      mocks.setDatabaseFailures(true, true);
      await mocks.setItemAsync("t3code.preferences", JSON.stringify({ baseFontSize: 17 }));
 diff --git a/apps/mobile/src/persistence/mobile-preferences.ts b/apps/mobile/src/persistence/mobile-preferences.ts
-index 98ee4cf3..42db020f 100644
+index b94622e4..bd506fbe 100644
 --- a/apps/mobile/src/persistence/mobile-preferences.ts
 +++ b/apps/mobile/src/persistence/mobile-preferences.ts
-@@ -17,6 +17,7 @@ import {
+@@ -21,6 +21,7 @@ import {
    type ProviderInstanceId,
    PullRequestMergeMethod,
    type SidebarProjectGroupingMode,
@@ -326,7 +326,7 @@ index 98ee4cf3..42db020f 100644
  } from "@t3tools/contracts";
  import { ToolCallVisibility } from "@t3tools/contracts/settings";
  import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
-@@ -31,6 +32,7 @@ import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-sto
+@@ -36,6 +37,7 @@ import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-sto
  const PREFERENCES_KEY = "t3code.preferences";
  const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
  const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -334,7 +334,7 @@ index 98ee4cf3..42db020f 100644
  
  export const PullRequestListControls = Schema.Struct({
    state: PullRequestListState,
-@@ -168,6 +170,7 @@ export interface Preferences {
+@@ -178,6 +180,7 @@ export interface Preferences {
    readonly followUpBehavior?: FollowUpBehavior;
    /** The client `language` setting: a locale code or "system". Unset means English. */
    readonly language?: string;
@@ -342,7 +342,7 @@ index 98ee4cf3..42db020f 100644
    readonly microphones?: ReadonlyArray<MicrophoneEntry>;
    readonly projectGroupingEnabled?: boolean;
    readonly projectGroupingMode?: SidebarProjectGroupingMode;
-@@ -262,6 +265,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+@@ -278,6 +281,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
      composerEnterBehavior?: ComposerEnterBehavior;
      followUpBehavior?: FollowUpBehavior;
      language?: string;
@@ -350,7 +350,7 @@ index 98ee4cf3..42db020f 100644
      microphones?: ReadonlyArray<MicrophoneEntry>;
      projectGroupingEnabled?: boolean;
      projectGroupingMode?: SidebarProjectGroupingMode;
-@@ -391,6 +395,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+@@ -420,6 +424,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
      preferences.followUpBehavior = parsed.followUpBehavior;
    }
    if (typeof parsed.language === "string") preferences.language = parsed.language;

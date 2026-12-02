@@ -1,75 +1,68 @@
 diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
-index 031dee19..0877fc2d 100644
+index 30318456..9826626a 100644
 --- a/packages/provider-core/src/server/managedProvider.ts
 +++ b/packages/provider-core/src/server/managedProvider.ts
-@@ -29,6 +29,7 @@ interface ProviderSnapshotState {
+@@ -32,6 +32,7 @@ interface ProviderSnapshotState {
    readonly enrichmentGeneration: number;
    // null preserves an explicitly cleared plan across probes and enrichment.
    readonly usageAuthLabel: string | null | undefined;
 +  readonly usageAccountIdentity: string | undefined;
    readonly checked: boolean;
- }
- 
-@@ -105,6 +106,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+   // False while an explicit refresh holds publication for its one-shot enrichment.
+   readonly published: boolean;
+@@ -146,6 +147,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
      snapshot: initialSnapshot,
      enrichmentGeneration: 0,
      usageAuthLabel: undefined,
 +    usageAccountIdentity: undefined,
      checked: false,
+     published: true,
    });
-   const settingsRef = yield* Ref.make(initialSettings);
-@@ -229,9 +231,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
-         // Some account logins identify the account by display label instead of email.
-         const identity = (auth: ServerProvider["auth"]) =>
-           auth.email?.toLowerCase() ?? (auth.type === "accountLogin" ? auth.label : undefined);
-+        const previousIdentity = identity(previous) ?? state.usageAccountIdentity;
-+        const probedIdentity = identity(probedSnapshot.auth);
-+        const clearedAuth =
-+          probedSnapshot.auth.status === "unauthenticated" ||
-+          probedSnapshot.auth.type === "apiKey" ||
-+          (probedSnapshot.auth.status === "authenticated" &&
-+            probedSnapshot.auth.type === "accountLogin" &&
-+            probedIdentity === undefined);
-         const switchedAccount =
--          (identity(probedSnapshot.auth) !== undefined && identity(previous) === undefined) ||
--          differs(identity(probedSnapshot.auth), identity(previous)) ||
-+          (probedIdentity !== undefined && previousIdentity === undefined) ||
-+          (probedSnapshot.auth.status === "authenticated" &&
-+            probedSnapshot.auth.type === "accountLogin" &&
-+            probedIdentity === undefined &&
-+            previousIdentity !== undefined) ||
-+          differs(probedIdentity, previousIdentity) ||
-           (probedSnapshot.auth.workspaceId !== undefined &&
-             probedSnapshot.auth.workspaceId !== previous.workspaceId);
-         const usageLimits = switchedAccount
-@@ -251,6 +265,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
-           usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
-             ? state.usageAuthLabel
-             : undefined;
-+        // Keep the last confirmed identity through unknown/error auth even before the first usage
-+        // report arrives, so switching to an unnamed accountLogin replaces any live report from A.
-+        const usageAccountIdentity =
-+          probedIdentity ?? (clearedAuth ? undefined : previousIdentity);
-         const labeledProbe =
-           usageAuthLabel === undefined
-             ? probedSnapshot
-@@ -269,7 +287,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
-           : usageSnapshot;
-         return [
-           { snapshot, generation },
--          { snapshot, enrichmentGeneration: generation, usageAuthLabel, checked: true },
-+          {
-+            snapshot,
-+            enrichmentGeneration: generation,
-+            usageAuthLabel,
-+            usageAccountIdentity,
-+            checked: true,
-+          },
-         ] as const;
-       },
-     );
+@@ -351,9 +353,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+           // Some account logins identify the account by display label instead of email.
+           const identity = (auth: ServerProvider["auth"]) =>
+             auth.email?.toLowerCase() ?? (auth.type === "accountLogin" ? auth.label : undefined);
++          const previousIdentity = identity(previous) ?? state.usageAccountIdentity;
++          const probedIdentity = identity(probedSnapshot.auth);
++          const clearedAuth =
++            probedSnapshot.auth.status === "unauthenticated" ||
++            probedSnapshot.auth.type === "apiKey" ||
++            (probedSnapshot.auth.status === "authenticated" &&
++              probedSnapshot.auth.type === "accountLogin" &&
++              probedIdentity === undefined);
+           const switchedAccount =
+-            (identity(probedSnapshot.auth) !== undefined && identity(previous) === undefined) ||
+-            differs(identity(probedSnapshot.auth), identity(previous)) ||
++            (probedIdentity !== undefined && previousIdentity === undefined) ||
++            (probedSnapshot.auth.status === "authenticated" &&
++              probedSnapshot.auth.type === "accountLogin" &&
++              probedIdentity === undefined &&
++              previousIdentity !== undefined) ||
++            differs(probedIdentity, previousIdentity) ||
+             (probedSnapshot.auth.workspaceId !== undefined &&
+               probedSnapshot.auth.workspaceId !== previous.workspaceId);
+           const usageLimits = switchedAccount
+@@ -375,6 +389,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+             usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
+               ? state.usageAuthLabel
+               : undefined;
++          // Keep the last confirmed identity through unknown/error auth even before the first usage
++          // report arrives, so switching to an unnamed accountLogin replaces any live report from A.
++          const usageAccountIdentity =
++            probedIdentity ?? (clearedAuth ? undefined : previousIdentity);
+           const labeledProbe =
+             usageAuthLabel === undefined
+               ? probedSnapshot
+@@ -397,6 +415,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+               snapshot: next,
+               enrichmentGeneration: nextGeneration,
+               usageAuthLabel,
++              usageAccountIdentity,
+               checked: true,
+               published: !deferPublish,
+             },
 diff --git a/packages/provider-muse/src/server/driver.ts b/packages/provider-muse/src/server/driver.ts
-index 86c41f49..6a5ba547 100644
+index f3d2423f..9cb3fa74 100644
 --- a/packages/provider-muse/src/server/driver.ts
 +++ b/packages/provider-muse/src/server/driver.ts
 @@ -34,7 +34,8 @@ import {
@@ -112,7 +105,7 @@ index 86c41f49..6a5ba547 100644
        });
        return refreshed.provider;
      });
-@@ -232,6 +247,14 @@ export const MuseDriver: ProviderDriver<
+@@ -233,6 +248,14 @@ export const MuseDriver: ProviderDriver<
          // A host from before a logout or another login reports for an account
          // that is gone, and signed out there is no account to report for.
          if (hostGeneration !== account.generation || account.identity === null) return;
@@ -127,7 +120,7 @@ index 86c41f49..6a5ba547 100644
          // Every session's host reports; an older report arriving late must not win.
          const newer = yield* Ref.modify(latestUsage, (previous) =>
            previous && previous.usage.observedAtMs >= usage.observedAtMs
-@@ -258,6 +281,8 @@ export const MuseDriver: ProviderDriver<
+@@ -259,6 +282,8 @@ export const MuseDriver: ProviderDriver<
            complete: true,
            ...(authLabel !== undefined ? { authLabel } : {}),
          });

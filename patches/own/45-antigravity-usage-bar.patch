@@ -351,7 +351,7 @@ index 72e00bfb..db5bcee7 100644
 +  );
  });
 diff --git a/apps/server/src/provider/AntigravityProvider.ts b/apps/server/src/provider/AntigravityProvider.ts
-index 29def158..70b9afc0 100644
+index 48dc777d..66c10b06 100644
 --- a/apps/server/src/provider/AntigravityProvider.ts
 +++ b/apps/server/src/provider/AntigravityProvider.ts
 @@ -8,13 +8,18 @@ import {
@@ -413,10 +413,10 @@ index 29def158..70b9afc0 100644
    readonly supportsTextGeneration: Effect.Effect<boolean>;
 +  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
 +  readonly clearUsage?: Effect.Effect<void>;
-   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
-   readonly auth?: { readonly type: string; readonly label: string };
-   /** Modes the last session advertised, saved because initialize alone does not report them. */
-@@ -306,8 +333,107 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+   readonly resolveMaintenance?: Effect.Effect<ProviderMaintenanceCapabilities>;
+   /** Republishes the snapshot when something `stampIdentity` reads besides the draft changes. */
+   readonly snapshotInputChanges?: Stream.Stream<unknown>;
+@@ -311,8 +338,107 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
      Effect.flatMap((state) => options.stampIdentity(state.draft)),
    );
  
@@ -524,7 +524,7 @@ index 29def158..70b9afc0 100644
      const before = yield* SubscriptionRef.get(metadata);
      const timeoutMs = resolveProviderProbeTimeoutMs(
        "antigravity",
-@@ -357,6 +483,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -362,6 +488,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
            version: version === "unknown" ? previousVersion : version || previousVersion,
            status: errorMessage ? "error" : authenticated ? "ready" : "warning",
            checkedAt: updatedAt,
@@ -532,7 +532,7 @@ index 29def158..70b9afc0 100644
            ...(missingInstallation
              ? {
                  models: [],
-@@ -383,7 +510,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -388,7 +515,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
        const stored = deferFailure && state.draft.status === "ready" ? state : checked;
        return [checked, stored === state ? Option.none() : Option.some(stored)];
      });
@@ -554,10 +554,10 @@ index 29def158..70b9afc0 100644
 +    return stamped;
    });
  
-   const maintenanceCapabilities =
-@@ -402,10 +543,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
-     enrichSnapshot: ({ publishSnapshot }) =>
-       SubscriptionRef.changes(metadata).pipe(
+   const resolveMaintenance =
+@@ -414,10 +555,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+         ),
+       ).pipe(
          Stream.runForEach((state) =>
 -          options.stampIdentity(state.draft).pipe(Effect.flatMap(publishSnapshot)),
 +          Ref.get(staleManagedUsage).pipe(
@@ -574,7 +574,7 @@ index 29def158..70b9afc0 100644
  
    const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
      started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
-@@ -473,6 +621,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -485,6 +633,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
        return [draft.supportedRuntimeModes, next] as const;
      });
      yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
@@ -582,7 +582,7 @@ index 29def158..70b9afc0 100644
    });
  
    const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
-@@ -532,7 +681,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -544,7 +693,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
    });
  
    const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
@@ -592,7 +592,7 @@ index 29def158..70b9afc0 100644
      const updatedAt = DateTime.formatIso(yield* DateTime.now);
      const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
        state.draft.supportedRuntimeModes,
-@@ -553,6 +704,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -565,6 +716,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
            workspaceSnapshots: [],
            supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
            supportsTextGeneration: false,
@@ -600,7 +600,7 @@ index 29def158..70b9afc0 100644
          },
        } satisfies AntigravityProviderState,
      ]);
-@@ -561,6 +713,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -573,6 +725,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
      workspaceCommands.clear();
      thinkingLevels.clear();
      defaultModelSlug = undefined;
@@ -608,7 +608,7 @@ index 29def158..70b9afc0 100644
    });
  
    const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (
-@@ -599,6 +752,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -611,6 +764,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
      onSessionStarted,
      onConfigOptionsUpdated,
      onAvailableCommands,
@@ -629,18 +629,18 @@ index 29def158..70b9afc0 100644
      onAuthRequired: clearAccountMetadata(),
      snapshotForCwd,
 diff --git a/apps/server/src/provider/Drivers/AntigravityDriver.test.ts b/apps/server/src/provider/Drivers/AntigravityDriver.test.ts
-index bd3181bc..e6be28ca 100644
+index 046581bc..999594d1 100644
 --- a/apps/server/src/provider/Drivers/AntigravityDriver.test.ts
 +++ b/apps/server/src/provider/Drivers/AntigravityDriver.test.ts
-@@ -26,6 +26,7 @@ import * as Redacted from "effect/Redacted";
- import * as Schema from "effect/Schema";
+@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
  import * as Stream from "effect/Stream";
+ import * as SubscriptionRef from "effect/SubscriptionRef";
  import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 +import { HttpClient } from "effect/http";
  
  import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
  import * as ServerConfig from "../../config.ts";
-@@ -291,6 +292,12 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
+@@ -350,6 +351,12 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
    prefix: "t3-antigravity-driver-config-",
  }).pipe(
    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -654,10 +654,10 @@ index bd3181bc..e6be28ca 100644
    Layer.provideMerge(
      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
 diff --git a/apps/server/src/provider/Drivers/AntigravityDriver.ts b/apps/server/src/provider/Drivers/AntigravityDriver.ts
-index 2906cc65..5221e73a 100644
+index 15e081f2..eb1a4af8 100644
 --- a/apps/server/src/provider/Drivers/AntigravityDriver.ts
 +++ b/apps/server/src/provider/Drivers/AntigravityDriver.ts
-@@ -28,6 +28,7 @@ import * as Scope from "effect/Scope";
+@@ -36,6 +36,7 @@ import * as Scope from "effect/Scope";
  import * as Stream from "effect/Stream";
  import * as ChildProcess from "effect/process/ChildProcess";
  import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -665,7 +665,7 @@ index 2906cc65..5221e73a 100644
  import * as AcpErrors from "effect-acp/errors";
  
  import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-@@ -76,6 +77,7 @@ import {
+@@ -84,6 +85,7 @@ import {
    AntigravityProbeIncompatibility,
    makeAntigravityProvider,
  } from "../AntigravityProvider.ts";
@@ -673,7 +673,7 @@ index 2906cc65..5221e73a 100644
  import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
  import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
  import {
-@@ -119,6 +121,7 @@ export type AntigravityDriverEnv =
+@@ -174,6 +176,7 @@ export type AntigravityDriverEnv =
    | Digest.Digest
    | SecureRandom.SecureRandom
    | FileSystem.FileSystem
@@ -681,7 +681,7 @@ index 2906cc65..5221e73a 100644
    | IdAllocator.IdAllocatorV2
    | McpProviderSessions.McpProviderSessions
    | ModelCatalog.ModelCatalog
-@@ -146,6 +149,7 @@ export const AntigravityDriver: ProviderDriver<
+@@ -201,6 +204,7 @@ export const AntigravityDriver: ProviderDriver<
      const digest = yield* Digest.Digest;
      const random = yield* SecureRandom.SecureRandom;
      const fileSystem = yield* FileSystem.FileSystem;
@@ -689,7 +689,7 @@ index 2906cc65..5221e73a 100644
      const path = yield* Path.Path;
      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
      const host = yield* ProviderHost.ProviderHost;
-@@ -578,7 +582,11 @@ export const AntigravityDriver: ProviderDriver<
+@@ -668,7 +672,11 @@ export const AntigravityDriver: ProviderDriver<
      const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
        instanceId,
        makeRuntime: makeDisposableRuntime,
@@ -702,7 +702,7 @@ index 2906cc65..5221e73a 100644
        onSignedOut: Effect.suspend(() => provider.onSignedOut),
        usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
        codeLogin,
-@@ -650,10 +658,21 @@ export const AntigravityDriver: ProviderDriver<
+@@ -745,6 +753,15 @@ export const AntigravityDriver: ProviderDriver<
        };
      });
  
@@ -718,6 +718,9 @@ index 2906cc65..5221e73a 100644
      const provider = yield* makeAntigravityProvider(settings, {
        environment: processEnvironment,
        stampIdentity: classifyModels,
+@@ -774,6 +791,8 @@ export const AntigravityDriver: ProviderDriver<
+         ),
+       ),
        probe,
 +      probeUsage: usage.probe,
 +      clearUsage: usage.clear,
@@ -1573,7 +1576,7 @@ index 00000000..40f2a7a8
 +  };
 +});
 diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
-index c2ef9dcc..19561839 100644
+index b03f4c4e..a56f6520 100644
 --- a/packages/shared/src/usageLimits.test.ts
 +++ b/packages/shared/src/usageLimits.test.ts
 @@ -131,6 +131,17 @@ describe("new thread model fallback", () => {
@@ -1594,7 +1597,7 @@ index c2ef9dcc..19561839 100644
      ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
      ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
      ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
-@@ -1242,6 +1253,29 @@ describe("pooled account columns", () => {
+@@ -1243,6 +1254,29 @@ describe("pooled account columns", () => {
      expect(cursorUsageWindowDetails(ids.at(-1)!, pool)?.label).toBe(label);
    });
  
@@ -1625,10 +1628,10 @@ index c2ef9dcc..19561839 100644
    it.each([
      ["claudeAgent", "13:00", 40, "14:00", 100],
 diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
-index 765d7dbc..f0abc303 100644
+index ad72df18..4ff98630 100644
 --- a/packages/shared/src/usageLimits.ts
 +++ b/packages/shared/src/usageLimits.ts
-@@ -59,11 +59,52 @@ export function exhaustedUsageWindow(
+@@ -64,11 +64,52 @@ export function exhaustedUsageWindow(
        return exhausted.find(
          (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
        );
@@ -1681,7 +1684,7 @@ index 765d7dbc..f0abc303 100644
  export function resolveNewThreadModelSelection(input: {
    readonly defaultSelection: ModelSelection | null;
    readonly explicitSelection?: ModelSelection | null;
-@@ -542,6 +583,16 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
+@@ -548,6 +589,16 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
  }
  
  export function displayLimitWindows(pool: LimitPool) {

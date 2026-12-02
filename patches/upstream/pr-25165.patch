@@ -1,5 +1,5 @@
 diff --git a/docs/user/providers-muse.md b/docs/user/providers-muse.md
-index fd2734eb4d..3024df8f5f 100644
+index fd2734eb..3024df8f 100644
 --- a/docs/user/providers-muse.md
 +++ b/docs/user/providers-muse.md
 @@ -7,7 +7,7 @@ Run [Muse Code](https://dev.meta.ai/docs/muse-code) on your T3 Code server. Muse
@@ -20,7 +20,7 @@ index fd2734eb4d..3024df8f5f 100644
  - **Skills**: Muse loads its own skills (`muse skills` on the host); they do not appear in the composer's `$` menu.
  - **Forks & rewind**: Forking starts a new session with copied conversation context; conversation rewind is not supported.
 diff --git a/docs/user/usage.md b/docs/user/usage.md
-index 3f1bb3c904..59459ff175 100644
+index 3f1bb3c9..59459ff1 100644
 --- a/docs/user/usage.md
 +++ b/docs/user/usage.md
 @@ -38,7 +38,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
@@ -33,7 +33,7 @@ index 3f1bb3c904..59459ff175 100644
  - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
  
 diff --git a/packages/provider-core/src/server/managedProvider.test.ts b/packages/provider-core/src/server/managedProvider.test.ts
-index f89901cf6e..b04d5d8ac3 100644
+index 42082520..96673e76 100644
 --- a/packages/provider-core/src/server/managedProvider.test.ts
 +++ b/packages/provider-core/src/server/managedProvider.test.ts
 @@ -1018,7 +1018,8 @@ describe("makeManagedServerProvider", () => {
@@ -148,35 +148,35 @@ index f89901cf6e..b04d5d8ac3 100644
      Effect.scoped(
        Effect.gen(function* () {
 diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
-index a4c47e2afe..7abec13f53 100644
+index 14c3cfa4..30318456 100644
 --- a/packages/provider-core/src/server/managedProvider.ts
 +++ b/packages/provider-core/src/server/managedProvider.ts
-@@ -250,8 +250,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
-         const previous = state.snapshot.auth;
-         const differs = (a: string | undefined, b: string | undefined) =>
-           a !== undefined && b !== undefined && a !== b;
-+        // Some account logins identify the account by display label instead of email.
-+        const identity = (auth: ServerProvider["auth"]) =>
-+          auth.email?.toLowerCase() ?? (auth.type === "accountLogin" ? auth.label : undefined);
-         const switchedAccount =
--          differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
-+          (identity(probedSnapshot.auth) !== undefined && identity(previous) === undefined) ||
-+          differs(identity(probedSnapshot.auth), identity(previous)) ||
-           (probedSnapshot.auth.workspaceId !== undefined &&
-             probedSnapshot.auth.workspaceId !== previous.workspaceId);
-         const usageLimits = switchedAccount
-@@ -266,7 +270,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
-         const workspaceId =
-           usageLimits === probedSnapshot.usageLimits ? undefined : state.snapshot.auth.workspaceId;
-         const usageAuthLabel =
--          !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
-+          !switchedAccount &&
-+          !(probedSnapshot.auth.type === "accountLogin" && !probedSnapshot.auth.email) &&
-+          usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
-             ? state.usageAuthLabel
-             : undefined;
-         const labeledProbe =
-@@ -317,6 +323,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -348,8 +348,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+           const previous = state.snapshot.auth;
+           const differs = (a: string | undefined, b: string | undefined) =>
+             a !== undefined && b !== undefined && a !== b;
++          // Some account logins identify the account by display label instead of email.
++          const identity = (auth: ServerProvider["auth"]) =>
++            auth.email?.toLowerCase() ?? (auth.type === "accountLogin" ? auth.label : undefined);
+           const switchedAccount =
+-            differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
++            (identity(probedSnapshot.auth) !== undefined && identity(previous) === undefined) ||
++            differs(identity(probedSnapshot.auth), identity(previous)) ||
+             (probedSnapshot.auth.workspaceId !== undefined &&
+               probedSnapshot.auth.workspaceId !== previous.workspaceId);
+           const usageLimits = switchedAccount
+@@ -366,7 +370,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+               ? undefined
+               : state.snapshot.auth.workspaceId;
+           const usageAuthLabel =
+-            !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
++            !switchedAccount &&
++            !(probedSnapshot.auth.type === "accountLogin" && !probedSnapshot.auth.email) &&
++            usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
+               ? state.usageAuthLabel
+               : undefined;
+           const labeledProbe =
+@@ -431,6 +437,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                previous: state.snapshot.usageLimits,
                update,
                checkedAt: update.checkedAt,
@@ -185,7 +185,7 @@ index a4c47e2afe..7abec13f53 100644
          const { auth } = state.snapshot;
          const label = update.windows.length > 0 ? update.authLabel : undefined;
 diff --git a/packages/provider-core/src/server/snapshot.ts b/packages/provider-core/src/server/snapshot.ts
-index 2af61f3adc..84d15a7e6a 100644
+index 2af61f3a..84d15a7e 100644
 --- a/packages/provider-core/src/server/snapshot.ts
 +++ b/packages/provider-core/src/server/snapshot.ts
 @@ -13,6 +13,7 @@ export type ProviderUsageLimitsReport = ProviderUsageLimitsUpdate & {
@@ -197,7 +197,7 @@ index 2af61f3adc..84d15a7e6a 100644
  
  export interface ManagedServerProvider {
 diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
-index 2acdb0ba15..5004134f46 100644
+index 2acdb0ba..5004134f 100644
 --- a/packages/provider-core/src/server/usageLimits.test.ts
 +++ b/packages/provider-core/src/server/usageLimits.test.ts
 @@ -89,6 +89,89 @@ describe("applyUsageLimitsUpdate", () => {
@@ -291,7 +291,7 @@ index 2acdb0ba15..5004134f46 100644
      const resetCredits = { availableCount: 2, nextExpiresAt: "2026-10-01T00:00:00.000Z" };
      const next = applyUsageLimitsUpdate({
 diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
-index 37bc816040..c3cecbc603 100644
+index 37bc8160..c3cecbc6 100644
 --- a/packages/provider-core/src/server/usageLimits.ts
 +++ b/packages/provider-core/src/server/usageLimits.ts
 @@ -53,9 +53,30 @@ export function applyUsageLimitsUpdate(input: {
@@ -327,7 +327,7 @@ index 37bc816040..c3cecbc603 100644
    }
    const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
 diff --git a/packages/provider-muse/src/server/adapter.test.ts b/packages/provider-muse/src/server/adapter.test.ts
-index b446bbf7f7..f2a2759ede 100644
+index b446bbf7..f2a2759e 100644
 --- a/packages/provider-muse/src/server/adapter.test.ts
 +++ b/packages/provider-muse/src/server/adapter.test.ts
 @@ -42,7 +42,6 @@ import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
@@ -475,7 +475,7 @@ index b446bbf7f7..f2a2759ede 100644
      Effect.gen(function* () {
        const fake = yield* makeFakeMuse();
 diff --git a/packages/provider-muse/src/server/adapter.ts b/packages/provider-muse/src/server/adapter.ts
-index 0e10c715e4..b9e62b2ef5 100644
+index 0e10c715..b9e62b2e 100644
 --- a/packages/provider-muse/src/server/adapter.ts
 +++ b/packages/provider-muse/src/server/adapter.ts
 @@ -64,11 +64,7 @@ import {
@@ -561,7 +561,7 @@ index 0e10c715e4..b9e62b2ef5 100644
          const environment = McpProviderSession.withAgentDeviceEnvironment(
            options.environment,
 diff --git a/packages/provider-muse/src/server/driver.ts b/packages/provider-muse/src/server/driver.ts
-index 96e923a288..86c41f49a8 100644
+index 0dd6a593..f3d2423f 100644
 --- a/packages/provider-muse/src/server/driver.ts
 +++ b/packages/provider-muse/src/server/driver.ts
 @@ -1,12 +1,13 @@
@@ -663,7 +663,7 @@ index 96e923a288..86c41f49a8 100644
          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
          Effect.provideService(FileSystem.FileSystem, fileSystem),
          Effect.provideService(Path.Path, path),
-@@ -209,17 +220,47 @@ export const MuseDriver: ProviderDriver<
+@@ -210,17 +221,47 @@ export const MuseDriver: ProviderDriver<
        settings: effectiveConfig,
        environment: processEnvironment,
        modelCatalog,
@@ -721,7 +721,7 @@ index 96e923a288..86c41f49a8 100644
      const textGeneration = yield* makeMuseTextGeneration(effectiveConfig, {
        environment: processEnvironment,
 diff --git a/packages/provider-muse/src/server/modelCatalog.test.ts b/packages/provider-muse/src/server/modelCatalog.test.ts
-index 277190c4d5..1eb78a1e54 100644
+index 277190c4..1eb78a1e 100644
 --- a/packages/provider-muse/src/server/modelCatalog.test.ts
 +++ b/packages/provider-muse/src/server/modelCatalog.test.ts
 @@ -1,8 +1,144 @@
@@ -871,7 +871,7 @@ index 277190c4d5..1eb78a1e54 100644
      const fallback = museModelCapabilities();
      expect(resolveMuseReasoningEffort(fallback, undefined)).toBe("high");
 diff --git a/packages/provider-muse/src/server/modelCatalog.ts b/packages/provider-muse/src/server/modelCatalog.ts
-index a99deca535..e1348096b8 100644
+index a99deca5..e1348096 100644
 --- a/packages/provider-muse/src/server/modelCatalog.ts
 +++ b/packages/provider-muse/src/server/modelCatalog.ts
 @@ -4,7 +4,9 @@ import { ModelCapabilities, ServerProviderModel } from "@t3tools/contracts";
@@ -938,7 +938,7 @@ index a99deca535..e1348096b8 100644
 +  return { models, account: Option.getOrUndefined(account) };
  });
 diff --git a/packages/provider-muse/src/server/protocol.ts b/packages/provider-muse/src/server/protocol.ts
-index 87c9c922ef..f4232ce71b 100644
+index 87c9c922..f4232ce7 100644
 --- a/packages/provider-muse/src/server/protocol.ts
 +++ b/packages/provider-muse/src/server/protocol.ts
 @@ -167,7 +167,10 @@ const DateMillis = Schema.Finite.check(
@@ -968,7 +968,7 @@ index 87c9c922ef..f4232ce71b 100644
  export const MuseRetryScheduled = Schema.Struct({
    turnId: NonEmptyString,
 diff --git a/packages/provider-muse/src/server/sdk.ts b/packages/provider-muse/src/server/sdk.ts
-index aece589b1e..2f3e4056d2 100644
+index aece589b..2f3e4056 100644
 --- a/packages/provider-muse/src/server/sdk.ts
 +++ b/packages/provider-muse/src/server/sdk.ts
 @@ -58,6 +58,8 @@ export interface MuseSdkHostOptions {
@@ -1007,7 +1007,7 @@ index aece589b1e..2f3e4056d2 100644
      ]);
      if (host.initializeResult.schema?.version !== 1) {
 diff --git a/packages/provider-muse/src/server/status.test.ts b/packages/provider-muse/src/server/status.test.ts
-index a5e51cf936..24583290d5 100644
+index a5e51cf9..24583290 100644
 --- a/packages/provider-muse/src/server/status.test.ts
 +++ b/packages/provider-muse/src/server/status.test.ts
 @@ -2,6 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1199,7 +1199,7 @@ index a5e51cf936..24583290d5 100644
      Effect.gen(function* () {
        const binaryPath = yield* fakeCli();
 diff --git a/packages/provider-muse/src/server/status.ts b/packages/provider-muse/src/server/status.ts
-index 344ae1d1a6..ed26762cce 100644
+index 344ae1d1..ed26762c 100644
 --- a/packages/provider-muse/src/server/status.ts
 +++ b/packages/provider-muse/src/server/status.ts
 @@ -1,5 +1,5 @@
@@ -1309,7 +1309,7 @@ index 344ae1d1a6..ed26762cce 100644
          ? { status: "ready" }
          : {
 diff --git a/packages/provider-muse/src/server/usageLimits.test.ts b/packages/provider-muse/src/server/usageLimits.test.ts
-index dddea9e6ac..2e808d33c3 100644
+index dddea9e6..2e808d33 100644
 --- a/packages/provider-muse/src/server/usageLimits.test.ts
 +++ b/packages/provider-muse/src/server/usageLimits.test.ts
 @@ -3,8 +3,13 @@ import { describe, expect, it } from "@effect/vitest";
@@ -1489,7 +1489,7 @@ index dddea9e6ac..2e808d33c3 100644
    });
  });
 diff --git a/packages/provider-muse/src/server/usageLimits.ts b/packages/provider-muse/src/server/usageLimits.ts
-index be981ebc00..881c577390 100644
+index be981ebc..881c5773 100644
 --- a/packages/provider-muse/src/server/usageLimits.ts
 +++ b/packages/provider-muse/src/server/usageLimits.ts
 @@ -1,39 +1,27 @@
@@ -1698,7 +1698,7 @@ index be981ebc00..881c577390 100644
  }
 diff --git a/packages/provider-muse/src/server/usageProbe.test.ts b/packages/provider-muse/src/server/usageProbe.test.ts
 new file mode 100644
-index 0000000000..ec11432b3a
+index 00000000..ec11432b
 --- /dev/null
 +++ b/packages/provider-muse/src/server/usageProbe.test.ts
 @@ -0,0 +1,385 @@
@@ -2089,7 +2089,7 @@ index 0000000000..ec11432b3a
 +});
 diff --git a/packages/provider-muse/src/server/usageProbe.ts b/packages/provider-muse/src/server/usageProbe.ts
 new file mode 100644
-index 0000000000..d2e8863f2e
+index 00000000..d2e8863f
 --- /dev/null
 +++ b/packages/provider-muse/src/server/usageProbe.ts
 @@ -0,0 +1,179 @@
