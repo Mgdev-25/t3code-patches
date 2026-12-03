@@ -28,9 +28,6 @@ decisions.
     an atomic JSON cache file across server restarts, on 2026-11-26 in
     [Shell issue 1716](https://github.com/Mgdev-25/shell/issues/1716) and
     [t3code-patches issue 44](https://github.com/Mgdev-25/t3code-patches/issues/44).
-  - `45-antigravity-usage-bar`, restoring local Antigravity usage bar and
-    quota limit reporting, on 2026-11-26 in
-    [t3code-patches issue 45](https://github.com/Mgdev-25/t3code-patches/issues/45).
   - `53-speech-cascade-hook`, optional loopback speech cascade hook in
     `SpeechService` forwarding recorded PCM audio and custom vocabulary to the
     local cascade daemon for `omarchy-cloud` Qwen3-ASR and Vertex AI
