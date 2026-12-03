@@ -16,14 +16,6 @@
       "file": "patches/upstream/pr-39799.patch",
       "title": "Antigravity message queue",
       "summary": "Queues messages sent while an Antigravity question waits instead of breaking the turn."
-    },
-    {
-      "pr": 40244,
-      "head": "c00f15006ce41285e006a781c3da26826c57ddc9",
-      "bug": 18,
-      "file": "patches/upstream/pr-40244.patch",
-      "title": "Antigravity quota auto-resume",
-      "summary": "Reads Antigravity quota reset times so rate-limited threads resume automatically."
     }
   ],
   "own": [
