@@ -170,6 +170,15 @@
       "summary": "Routes batch dictation through an optional loopback cascade daemon with local Parakeet Ultra fallback.",
       "check": "Run vp test run src/speech/cascade.test.ts src/speech/SpeechService.test.ts in apps/server: when T3CODE_SPEECH_CASCADE_URL and T3CODE_SPEECH_CASCADE_TOKEN_FILE are set to loopback, status disables streaming flags, prepareModel is a no-op, transcribe posts framed PCM with bearer auth and runs fuzzy/alias correction and finalizeTranscript without loading the native model, explicit speechDetected false returns empty text, non-abort failures fall back to local Parakeet Ultra, and caller interrupts stop without fallback. Tracked in t3code-patches issue 53 and Shell issue 1743.",
       "dropWhen": "Upstream SpeechService supports an external HTTP speech-to-text cascade hook with loopback bearer auth, batch routing, and local native fallback."
+    },
+    {
+      "id": "71-offline-sidebar-settled-snoozed",
+      "bug": 71,
+      "file": "patches/own/71-offline-sidebar-settled-snoozed.patch",
+      "title": "Keep offline settled and snoozed threads out of Inbox",
+      "summary": "Keeps locally cached settled and snoozed threads from offline linked environments in their shelves instead of the active Inbox list.",
+      "check": "Run vp test run src/components/Sidebar.browser.test.tsx in apps/web: cached settled and snoozed threads from an offline linked environment (!serverConfigs.has(environmentId)) stay in the Settled and Snoozed shelves while active and expired-snooze threads stay visible and offline write actions stay disabled. Tracked in t3code-patches issue 71.",
+      "dropWhen": "Upstream partitionSidebarThreads in apps/web/src/components/Sidebar.tsx passes effectiveSnoozed and thread.settledOverride === 'settled' to resolveSidebarThreadSection without gating on configLoaded."
     }
   ]
 }

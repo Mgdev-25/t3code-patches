@@ -1,0 +1,165 @@
+diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
+index bcea0dffea..385050ad1b 100644
+--- a/apps/web/src/components/Sidebar.browser.test.tsx
++++ b/apps/web/src/components/Sidebar.browser.test.tsx
+@@ -1493,3 +1493,137 @@ describe("sidebar thread card layout", () => {
+     }
+   });
+ });
++
++describe("sidebar offline cached threads", () => {
++  it("keeps cached settled and snoozed threads out of the active list while offline write actions stay disabled", async () => {
++    using stack = new DisposableStack();
++    const prevSettledExpanded = localStorage.getItem("t3code:sidebar:settled-expanded");
++    const prevSnoozedExpanded = localStorage.getItem("t3code:sidebar:snoozed-expanded");
++    localStorage.removeItem("t3code:sidebar:settled-expanded");
++    localStorage.removeItem("t3code:sidebar:snoozed-expanded");
++    stack.defer(() => {
++      if (prevSettledExpanded === null) localStorage.removeItem("t3code:sidebar:settled-expanded");
++      else localStorage.setItem("t3code:sidebar:settled-expanded", prevSettledExpanded);
++      if (prevSnoozedExpanded === null) localStorage.removeItem("t3code:sidebar:snoozed-expanded");
++      else localStorage.setItem("t3code:sidebar:snoozed-expanded", prevSnoozedExpanded);
++      vi.mocked(useProjects).mockReset();
++      vi.mocked(useQuietThreadShells).mockReset();
++      vi.mocked(useServerConfigs).mockReset();
++      vi.mocked(useConnectedEnvironmentIds).mockReset();
++      vi.mocked(useThreadRouteTarget).mockReset();
++      vi.mocked(useHandleNewThread).mockReset();
++      vi.mocked(SortableThreadRow).mockClear();
++    });
++
++    const onlineEnvId = EnvironmentId.make("local");
++    const offlineEnvId = EnvironmentId.make("omarchy-cloud");
++    const offlineProject: Project = {
++      ...project("cloud-project"),
++      environmentId: offlineEnvId,
++    };
++    const activeThread = makeThreadFixture({
++      environmentId: offlineEnvId,
++      projectId: offlineProject.id,
++      id: ThreadId.make("offline-active"),
++      title: "Offline active",
++    });
++    const wokeThread = makeThreadFixture({
++      environmentId: offlineEnvId,
++      projectId: offlineProject.id,
++      id: ThreadId.make("offline-woke"),
++      title: "Offline woke",
++      snoozedUntil: "2025-01-01T00:00:00.000Z",
++    });
++    const settledThread = makeThreadFixture({
++      environmentId: offlineEnvId,
++      projectId: offlineProject.id,
++      id: ThreadId.make("offline-settled"),
++      title: "Offline settled",
++      settledOverride: "settled",
++      settledAt: "2026-01-01T00:00:00.000Z",
++    });
++    const snoozedThread = makeThreadFixture({
++      environmentId: offlineEnvId,
++      projectId: offlineProject.id,
++      id: ThreadId.make("offline-snoozed"),
++      title: "Offline snoozed",
++      snoozedUntil: "2099-01-01T00:00:00.000Z",
++    });
++
++    vi.mocked(useProjects).mockReturnValue([project("active"), offlineProject]);
++    vi.mocked(useQuietThreadShells).mockReturnValue([
++      activeThread,
++      wokeThread,
++      settledThread,
++      snoozedThread,
++    ]);
++    vi.mocked(useServerConfigs).mockReturnValue(
++      new Map([
++        [onlineEnvId, { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig],
++      ]),
++    );
++    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([onlineEnvId]);
++    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
++    vi.mocked(useHandleNewThread).mockReturnValue({
++      activeDraftThread: null,
++      activeThread: null,
++      defaultProjectRef: { environmentId: onlineEnvId, projectId: ProjectId.make("active") },
++      defaultProjectFallbackReady: true,
++      handleNewThread: vi.fn().mockResolvedValue(null),
++      routeDraftId: null,
++      routeThreadRef: null,
++    });
++    vi.mocked(SortableThreadRow).mockClear();
++
++    await using screen = await render(
++      <SidebarProvider>
++        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
++      </SidebarProvider>,
++    );
++
++    await expect.element(screen.getByText("Offline active", { exact: true })).toBeInTheDocument();
++    await expect.element(screen.getByText("Offline woke", { exact: true })).toBeInTheDocument();
++    expect(screen.container.textContent).not.toContain("Offline settled");
++    expect(screen.container.textContent).not.toContain("Offline snoozed");
++
++    const snoozedShelf = screen.container.querySelector<HTMLElement>(
++      '[data-sidebar-row="shelf:snoozed"]',
++    );
++    const settledShelf = screen.container.querySelector<HTMLElement>(
++      '[data-sidebar-row="shelf:settled"]',
++    );
++    expect(snoozedShelf).not.toBeNull();
++    expect(settledShelf).not.toBeNull();
++
++    await act(() => snoozedShelf!.click());
++    await act(() => settledShelf!.click());
++
++    await expect.element(screen.getByText("Offline snoozed", { exact: true })).toBeInTheDocument();
++    await expect.element(screen.getByText("Offline settled", { exact: true })).toBeInTheDocument();
++
++    const settledKey = scopedThreadKey(scopeThreadRef(offlineEnvId, settledThread.id));
++    const snoozedKey = scopedThreadKey(scopeThreadRef(offlineEnvId, snoozedThread.id));
++    expect(
++      screen.container
++        .querySelector(`[data-sidebar-row="${settledKey}"]`)
++        ?.getAttribute("data-sidebar-parent"),
++    ).toBe("shelf:settled");
++    expect(
++      screen.container
++        .querySelector(`[data-sidebar-row="${snoozedKey}"]`)
++        ?.getAttribute("data-sidebar-parent"),
++    ).toBe("shelf:snoozed");
++
++    const offlineRowProps = vi
++      .mocked(SortableThreadRow)
++      .mock.calls.map(([props]) => props)
++      .filter((props) => props.thread.environmentId === offlineEnvId);
++    expect(offlineRowProps.length).toBeGreaterThan(0);
++    for (const props of offlineRowProps) {
++      expect(props.settlementSupported).toBe(false);
++      expect(props.snoozeSupported).toBe(false);
++      expect(props.pinningSupported).toBe(false);
++      expect(props.sortableDisabled).toBe(true);
++    }
++  });
++});
+diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
+index b1f2f14c67..45e0107642 100644
+--- a/apps/web/src/components/Sidebar.tsx
++++ b/apps/web/src/components/Sidebar.tsx
+@@ -687,7 +687,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+     connectedEnvironmentIds: input.connectedEnvironmentIds,
+   });
+   for (const thread of visible) {
+-    const configLoaded = serverConfigs.has(thread.environmentId);
+     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+     if (optimisticDrop?.key === threadKey) {
+       const projected = applySidebarThreadDrop(
+@@ -708,8 +707,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+       );
+     } else {
+       const section = resolveSidebarThreadSection({
+-        snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
+-        settled: configLoaded && thread.settledOverride === "settled",
++        snoozed: effectiveSnoozed(thread, { now: preciseNow }),
++        settled: thread.settledOverride === "settled",
+         pinned: thread.pinnedAt != null,
+       });
+       (section === "snoozed"
