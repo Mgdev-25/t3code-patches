@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/DelegatedCompletionDelivery.test.ts b/apps/server/src/orchestration-v2/DelegatedCompletionDelivery.test.ts
-index 3d6575bd6a..a4dda27f21 100644
+index 324150d2d9..a0ba80b80c 100644
 --- a/apps/server/src/orchestration-v2/DelegatedCompletionDelivery.test.ts
 +++ b/apps/server/src/orchestration-v2/DelegatedCompletionDelivery.test.ts
-@@ -1415,7 +1415,7 @@ const seedRestartCancelledChild = (input: {
+@@ -1665,7 +1665,7 @@ const seedRestartCancelledChild = (input: {
    readonly name: string;
    readonly completionWake: "always" | "settled_only";
    readonly continuationPending: boolean;
@@ -11,7 +11,7 @@ index 3d6575bd6a..a4dda27f21 100644
    readonly lostWork?: OrchestrationV2Run["restartCancelledBackgroundWork"];
    readonly now: DateTime.Utc;
  }) =>
-@@ -1525,6 +1525,316 @@ const seedRestartCancelledChild = (input: {
+@@ -1775,6 +1775,316 @@ const seedRestartCancelledChild = (input: {
      return { taskId, childThreadId, childRunId };
    });
  
@@ -328,7 +328,27 @@ index 3d6575bd6a..a4dda27f21 100644
  // Parent spawned two always-wake tasks: the incoming one's completion wake is queued behind a busy
  // run while the sibling's child run is still going.
  const queueCompletionWakeBesideRunningSibling = (key: string) =>
-@@ -4252,6 +4562,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
+@@ -2340,7 +2650,19 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
+         const finish = Effect.fn(function* (
+           child: Effect.Success<ReturnType<typeof delegateChild>>,
+         ) {
++          const afterClaim = yield* sink.latestSequence();
+           yield* complete(child.run);
++          yield* sink.stream({ afterSequence: afterClaim, eventType: "subagent.updated" }).pipe(
++            Stream.filter(
++              (stored) =>
++                stored.event.type === "subagent.updated" &&
++                stored.event.payload.id === child.task.id &&
++                stored.event.payload.completionDelivery?.state === "claimed",
++            ),
++            Stream.take(1),
++            Stream.runDrain,
++          );
++          yield* TestClock.adjust("120 seconds");
+           let wake = yield* requests.take;
+           while (wake.threadId !== threadId) wake = yield* requests.take;
+           const delivery = wake.delegatedCompletion!;
+@@ -4834,6 +5156,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
            );
            assert.equal(followup.cancelledRunId, outcome === "cancelled" ? run.id : undefined);
            if (outcome !== "stopped" && outcome !== "cancelled") {
@@ -337,18 +357,18 @@ index 3d6575bd6a..a4dda27f21 100644
              while (
                wake.threadId !== parentThreadId ||
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index fd70a90436..dee2ce8616 100644
+index 38a298cf0e..96adabc0ce 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -114,6 +114,7 @@ import * as Effect from "effect/Effect";
+@@ -116,6 +116,7 @@ import * as DateTime from "effect/DateTime";
+ import * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
  import * as Exit from "effect/Exit";
++import * as Fiber from "effect/Fiber";
+ import * as FiberMap from "effect/FiberMap";
  import * as FiberSet from "effect/FiberSet";
  import * as FileSystem from "effect/FileSystem";
-+import * as Fiber from "effect/Fiber";
- import * as Path from "effect/Path";
- import * as Layer from "effect/Layer";
- import * as Option from "effect/Option";
-@@ -192,6 +193,7 @@ import {
+@@ -198,6 +199,7 @@ import {
    threadShellFromProjection,
    ProjectionStoreV2,
    type ProjectionRecordField,
@@ -356,7 +376,7 @@ index fd70a90436..dee2ce8616 100644
    type ProjectionTimelinePage,
    type ProjectionTimelinePageOptions,
    type ProjectionRecordFilter,
-@@ -1728,6 +1730,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -1783,6 +1785,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
    const messageIntake = yield* KeyedLock.make<ThreadId>();
    const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
@@ -368,7 +388,7 @@ index fd70a90436..dee2ce8616 100644
    // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
    const { managedPolicy } = serverSettings;
    const runtimeModeCeiling: RuntimeModeCeiling | undefined =
-@@ -2161,7 +2168,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2240,7 +2247,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
  
    const offerDelegatedCompletionDelivery =
      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -381,7 +401,7 @@ index fd70a90436..dee2ce8616 100644
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -2193,6 +2204,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2272,6 +2283,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
            return;
        }
@@ -436,7 +456,7 @@ index fd70a90436..dee2ce8616 100644
        const projection = yield* projectionStore.getThreadRecords(threadId, ["providerThreads"], {
          providerThreadIds: parentRun.providerThreadId === null ? [] : [parentRun.providerThreadId],
        });
-@@ -15833,8 +15892,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -16451,8 +16510,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
        yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
  
