@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/speech/SpeechService.test.ts b/apps/server/src/speech/SpeechService.test.ts
-index a4ed5455cd..f93638537e 100644
+index 245e80f201..f593916036 100644
 --- a/apps/server/src/speech/SpeechService.test.ts
 +++ b/apps/server/src/speech/SpeechService.test.ts
 @@ -1,4 +1,8 @@
@@ -19,7 +19,7 @@ index a4ed5455cd..f93638537e 100644
  import { SILERO_VAD } from "./silero.ts";
  
  const native = vi.hoisted(() => ({
-@@ -1001,3 +1006,188 @@ it.effect("does not restart a stream cancelled while native finalization is pend
+@@ -1105,3 +1110,188 @@ it.effect("does not restart a stream cancelled while native finalization is pend
      expect(native.reset).toHaveBeenCalledOnce();
    }).pipe(Effect.provide(layer)),
  );
@@ -209,7 +209,7 @@ index a4ed5455cd..f93638537e 100644
 +  ).pipe(Effect.provide(layer)),
 +);
 diff --git a/apps/server/src/speech/SpeechService.ts b/apps/server/src/speech/SpeechService.ts
-index ba25233a32..7bd13a56b7 100644
+index 65112c625f..2b8734d087 100644
 --- a/apps/server/src/speech/SpeechService.ts
 +++ b/apps/server/src/speech/SpeechService.ts
 @@ -23,6 +23,12 @@ import * as Scope from "effect/Scope";
@@ -225,7 +225,7 @@ index ba25233a32..7bd13a56b7 100644
  import {
    makeSpeechTextCorrector,
    normalizeSpeechCustomWords,
-@@ -468,14 +474,15 @@ const make = Effect.gen(function* () {
+@@ -475,14 +481,15 @@ const make = Effect.gen(function* () {
        (loadedModelId === definition.id &&
          loadedAcceleration === "auto" &&
          model?.backend.toLowerCase() === "cpu");
@@ -243,7 +243,7 @@ index ba25233a32..7bd13a56b7 100644
        supportsModelLinking: true,
        supportsTranslation: definition.supportsTranslation,
        languages: definition.languages,
-@@ -559,32 +566,35 @@ const make = Effect.gen(function* () {
+@@ -567,33 +574,36 @@ const make = Effect.gen(function* () {
      ).trim();
    };
  
@@ -291,7 +291,9 @@ index ba25233a32..7bd13a56b7 100644
 -              }),
              ),
            ),
++          () => downloading?.modelId === selectedModel(settings).id,
          ),
+-        () => downloading?.modelId === selectedModel(settings).id,
        ),
 -    ),
 -  );
@@ -300,7 +302,7 @@ index ba25233a32..7bd13a56b7 100644
  
    const silenceModelPath = Effect.fn("SpeechService.silenceModelPath")(function* (
      loaded: LoadedModel,
-@@ -608,6 +618,17 @@ const make = Effect.gen(function* () {
+@@ -617,6 +627,17 @@ const make = Effect.gen(function* () {
              catch: (cause) => speechError("transcription", cause),
            });
            if (pcm.length === 0) return "";
@@ -318,7 +320,7 @@ index ba25233a32..7bd13a56b7 100644
            activeTranscriptions += 1;
            return yield* Effect.gen(function* () {
              const definition = selectedModel(settings);
-@@ -616,6 +637,70 @@ const make = Effect.gen(function* () {
+@@ -625,6 +646,70 @@ const make = Effect.gen(function* () {
                options.speechTranslateToEnglish &&
                definition.supportsTranslation &&
                language !== "en";
@@ -389,7 +391,7 @@ index ba25233a32..7bd13a56b7 100644
              const modelPath = yield* installedModelPath(definition);
              const loaded = yield* Effect.tryPromise({
                try: (signal) =>
-@@ -628,9 +713,6 @@ const make = Effect.gen(function* () {
+@@ -637,9 +722,6 @@ const make = Effect.gen(function* () {
                catch: (cause) => speechError("model preparation", cause),
              });
              const vadPath = yield* silenceModelPath(loaded, options, false);
@@ -399,7 +401,7 @@ index ba25233a32..7bd13a56b7 100644
              // The vocabulary capability guarantees plain transcription, not translation.
              const vocabularyFor = (inference: LoadedModel) =>
                inference.supportsVocabulary && !translateToEnglish ? recognitionWords : [];
-@@ -687,11 +769,21 @@ const make = Effect.gen(function* () {
+@@ -696,11 +778,21 @@ const make = Effect.gen(function* () {
                vocabularyFor(inference).length > 0 ? [] : customWords,
                dictionary,
              );
