@@ -1,173 +1,5 @@
-diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx
-index 9a958477..eb07fc2e 100644
---- a/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx
-+++ b/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx
-@@ -9,6 +9,9 @@ import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-f
- const harness = vi.hoisted(() => ({
-   navigate: [] as Array<[string, object | undefined]>,
-   openedUrls: [] as string[],
-+  voice: { isBusy: false, ownerKey: null as string | null },
-+  questionAttachmentsHidden: [] as Array<boolean | undefined>,
-+  scrollsChildToFocus: [] as Array<boolean | undefined>,
- }));
- 
- type Children = { children?: ReactNode };
-@@ -16,7 +19,10 @@ type Children = { children?: ReactNode };
- vi.mock("react-native", () => ({
-   Platform: { OS: "ios" },
-   View: ({ children }: Children) => <div>{children}</div>,
--  ScrollView: ({ children }: Children) => <div>{children}</div>,
-+  ScrollView: ({ children, scrollsChildToFocus }: Children & { scrollsChildToFocus?: boolean }) => {
-+    harness.scrollsChildToFocus.push(scrollsChildToFocus);
-+    return <div>{children}</div>;
-+  },
-   Pressable: ({ children, onPress }: Children & { onPress?: () => void }) => (
-     <div onClick={onPress}>{children}</div>
-   ),
-@@ -37,8 +43,25 @@ vi.mock("../../components/ui/AppText", () => ({
-   AppText: ({ children }: Children) => <span>{children}</span>,
- }));
- vi.mock("../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
--vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
--vi.mock("./QuestionAttachments", () => ({ QuestionAttachments: () => null }));
-+vi.mock("../../components/ui/Button", () => ({
-+  Button: (props: { label: string; disabled?: boolean }) => (
-+    <button type="button" disabled={props.disabled}>
-+      {props.label}
-+    </button>
-+  ),
-+}));
-+vi.mock("../voice-input/VoiceInputProvider", () => ({
-+  useGlobalVoiceInput: () => harness.voice,
-+}));
-+vi.mock("../../state/question-attachments", () => ({
-+  questionAttachmentDraftKey: (...parts: string[]) => parts.join(":"),
-+}));
-+vi.mock("./QuestionAttachments", () => ({
-+  QuestionAttachments: (props: { hidden?: boolean }) => {
-+    harness.questionAttachmentsHidden.push(props.hidden);
-+    return null;
-+  },
-+}));
- vi.mock("../files/FileMarkdownPreview", () => ({
-   useMarkdownPreviewStyles: () => ({ nativeTextStyle: {} }),
- }));
-@@ -70,23 +93,31 @@ vi.mock("@react-navigation/native", () => ({
- 
- import { PendingUserInputCard } from "./PendingUserInputCard";
- 
--function setup(questionMarkdown: string) {
-+function setup(
-+  questionMarkdown: string,
-+  options?: {
-+    readonly collapsed?: boolean;
-+    readonly allowCustomAnswer?: boolean;
-+    readonly questionCount?: number;
-+  },
-+) {
-   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-   harness.navigate = [];
-   harness.openedUrls = [];
-+  harness.questionAttachmentsHidden = [];
-+  harness.scrollsChildToFocus = [];
- 
-+  const questionCount = options?.questionCount ?? 1;
-   const pendingUserInput = {
-     requestId: "request-1" as RuntimeRequestId,
-     responseCapability: "resumable",
--    questions: [
--      {
--        id: "question-1",
--        header: "Review",
--        question: questionMarkdown,
--        options: [],
--        allowCustomAnswer: false,
--      },
--    ],
-+    questions: Array.from({ length: questionCount }, (_, index) => ({
-+      id: `question-${index + 1}`,
-+      header: index === 0 ? "Review" : `Question ${index + 1}`,
-+      question: questionMarkdown,
-+      options: [],
-+      allowCustomAnswer: options?.allowCustomAnswer ?? false,
-+    })),
-   } as unknown as PendingUserInput;
-   const container = document.createElement("div");
-   const root = createRoot(container);
-@@ -101,10 +132,10 @@ function setup(questionMarkdown: string) {
-         maxHeight={{ value: 600 } as never}
-         cardProgress={{ value: 1, set: () => {} } as never}
-         cardCoverage={{ value: 0, set: () => {} } as never}
--        collapsed={false}
-+        collapsed={options?.collapsed ?? false}
-         onToggleCollapsed={() => {}}
-         drafts={{}}
--        answers={null}
-+        answers={{ "question-1": "First" }}
-         respondingUserInputId={null}
-         onSelectOption={() => {}}
-         onChangeCustomAnswer={() => {}}
-@@ -114,6 +145,10 @@ function setup(questionMarkdown: string) {
-     ),
-   );
-   return {
-+    submitDisabled: () =>
-+      [...container.querySelectorAll("button")].find(
-+        (button) => button.textContent === "Submit answers",
-+      )!.disabled,
-     async pressLink(label: string) {
-       const link = [...container.querySelectorAll("button")].find(
-         (button) => button.textContent === label,
-@@ -140,3 +175,47 @@ it("opens a workspace file link in a question in the thread's file viewer", asyn
-     ],
-   ]);
- });
-+
-+it("holds the submit while an answer of this form is dictated", () => {
-+  harness.voice = { isBusy: true, ownerKey: "env-1:thread-1:request-1:question-1" };
-+  {
-+    using screen = setup("Which path?");
-+    expect(screen.submitDisabled()).toBe(true);
-+  }
-+  harness.voice = { isBusy: true, ownerKey: "composer-draft" };
-+  {
-+    using screen = setup("Which path?");
-+    expect(screen.submitDisabled()).toBe(false);
-+  }
-+  harness.voice = { isBusy: false, ownerKey: null };
-+});
-+
-+it("passes collapsed state as hidden to QuestionAttachments", () => {
-+  {
-+    using _expanded = setup("Which path?", { collapsed: false, allowCustomAnswer: true });
-+    expect(harness.questionAttachmentsHidden).toEqual([false]);
-+  }
-+  {
-+    using _collapsed = setup("Which path?", { collapsed: true, allowCustomAnswer: true });
-+    expect(harness.questionAttachmentsHidden).toEqual([true]);
-+  }
-+});
-+
-+it("disables scroll-to-focus on multi-question forms while a question answer is dictated", () => {
-+  harness.voice = { isBusy: false, ownerKey: null };
-+  {
-+    using _idle = setup("Which path?", { questionCount: 2, allowCustomAnswer: true });
-+    expect(harness.scrollsChildToFocus).toEqual([true]);
-+  }
-+  harness.voice = { isBusy: true, ownerKey: "env-1:thread-1:request-1:question-2" };
-+  {
-+    using _dictating = setup("Which path?", { questionCount: 2, allowCustomAnswer: true });
-+    expect(harness.scrollsChildToFocus).toEqual([false]);
-+  }
-+  harness.voice = { isBusy: true, ownerKey: "composer-draft" };
-+  {
-+    using _other = setup("Which path?", { questionCount: 2, allowCustomAnswer: true });
-+    expect(harness.scrollsChildToFocus).toEqual([true]);
-+  }
-+  harness.voice = { isBusy: false, ownerKey: null };
-+});
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
-index 27fa90e5..450d60a6 100644
+index 27fa90e5a4..450d60a62d 100644
 --- a/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 @@ -37,6 +37,8 @@ import {
@@ -228,8 +60,221 @@ index 27fa90e5..450d60a6 100644
          onPress={() => void props.onSubmit()}
        />
        {props.pendingUserInput.dismissible ? (
+diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx
+new file mode 100644
+index 0000000000..94ba49513a
+--- /dev/null
++++ b/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx
+@@ -0,0 +1,207 @@
++import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
++import type { ReactNode } from "react";
++import { act } from "react";
++import { createRoot } from "react-dom/client";
++import { expect, it, vi } from "vite-plus/test";
++
++import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
++
++const harness = vi.hoisted(() => ({
++  navigate: [] as Array<[string, object | undefined]>,
++  openedUrls: [] as string[],
++  voice: { isBusy: false, ownerKey: null as string | null },
++  questionAttachmentsHidden: [] as Array<boolean | undefined>,
++  scrollsChildToFocus: [] as Array<boolean | undefined>,
++}));
++
++type Children = { children?: ReactNode };
++
++vi.mock("react-native", () => ({
++  Platform: { OS: "ios" },
++  View: ({ children }: Children) => <div>{children}</div>,
++  ScrollView: ({ children, scrollsChildToFocus }: Children & { scrollsChildToFocus?: boolean }) => {
++    harness.scrollsChildToFocus.push(scrollsChildToFocus);
++    return <div>{children}</div>;
++  },
++  Pressable: ({ children, onPress }: Children & { onPress?: () => void }) => (
++    <div onClick={onPress}>{children}</div>
++  ),
++}));
++vi.mock("react-native-reanimated", () => {
++  const animation = { duration: () => ({ easing: () => ({}) }) };
++  return {
++    default: { View: ({ children }: Children) => <div>{children}</div> },
++    Easing: { out: () => () => 0, cubic: () => 0 },
++    FadeInUp: animation,
++    FadeOutDown: animation,
++    useAnimatedStyle: () => ({}),
++    useSharedValue: (value: number) => ({ value, set: () => {} }),
++  };
++});
++vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
++vi.mock("../../components/ui/AppText", () => ({
++  AppText: ({ children }: Children) => <span>{children}</span>,
++}));
++vi.mock("../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
++vi.mock("../../components/ui/Button", () => ({
++  Button: (props: { label: string; disabled?: boolean }) => (
++    <button type="button" disabled={props.disabled}>
++      {props.label}
++    </button>
++  ),
++}));
++vi.mock("../voice-input/VoiceInputProvider", () => ({
++  useGlobalVoiceInput: () => harness.voice,
++}));
++vi.mock("../../state/question-attachments", () => ({
++  questionAttachmentDraftKey: (...parts: string[]) => parts.join(":"),
++}));
++vi.mock("./QuestionAttachments", () => ({
++  QuestionAttachments: (props: { hidden?: boolean }) => {
++    harness.questionAttachmentsHidden.push(props.hidden);
++    return null;
++  },
++}));
++vi.mock("../files/FileMarkdownPreview", () => ({
++  useMarkdownPreviewStyles: () => ({ nativeTextStyle: {} }),
++}));
++vi.mock("../../native/SelectableMarkdownText", () => ({
++  SelectableMarkdownText: (props: { markdown: string; onLinkPress?: (href: string) => void }) => (
++    <p>
++      {[...props.markdown.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)].map(([, label, href]) => (
++        <button key={href} type="button" onClick={() => props.onLinkPress?.(href!)}>
++          {label}
++        </button>
++      ))}
++    </p>
++  ),
++}));
++vi.mock("../../state/entities", () => ({
++  useLiveThreadLinkLabels: (markdown: string) => markdown,
++}));
++vi.mock("../../native/useOpenPullRequest", () => ({
++  useOpenPullRequest: () => async (url: string) => {
++    harness.openedUrls.push(url);
++    return true;
++  },
++}));
++vi.mock("@react-navigation/native", () => ({
++  useNavigation: () => ({
++    navigate: (name: string, params?: object) => harness.navigate.push([name, params]),
++  }),
++}));
++
++import { PendingUserInputCard } from "./PendingUserInputCard";
++
++function setup(
++  questionMarkdown: string,
++  options?: {
++    readonly collapsed?: boolean;
++    readonly allowCustomAnswer?: boolean;
++    readonly questionCount?: number;
++  },
++) {
++  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++  harness.navigate = [];
++  harness.openedUrls = [];
++  harness.questionAttachmentsHidden = [];
++  harness.scrollsChildToFocus = [];
++
++  const questionCount = options?.questionCount ?? 1;
++  const pendingUserInput = {
++    requestId: "request-1" as RuntimeRequestId,
++    responseCapability: "resumable",
++    questions: Array.from({ length: questionCount }, (_, index) => ({
++      id: `question-${index + 1}`,
++      header: index === 0 ? "Review" : `Question ${index + 1}`,
++      question: questionMarkdown,
++      options: [],
++      allowCustomAnswer: options?.allowCustomAnswer ?? false,
++    })),
++  } as unknown as PendingUserInput;
++  const container = document.createElement("div");
++  const root = createRoot(container);
++  act(() =>
++    root.render(
++      <PendingUserInputCard
++        environmentId={"env-1" as EnvironmentId}
++        threadId={"thread-1" as ThreadId}
++        workspaceRoot="/repo"
++        canOperateThread
++        pendingUserInput={pendingUserInput}
++        maxHeight={{ value: 600 } as never}
++        cardProgress={{ value: 1, set: () => {} } as never}
++        cardCoverage={{ value: 0, set: () => {} } as never}
++        collapsed={options?.collapsed ?? false}
++        onToggleCollapsed={() => {}}
++        drafts={{}}
++        answers={{ "question-1": "First" }}
++        respondingUserInputId={null}
++        onSelectOption={() => {}}
++        onChangeCustomAnswer={() => {}}
++        onSubmit={async () => {}}
++        onDismiss={async () => {}}
++      />,
++    ),
++  );
++  return {
++    submitDisabled: () =>
++      [...container.querySelectorAll("button")].find(
++        (button) => button.textContent === "Submit answers",
++      )!.disabled,
++    async pressLink(label: string) {
++      const link = [...container.querySelectorAll("button")].find(
++        (button) => button.textContent === label,
++      );
++      if (!link) throw new Error(`No link labelled ${label}`);
++      await act(async () => link.click());
++    },
++    [Symbol.dispose]() {
++      act(() => root.unmount());
++    },
++  };
++}
++
++it("holds the submit while an answer of this form is dictated", () => {
++  harness.voice = { isBusy: true, ownerKey: "env-1:thread-1:request-1:question-1" };
++  {
++    using screen = setup("Which path?");
++    expect(screen.submitDisabled()).toBe(true);
++  }
++  harness.voice = { isBusy: true, ownerKey: "composer-draft" };
++  {
++    using screen = setup("Which path?");
++    expect(screen.submitDisabled()).toBe(false);
++  }
++  harness.voice = { isBusy: false, ownerKey: null };
++});
++
++it("passes collapsed state as hidden to QuestionAttachments", () => {
++  {
++    using _expanded = setup("Which path?", { collapsed: false, allowCustomAnswer: true });
++    expect(harness.questionAttachmentsHidden).toEqual([false]);
++  }
++  {
++    using _collapsed = setup("Which path?", { collapsed: true, allowCustomAnswer: true });
++    expect(harness.questionAttachmentsHidden).toEqual([true]);
++  }
++});
++
++it("disables scroll-to-focus on multi-question forms while a question answer is dictated", () => {
++  harness.voice = { isBusy: false, ownerKey: null };
++  {
++    using _idle = setup("Which path?", { questionCount: 2, allowCustomAnswer: true });
++    expect(harness.scrollsChildToFocus).toEqual([true]);
++  }
++  harness.voice = { isBusy: true, ownerKey: "env-1:thread-1:request-1:question-2" };
++  {
++    using _dictating = setup("Which path?", { questionCount: 2, allowCustomAnswer: true });
++    expect(harness.scrollsChildToFocus).toEqual([false]);
++  }
++  harness.voice = { isBusy: true, ownerKey: "composer-draft" };
++  {
++    using _other = setup("Which path?", { questionCount: 2, allowCustomAnswer: true });
++    expect(harness.scrollsChildToFocus).toEqual([true]);
++  }
++  harness.voice = { isBusy: false, ownerKey: null };
++});
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.tsx b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-index 067e6ffa..b9b0f976 100644
+index 067e6ffad3..b9b0f97691 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.tsx
 @@ -8,7 +8,7 @@ import { useNativePaste } from "../../lib/useNativePaste";
@@ -450,7 +495,7 @@ index 067e6ffa..b9b0f976 100644
  }
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 new file mode 100644
-index 00000000..f7f8c39c
+index 0000000000..f7f8c39c6e
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 @@ -0,0 +1,315 @@
@@ -770,14 +815,15 @@ index 00000000..f7f8c39c
 +  screen.unmount();
 +});
 diff --git a/apps/mobile/vite.config.ts b/apps/mobile/vite.config.ts
-index e2c5e68d..0ad17759 100644
+index 3459447385..ef0278db3c 100644
 --- a/apps/mobile/vite.config.ts
 +++ b/apps/mobile/vite.config.ts
-@@ -49,6 +49,7 @@ const reactTests = [
-   "src/components/ComposerContextSheet.test.tsx",
+@@ -37,6 +37,8 @@ const reactTests = [
+   "src/features/threads/ThreadMarkdownImage.test.tsx",
+   "src/components/ui/FilePreviewSession.test.tsx",
    "src/features/threads/UsageLimitRecoveryCard.test.tsx",
-   "src/features/threads/PendingUserInputCard.test.tsx",
++  "src/features/threads/PendingUserInputCard.voice.test.tsx",
 +  "src/features/threads/QuestionAttachments.voice.test.tsx",
-   "src/features/threads/HtmlRenderWebView.test.tsx",
    "src/features/threads/NewTaskDraftRouteScreen.test.tsx",
    "src/native/NativeHeaderToolbar.test.tsx",
+   "src/components/ComposerEditor.ios.test.tsx",

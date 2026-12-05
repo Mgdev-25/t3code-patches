@@ -1,5 +1,5 @@
 diff --git a/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
-index 7b69bb1c..f5e30fa6 100644
+index 7b69bb1cbd..f5e30fa613 100644
 --- a/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
 +++ b/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
 @@ -1,9 +1,10 @@
@@ -115,7 +115,7 @@ index 7b69bb1c..f5e30fa6 100644
            <Text className="px-2 text-sm text-foreground-muted">{m(UNAVAILABLE_EXPLANATION)}</Text>
          ) : null}
 diff --git a/apps/mobile/src/features/settings/VoiceModelSection.tsx b/apps/mobile/src/features/settings/VoiceModelSection.tsx
-index f916e430..333558ce 100644
+index f916e4305b..333558ced4 100644
 --- a/apps/mobile/src/features/settings/VoiceModelSection.tsx
 +++ b/apps/mobile/src/features/settings/VoiceModelSection.tsx
 @@ -119,7 +119,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
@@ -128,7 +128,7 @@ index f916e430..333558ce 100644
    let names = languageNames.get(locale);
    if (!names)
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.test.ts b/apps/mobile/src/features/voice-input/voiceDestination.test.ts
-index d5baf1d1..28a07b36 100644
+index f755ba8df1..6fa57172e4 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.test.ts
 +++ b/apps/mobile/src/features/voice-input/voiceDestination.test.ts
 @@ -1,5 +1,6 @@
@@ -138,8 +138,8 @@ index d5baf1d1..28a07b36 100644
 +import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
  import { expect, it, vi } from "vite-plus/test";
  import { appAtomRegistry } from "../../state/atom-registry";
- import {
-@@ -17,11 +18,26 @@ const mocks = vi.hoisted(() => ({
+ import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
+@@ -12,11 +13,26 @@ const mocks = vi.hoisted(() => ({
    markerWrite: vi.fn<(id: string) => void>(),
    probe: vi.fn(),
    fetch: vi.fn<typeof fetch>(),
@@ -166,7 +166,7 @@ index d5baf1d1..28a07b36 100644
  vi.mock("expo-file-system", () => ({
    Paths: { document: "file:///app/" },
    File: class {
-@@ -165,6 +181,10 @@ it("keeps local as the default and never reuses consent for an offline or resele
+@@ -160,6 +176,10 @@ it("keeps local as the default and never reuses consent for an offline or resele
      const options = { signal: new AbortController().signal };
      const recording = await current!.prepare(options);
      await expect(recording.transcribe("file:///voice.m4a", options)).resolves.toBe("hello");
@@ -177,7 +177,7 @@ index d5baf1d1..28a07b36 100644
      expect(mocks.fetch.mock.calls.map(([url, init]) => [String(url), init?.redirect])).toEqual([
        ["https://my-server.test/api/voice/status", "error"],
        ["https://my-server.test/api/voice/transcribe", "error"],
-@@ -188,6 +208,10 @@ it("keeps local as the default and never reuses consent for an offline or resele
+@@ -183,6 +203,10 @@ it("keeps local as the default and never reuses consent for an offline or resele
        .mockResolvedValueOnce(Response.json({ text: "cloud" }));
      const next = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
      await expect(next.transcribe("file:///voice.m4a", options)).resolves.toBe("cloud");
@@ -188,7 +188,7 @@ index d5baf1d1..28a07b36 100644
      mocks.fetch.mockResolvedValueOnce(
        Response.json(
          {
-@@ -259,3 +283,20 @@ it("a late cloud key save cannot override a newer destination choice", () => {
+@@ -230,3 +254,20 @@ it("keeps local as the default and never reuses consent for an offline or resele
      appAtomRegistry.reset();
    }
  });
@@ -210,7 +210,7 @@ index d5baf1d1..28a07b36 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.ts b/apps/mobile/src/features/voice-input/voiceDestination.ts
-index 1a1c1e93..78742030 100644
+index 1a1c1e9396..787420306a 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.ts
 +++ b/apps/mobile/src/features/voice-input/voiceDestination.ts
 @@ -29,6 +29,7 @@ import { requireOptionalNativeModule } from "expo";
@@ -296,10 +296,10 @@ index 1a1c1e93..78742030 100644
        ),
    };
 diff --git a/apps/mobile/src/lib/storage.test.ts b/apps/mobile/src/lib/storage.test.ts
-index 726eea9e..d737cfa1 100644
+index 94b40e3609..025bb3f439 100644
 --- a/apps/mobile/src/lib/storage.test.ts
 +++ b/apps/mobile/src/lib/storage.test.ts
-@@ -134,6 +134,14 @@ describe("mobile connection storage", () => {
+@@ -121,6 +121,14 @@ describe("mobile connection storage", () => {
      });
    });
  
@@ -311,11 +311,11 @@ index 726eea9e..d737cfa1 100644
 +    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 18 });
 +  });
 +
-   it("loads legacy preferences when SQLite is unavailable", async () => {
+   it("falls back to secure storage when SQLite cannot save preferences", async () => {
      mocks.setDatabaseFailures(true, true);
-     await mocks.setItemAsync("t3code.preferences", JSON.stringify({ baseFontSize: 17 }));
+     await expect(savePreferencesPatch({ baseFontSize: 19 })).resolves.toEqual({ baseFontSize: 19 });
 diff --git a/apps/mobile/src/persistence/mobile-preferences.ts b/apps/mobile/src/persistence/mobile-preferences.ts
-index a867345b..8d81d0f4 100644
+index a867345b27..8d81d0f43a 100644
 --- a/apps/mobile/src/persistence/mobile-preferences.ts
 +++ b/apps/mobile/src/persistence/mobile-preferences.ts
 @@ -23,6 +23,7 @@ import {
@@ -361,7 +361,7 @@ index a867345b..8d81d0f4 100644
      preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {
        if (typeof entry !== "object" || entry === null || !isMicrophoneKind(entry.kind)) return [];
 diff --git a/docs/user/voice-input.md b/docs/user/voice-input.md
-index 8d1967b0..09c84f8c 100644
+index 8d1967b09b..09c84f8cda 100644
 --- a/docs/user/voice-input.md
 +++ b/docs/user/voice-input.md
 @@ -8,7 +8,7 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
