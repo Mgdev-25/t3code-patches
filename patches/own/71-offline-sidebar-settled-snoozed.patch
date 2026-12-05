@@ -1,8 +1,8 @@
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index bcea0dffea..385050ad1b 100644
+index 9d1eb30b..870fd85a 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
-@@ -1493,3 +1493,137 @@ describe("sidebar thread card layout", () => {
+@@ -1568,3 +1568,137 @@ describe("sidebar thread card layout", () => {
      }
    });
  });
@@ -141,25 +141,15 @@ index bcea0dffea..385050ad1b 100644
 +  });
 +});
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index b1f2f14c67..45e0107642 100644
+index 0eb0ae9f..0dea01d3 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -687,7 +687,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
-     connectedEnvironmentIds: input.connectedEnvironmentIds,
-   });
-   for (const thread of visible) {
--    const configLoaded = serverConfigs.has(thread.environmentId);
-     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-     if (optimisticDrop?.key === threadKey) {
-       const projected = applySidebarThreadDrop(
-@@ -708,8 +707,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
-       );
-     } else {
-       const section = resolveSidebarThreadSection({
--        snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
--        settled: configLoaded && thread.settledOverride === "settled",
-+        snoozed: effectiveSnoozed(thread, { now: preciseNow }),
-+        settled: thread.settledOverride === "settled",
-         pinned: thread.pinnedAt != null,
-       });
-       (section === "snoozed"
+@@ -684,8 +684,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+     now: preciseNow,
+     scopedProjectKeys,
+     delegatedUnderParent,
+-    snoozeEnvironmentIds: serverConfigs,
+-    settlementEnvironmentIds: serverConfigs,
+     workingShelfEnabled,
+     sortActiveBySend,
+     isWorking: inboxObservation.isWorking,
