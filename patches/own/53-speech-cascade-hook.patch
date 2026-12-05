@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/speech/SpeechService.test.ts b/apps/server/src/speech/SpeechService.test.ts
-index 245e80f201..f593916036 100644
+index 82d9b44348..4d5d5e26df 100644
 --- a/apps/server/src/speech/SpeechService.test.ts
 +++ b/apps/server/src/speech/SpeechService.test.ts
 @@ -1,4 +1,8 @@
@@ -11,17 +11,17 @@ index 245e80f201..f593916036 100644
  import { it } from "@effect/vitest";
  import * as NodeServices from "@effect/platform-node/NodeServices";
  import * as Effect from "effect/Effect";
-@@ -17,6 +21,7 @@ import * as ServerSettings from "../serverSettings.ts";
- import { listNativeSpeechGpuDevices } from "./native.ts";
+@@ -13,6 +17,7 @@ import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+ import * as ServerSettings from "../serverSettings.ts";
  import * as SpeechModelStore from "./SpeechModelStore.ts";
  import * as SpeechService from "./SpeechService.ts";
 +import { resetSpeechCascadeTokenCacheForTests } from "./cascade.ts";
  import { SILERO_VAD } from "./silero.ts";
  
  const native = vi.hoisted(() => ({
-@@ -1105,3 +1110,188 @@ it.effect("does not restart a stream cancelled while native finalization is pend
-     expect(native.reset).toHaveBeenCalledOnce();
-   }).pipe(Effect.provide(layer)),
+@@ -692,3 +697,188 @@ it.effect.each([true])(
+       expect(cpu.dispose).toHaveBeenCalledOnce();
+     }).pipe(Effect.provide(layer)),
  );
 +
 +type CascadeHandler = (req: http.IncomingMessage, res: http.ServerResponse) => void;

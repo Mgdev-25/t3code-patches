@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-index fc24dcb7..3a9145e3 100644
+index a4f4132c5c..5051b7ff76 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 @@ -50,12 +50,12 @@ import {
@@ -26,7 +26,7 @@ index fc24dcb7..3a9145e3 100644
    readonly remarksComplete: boolean;
    readonly watches: ReadonlySet<string>;
    readonly status: string | null;
-@@ -732,15 +734,15 @@ export const make = Effect.gen(function* () {
+@@ -735,15 +737,15 @@ export const make = Effect.gen(function* () {
            fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
          )
        : null;
@@ -45,7 +45,7 @@ index fc24dcb7..3a9145e3 100644
        remarksComplete: plan.activity ? remarks !== null : (last?.remarksComplete ?? false),
        watches: new Set(group.targets.map(watchKey)),
        status: fingerprint?.status ?? null,
-@@ -994,10 +996,19 @@ export const make = Effect.gen(function* () {
+@@ -998,10 +1000,19 @@ export const make = Effect.gen(function* () {
          return Effect.forEach(new Set(unread), readOnChange, { discard: true });
        }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
      );
@@ -69,10 +69,10 @@ index fc24dcb7..3a9145e3 100644
        ),
      );
 diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
-index d81d2348..c28bbebb 100644
+index 58952a8dbe..797fd78af4 100644
 --- a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
 +++ b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
-@@ -6,10 +6,13 @@ import {
+@@ -6,9 +6,12 @@ import {
  import { assert, describe, it } from "@effect/vitest";
  
  import {
@@ -80,14 +80,13 @@ index d81d2348..c28bbebb 100644
 +  PULL_REQUEST_WATCH_SWEEP_MS,
    PULL_REQUEST_WATCH_WAKE_LIMIT,
    evaluatePullRequestWatch as evaluate,
-   pullRequestWatchEndMessage,
    pullRequestWatchMessage,
 +  pullRequestWatchSweepDue,
  } from "./pullRequestWatch.ts";
  
  // These cases read the head once or at one moment, so the no-checks notice never comes due.
-@@ -1241,3 +1244,26 @@ describe("pullRequestWatchEndMessage", () => {
-     assert.equal(closed.notification.summary, "#7: closed, stopped watching");
+@@ -861,3 +864,26 @@ describe("evaluatePullRequestWatch", () => {
+     );
    });
  });
 +
@@ -114,7 +113,7 @@ index d81d2348..c28bbebb 100644
 +  });
 +});
 diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.ts b/apps/server/src/orchestration-v2/pullRequestWatch.ts
-index 5999996e..9d327391 100644
+index 2cfd079f47..1761e140d0 100644
 --- a/apps/server/src/orchestration-v2/pullRequestWatch.ts
 +++ b/apps/server/src/orchestration-v2/pullRequestWatch.ts
 @@ -11,6 +11,27 @@ import * as DateTime from "effect/DateTime";

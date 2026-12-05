@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/speech/http.test.ts b/apps/server/src/speech/http.test.ts
-index 07f2fe6b99..f9eef2665f 100644
+index a989801808..5bf5d14cf2 100644
 --- a/apps/server/src/speech/http.test.ts
 +++ b/apps/server/src/speech/http.test.ts
-@@ -26,6 +26,7 @@ import * as HttpServer from "effect/http/HttpServer";
+@@ -28,6 +28,7 @@ import * as HttpServer from "effect/http/HttpServer";
  import * as HttpApi from "effect/http-api/HttpApi";
  import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
  import type * as NetAddress from "effect/net/NetAddress";
@@ -10,7 +10,7 @@ index 07f2fe6b99..f9eef2665f 100644
  import * as SpeechService from "./SpeechService.ts";
  import * as CloudSpeech from "./CloudSpeech.ts";
  import * as ServerSettings from "../serverSettings.ts";
-@@ -49,6 +50,10 @@ const principal = (...scopes: AuthEnvironmentScope[]) =>
+@@ -52,6 +53,10 @@ const principal = (...scopes: AuthEnvironmentScope[]) => principalWith(new Set(s
  
  const dependencies = Layer.mergeAll(
    Layer.mock(CloudSpeech.CloudSpeech)({}),
@@ -21,42 +21,35 @@ index 07f2fe6b99..f9eef2665f 100644
    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
    Layer.mock(ServerSettings.ServerSettingsService)({
      getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-diff --git a/apps/server/src/speech/postProcessing.test.ts b/apps/server/src/speech/postProcessing.test.ts
-index 3dd64c9b1b..b498592b31 100644
---- a/apps/server/src/speech/postProcessing.test.ts
-+++ b/apps/server/src/speech/postProcessing.test.ts
-@@ -1,10 +1,18 @@
- import * as NodeServices from "@effect/platform-node/NodeServices";
- import { assert, it } from "@effect/vitest";
--import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
+diff --git a/apps/server/src/speech/postProcessing.prompt.test.ts b/apps/server/src/speech/postProcessing.prompt.test.ts
+new file mode 100644
+index 0000000000..52cc80d0f6
+--- /dev/null
++++ b/apps/server/src/speech/postProcessing.prompt.test.ts
+@@ -0,0 +1,83 @@
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { assert, it } from "@effect/vitest";
 +import {
 +  DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
 +  ProviderInstanceId,
-+  type ModelSelection,
 +  type SpeechPostProcessingPromptSettings,
 +} from "@t3tools/contracts";
- import * as Effect from "effect/Effect";
++import * as Effect from "effect/Effect";
 +import * as FileSystem from "effect/FileSystem";
- import * as Layer from "effect/Layer";
++import * as Layer from "effect/Layer";
 +import * as Path from "effect/Path";
- import * as Ref from "effect/Ref";
- 
++import * as Ref from "effect/Ref";
++
 +import { ServerConfig } from "../config.ts";
- import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
- import * as ServerSettings from "../serverSettings.ts";
- import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-@@ -59,6 +67,7 @@ it.effect("cleanup pinned to a provider that cannot generate text uses the text
-           speechPostProcessingModelSelection: acpSelection,
-         }),
-       ),
-+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-voice-cleanup-test-" })),
-       Layer.provide(NodeServices.layer),
-     );
-     yield* Effect.gen(function* () {
-@@ -79,3 +88,63 @@ it.effect("cleanup pinned to a provider that cannot generate text uses the text
-     );
-   }),
- );
++import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
++import * as ServerSettings from "../serverSettings.ts";
++import * as TextGeneration from "../textGeneration/TextGeneration.ts";
++import * as SpeechPostProcessing from "./postProcessing.ts";
++
++const textGenerationSelection = {
++  instanceId: ProviderInstanceId.make("fakeapi"),
++  model: "fake-model",
++};
 +
 +it.effect.each([
 +  ["default", "", "Server prompt from the file.", "Server prompt from the file."],

@@ -122,20 +122,23 @@ index d5c96acaae..cd07ac65d1 100644
        />
        {showsDictation ? (
 diff --git a/apps/mobile/src/features/settings/scheduled-task-editor-state.test.ts b/apps/mobile/src/features/settings/scheduled-task-editor-state.test.ts
-index 1cb656eccd..f17127ad95 100644
+index 15cc774e63..c795559fa6 100644
 --- a/apps/mobile/src/features/settings/scheduled-task-editor-state.test.ts
 +++ b/apps/mobile/src/features/settings/scheduled-task-editor-state.test.ts
-@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
+@@ -2,8 +2,10 @@ import { EnvironmentId } from "@t3tools/contracts";
  import { afterEach, describe, expect, it } from "vite-plus/test";
  
  import { appAtomRegistry } from "../../state/atom-registry";
 +import { composerDraftResetEventAtom } from "../../state/composer-draft-reset-signal";
  import { createDraft } from "./scheduledTaskDraft";
  import {
-   discardScheduledTaskEditor,
-@@ -58,6 +59,31 @@ describe("scheduled task voice draft", () => {
-     updateScheduledTaskEditor((current) => current, editor);
-     expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current).toBeNull();
++  discardScheduledTaskEditor,
+   readScheduledTaskEditor,
+   scheduledTaskEditorSessionAtom,
+   startScheduledTaskEditor,
+@@ -36,6 +38,31 @@ describe("scheduled task voice draft", () => {
+     expect(readScheduledTaskEditor(ownerKey, null)?.draft.prompt).toBe("spoken prompt");
+     expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.initial).toBe(editor);
    });
 +
 +  it("keeps the same voice owner key across environment changes and notifies reset on discard", () => {
@@ -688,18 +691,24 @@ index 1d89a11a17..a3c06a85e9 100644
                  </Pressable>
                ) : null
              ) : (
-diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.test.ts b/apps/mobile/src/features/voice-input/VoiceInputProvider.test.ts
-index 6e5a83de1e..061a2aded7 100644
---- a/apps/mobile/src/features/voice-input/VoiceInputProvider.test.ts
-+++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.test.ts
-@@ -7,9 +7,16 @@ vi.mock("react-native", () => ({
- }));
- vi.mock("react-native-reanimated", () => ({ makeMutable: () => ({ set() {} }) }));
- vi.mock("../showcase/nativeShowcaseScene", () => ({ getNativeShowcaseScene: () => null }));
+diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
+new file mode 100644
+index 0000000000..13198e0961
+--- /dev/null
++++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
+@@ -0,0 +1,182 @@
++import { AsyncResult, Atom } from "effect/reactivity";
++import { expect, it, vi } from "vite-plus/test";
++
++vi.mock("react-native", () => ({
++  Platform: { OS: "ios" },
++  AppState: { addEventListener: () => ({ remove() {} }) },
++}));
++vi.mock("react-native-reanimated", () => ({ makeMutable: () => ({ set() {} }) }));
++vi.mock("../showcase/nativeShowcaseScene", () => ({ getNativeShowcaseScene: () => null }));
 +const deletedFiles = vi.hoisted(() => [] as string[]);
- vi.mock("expo-file-system", () => ({
-   File: class {
--    delete() {}
++vi.mock("expo-file-system", () => ({
++  File: class {
 +    readonly uri: string;
 +    constructor(uri: string) {
 +      this.uri = uri;
@@ -707,35 +716,42 @@ index 6e5a83de1e..061a2aded7 100644
 +    delete() {
 +      deletedFiles.push(this.uri);
 +    }
-   },
- }));
- vi.mock("expo-keep-awake", () => ({
-@@ -31,13 +38,20 @@ vi.mock("../../state/preferences", async () => {
- });
- vi.mock("./voiceDestination", async () => {
-   const { Atom } = await import("effect/reactivity");
--  return { voiceRouteAtom: Atom.make(null) };
++  },
++}));
++vi.mock("expo-keep-awake", () => ({
++  activateKeepAwakeAsync: async () => {},
++  deactivateKeepAwake: async () => {},
++}));
++vi.mock("expo-audio", () => ({
++  AudioModule: {},
++  RecordingPresets: { HIGH_QUALITY: { ios: {}, android: {} } },
++  requestRecordingPermissionsAsync: async () => ({ granted: true }),
++  setAudioModeAsync: vi.fn(async () => {}),
++  setIsAudioActiveAsync: async () => {},
++}));
++vi.mock("../../native/voiceRecorder", () => ({ createVoiceRecorder: vi.fn() }));
++vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: async () => null }));
++vi.mock("../../state/preferences", async () => {
++  const { AsyncResult, Atom } = await import("effect/reactivity");
++  return { mobilePreferencesAtom: Atom.make(AsyncResult.initial()) };
++});
++vi.mock("./voiceDestination", async () => {
++  const { Atom } = await import("effect/reactivity");
 +  return {
 +    voiceGrantAtom: Atom.make(null),
 +    voiceRouteAtom: Atom.make(null),
 +    postProcessVoiceTranscript: () => null,
 +  };
- });
- 
- import { setAudioModeAsync } from "expo-audio";
- import type { MicrophoneEntry } from "../../lib/microphonePriority";
- import { createVoiceRecorder } from "../../native/voiceRecorder";
++});
++
++import type { MicrophoneEntry } from "../../lib/microphonePriority";
++import { createVoiceRecorder } from "../../native/voiceRecorder";
 +import { appAtomRegistry } from "../../state/atom-registry";
 +import { notifyComposerDraftReset } from "../../state/composer-draft-reset-signal";
- import { mobilePreferencesAtom } from "../../state/preferences";
++import { mobilePreferencesAtom } from "../../state/preferences";
 +import { voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
- import { localVoiceTranscriberAtom, voiceInputAtom } from "./VoiceInputProvider";
- import { createVoiceInputTarget } from "./voiceInputSession";
- 
-@@ -106,3 +120,130 @@ it("uses the loaded microphone order when recording starts before preferences hy
-     registry.dispose();
-   }
- });
++import { voiceInputAtom } from "./VoiceInputProvider";
++import { createVoiceInputTarget } from "./voiceInputSession";
 +
 +it("keeps a failed recording across reconnects, and deletes it on draft reset or destination change", async () => {
 +  deletedFiles.length = 0;
@@ -907,12 +923,12 @@ index b92aa0d28d..f8f6e5fea8 100644
      permission.dispose();
      session.dispose();
 diff --git a/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts b/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts
-index c7e393b22f..83b9d20677 100644
+index ff4656df0f..4cbb53493f 100644
 --- a/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts
 +++ b/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts
-@@ -78,3 +78,33 @@ it("trims at most one second of recorder padding and rejects longer recordings",
-   );
-   expect(upload).toHaveBeenCalledOnce();
+@@ -47,3 +47,33 @@ it("uploads normalized mono samples only after the recording is finished", async
+   expect(upload).not.toHaveBeenCalled();
+   await expect(recording.transcribe("file:///draft.m4a", options)).resolves.toBe("hello");
  });
 +
 +it("marks preflightOnly and retries prepare after an aborted or failed preflight", async () => {
@@ -1085,10 +1101,10 @@ index 98188b0bec..1ab652ac1f 100644
    };
  }
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.test.ts b/apps/mobile/src/features/voice-input/voiceDestination.test.ts
-index 28a07b36aa..bdea9544af 100644
+index 6fa57172e4..aafa03b90b 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.test.ts
 +++ b/apps/mobile/src/features/voice-input/voiceDestination.test.ts
-@@ -21,6 +21,11 @@ const mocks = vi.hoisted(() => ({
+@@ -16,6 +16,11 @@ const mocks = vi.hoisted(() => ({
    preferencesChanged:
      vi.fn<(preferences: { speechLanguage?: string; language?: string } | null) => void>(),
  }));
@@ -1100,7 +1116,7 @@ index 28a07b36aa..bdea9544af 100644
  vi.mock("expo", () => ({
    requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
  }));
-@@ -65,14 +70,14 @@ vi.mock("../../state/presentation", () => ({
+@@ -60,14 +65,14 @@ vi.mock("../../state/presentation", () => ({
    environmentPresentations: {
      presentationAtom: Atom.family((id: string) => {
        mocks.probe(id);
@@ -1118,7 +1134,7 @@ index 28a07b36aa..bdea9544af 100644
      }),
    },
  }));
-@@ -81,12 +86,14 @@ vi.mock("../../state/session", async () => {
+@@ -76,12 +81,14 @@ vi.mock("../../state/session", async () => {
    return {
      environmentSession: {
        preparedConnectionValueAtom: Atom.family((environmentId: string) =>
@@ -1139,7 +1155,7 @@ index 28a07b36aa..bdea9544af 100644
          ),
        ),
        sessionStateAtom: Atom.family((_id: string) => Atom.make(true)),
-@@ -95,6 +102,21 @@ vi.mock("../../state/session", async () => {
+@@ -90,6 +97,21 @@ vi.mock("../../state/session", async () => {
    };
  });
  
@@ -1161,7 +1177,7 @@ index 28a07b36aa..bdea9544af 100644
  it.each(["secure store", "marker"])(
    "revokes across restarts when writing the %s fails",
    async (failedStore) => {
-@@ -300,3 +322,37 @@ it("keeps the recording route stable across unrelated preference updates and aut
+@@ -271,3 +293,37 @@ it("keeps the recording route stable across unrelated preference updates and aut
      appAtomRegistry.reset();
    }
  });
@@ -1270,7 +1286,7 @@ index 1d66bfbf41..588bd09cad 100644
          readSpeechCustomWords,
          cloud,
 diff --git a/apps/mobile/src/features/voice-input/voiceInputSession.test.ts b/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
-index bbf1ff006d..50c2bef279 100644
+index 346488a785..8e0cc2ac21 100644
 --- a/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
 +++ b/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
 @@ -1,4 +1,5 @@
@@ -1310,9 +1326,9 @@ index bbf1ff006d..50c2bef279 100644
    const session = new VoiceInputSession({
      recorder,
      getTranscriber: () => ({ prepare }),
-@@ -402,4 +410,199 @@ describe("global voice input", () => {
-     session.setOwnerFocused("first", false);
-     expect(session.getSnapshot().focusedOwners.size).toBe(0);
+@@ -243,4 +251,199 @@ describe("global voice input", () => {
+       vi.useRealTimers();
+     }
    });
 +
 +  it("keeps target retention mounted across a failed upload and off-screen retry, then releases on idle", async () => {
@@ -1691,7 +1707,7 @@ index e5afa6d488..e22cfe5f11 100644
  
    if (persistTimer !== null) {
 diff --git a/apps/mobile/src/state/use-selected-thread-requests.ts b/apps/mobile/src/state/use-selected-thread-requests.ts
-index d4e4ff145d..d00e56d0f6 100644
+index 490a34e040..763c7fa9d4 100644
 --- a/apps/mobile/src/state/use-selected-thread-requests.ts
 +++ b/apps/mobile/src/state/use-selected-thread-requests.ts
 @@ -50,6 +50,7 @@ import {
@@ -1766,9 +1782,9 @@ index d4e4ff145d..d00e56d0f6 100644
    if (changed) appAtomRegistry.set(questionAttachmentPreparationAtom, counts);
  }
  
-@@ -302,6 +353,14 @@ export function useSelectedThreadRequests() {
-       requestId,
-     );
+@@ -336,6 +387,14 @@ export function useSelectedThreadRequests() {
+       );
+     }
      setUserInputDraftOption(requestKey, question, value);
 +    notifyComposerDraftReset(
 +      questionAttachmentDraftKey(
@@ -1782,12 +1798,12 @@ index d4e4ff145d..d00e56d0f6 100644
  
    const onChangeUserInputCustomAnswer = (
 diff --git a/packages/client-runtime/src/voice-input/controller.test.ts b/packages/client-runtime/src/voice-input/controller.test.ts
-index 3d8758af31..2faf67c504 100644
+index 404860bca8..3b9185dabe 100644
 --- a/packages/client-runtime/src/voice-input/controller.test.ts
 +++ b/packages/client-runtime/src/voice-input/controller.test.ts
-@@ -938,4 +938,339 @@ describe("VoiceInputController", () => {
-     expect(harness.recorder.record).not.toHaveBeenCalled();
-     expect(harness.controller.currentState.error).toContain("background");
+@@ -468,4 +468,339 @@ describe("VoiceInputController", () => {
+     expect(harness.controller.currentState.error).toBe("Audio route changed");
+     expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///reset-empty.m4a"]);
    });
 +
 +  it("keeps a failed batch upload when preflightOnly is set, retries once and deletes on success", async () => {

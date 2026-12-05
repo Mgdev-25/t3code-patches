@@ -1,8 +1,17 @@
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 9d1eb30b..870fd85a 100644
+index 0db0663ac3..8b0e908c96 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
-@@ -1568,3 +1568,137 @@ describe("sidebar thread card layout", () => {
+@@ -47,7 +47,7 @@ import {
+   useQuietThreadShells,
+   useServerConfigs,
+ } from "../state/entities";
+-import { useEnvironmentIdentities } from "../state/environments";
++import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+ import { useOrchestrationCommand } from "../state/use-orchestration-command";
+ import { useThreadRunningTerminalIds } from "../state/terminalSessions";
+ import { useTerminalUiStateStore } from "../terminalUiStateStore";
+@@ -947,3 +947,137 @@ describe("sidebar thread card layout", () => {
      }
    });
  });
@@ -141,10 +150,10 @@ index 9d1eb30b..870fd85a 100644
 +  });
 +});
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 0eb0ae9f..0dea01d3 100644
+index 09bdd10887..b359af15b1 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -684,8 +684,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -686,8 +686,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
      now: preciseNow,
      scopedProjectKeys,
      delegatedUnderParent,

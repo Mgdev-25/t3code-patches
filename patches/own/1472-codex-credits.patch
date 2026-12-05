@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/provider/codexUsageLimits.test.ts b/apps/server/src/provider/codexUsageLimits.test.ts
-index 3a5cae4a9d..066e5c121f 100644
+index 37d0c102dc..215d1efa1d 100644
 --- a/apps/server/src/provider/codexUsageLimits.test.ts
 +++ b/apps/server/src/provider/codexUsageLimits.test.ts
-@@ -78,6 +78,51 @@ describe("codexRateLimitsToLimits", () => {
+@@ -47,6 +47,51 @@ describe("codexRateLimitsToLimits", () => {
      ).toBeUndefined();
    });
  
@@ -90,7 +90,7 @@ index 5268523320..669e1d6703 100644
  }
  
 diff --git a/packages/contracts/src/providerUsageLimits.ts b/packages/contracts/src/providerUsageLimits.ts
-index 446d4f1f31..729abcc63d 100644
+index bf31e218d0..1f8c95c9df 100644
 --- a/packages/contracts/src/providerUsageLimits.ts
 +++ b/packages/contracts/src/providerUsageLimits.ts
 @@ -51,6 +51,13 @@ export const ServerProviderUsageLimits = Schema.Struct({
@@ -108,12 +108,12 @@ index 446d4f1f31..729abcc63d 100644
      Schema.Struct({
        label: TrimmedNonEmptyString,
 diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
-index 5004134f46..5a12ad7e40 100644
+index aabfafea34..345a2f0af8 100644
 --- a/packages/provider-core/src/server/usageLimits.test.ts
 +++ b/packages/provider-core/src/server/usageLimits.test.ts
-@@ -187,6 +187,24 @@ describe("applyUsageLimitsUpdate", () => {
-       zeroSpendCap: true,
-     });
+@@ -155,6 +155,24 @@ describe("applyUsageLimitsUpdate", () => {
+       }),
+     ).toEqual({ ...published, checkedAt: "2026-09-03T12:00:05.000Z" });
    });
 +
 +  it("keeps the Codex credit flags when a streamed or replaced window set arrives", () => {
@@ -137,10 +137,10 @@ index 5004134f46..5a12ad7e40 100644
  
  describe("resolveUsageLimitsAfterProbe", () => {
 diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
-index d5a7619e0d..d29b9435b6 100644
+index c3cecbc603..dcc8dcfacd 100644
 --- a/packages/provider-core/src/server/usageLimits.ts
 +++ b/packages/provider-core/src/server/usageLimits.ts
-@@ -72,7 +72,11 @@ export function applyUsageLimitsUpdate(input: {
+@@ -74,7 +74,11 @@ export function applyUsageLimitsUpdate(input: {
        previous.windows.every((window, index) => usageWindowEquals(window, next.windows[index]!))
      )
        return previous;
@@ -153,7 +153,7 @@ index d5a7619e0d..d29b9435b6 100644
    }
    if (update.windows.length === 0) {
      return previous;
-@@ -105,6 +109,7 @@ export function applyUsageLimitsUpdate(input: {
+@@ -107,6 +111,7 @@ export function applyUsageLimitsUpdate(input: {
    return {
      ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
      ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
@@ -162,10 +162,10 @@ index d5a7619e0d..d29b9435b6 100644
      ...(unavailable !== undefined ? { unavailable } : {}),
    };
 diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
-index 6fe6c70a89..b6fe5398b9 100644
+index 79473f6771..51dbf615d8 100644
 --- a/packages/shared/src/usageLimits.ts
 +++ b/packages/shared/src/usageLimits.ts
-@@ -64,10 +64,15 @@ export function exhaustedUsageWindow(
+@@ -62,10 +62,15 @@ export function exhaustedUsageWindow(
      }
      case "codex": {
        // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.

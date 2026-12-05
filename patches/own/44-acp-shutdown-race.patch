@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index f238175879..c696290881 100644
+index a42d43341e..5f29a4b063 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -2663,7 +2663,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2763,7 +2763,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          projection.thread.deletedAt !== null ||
          // A thread waiting to move, moving or moved starts nothing more here.
          (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
@@ -14,7 +14,7 @@ index f238175879..c696290881 100644
        ) {
          return;
        }
-@@ -17109,6 +17112,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -17390,6 +17393,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
          const selectedRun = queued.find((run) => run.id === selectedRunId);
          if (selectedRunId !== undefined) {
@@ -37,7 +37,7 @@ index f238175879..c696290881 100644
            const selectedMessage = projection.messages.find(
              (message) => message.id === selectedRun?.userMessageId,
            );
-@@ -17588,14 +17607,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -17871,14 +17890,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          commandThreadId: commandThreadId(command),
        });
      }
@@ -66,10 +66,10 @@ index f238175879..c696290881 100644
          }),
        );
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.test.ts b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-index 61b36da93c..dc5279322d 100644
+index 8e0aee86aa..1214734a91 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.test.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-@@ -1761,6 +1761,71 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
+@@ -1717,6 +1717,71 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
    }).pipe(Effect.provide(layerTest)),
  );
  
@@ -138,14 +138,14 @@ index 61b36da93c..dc5279322d 100644
 +  }).pipe(Effect.provide(layerTest)),
 +);
 +
- it.effect("SQL shells flag only an active turn blocked solely on T3 thread waits", () =>
-   Effect.gen(function* () {
-     const store = yield* ProjectionStore.ProjectionStoreV2;
+ const addOrphanedRecoveryCandidate = Effect.fn("addOrphanedRecoveryCandidate")(function* (
+   suffix: string,
+ ) {
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index b66a229ae5..90c35cc2e8 100644
+index 465f917e93..65367a18d7 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -6873,7 +6873,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -7070,7 +7070,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                  AND json_extract(payload_json, '$.queueHeld') IS NOT 1)
              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
                WHERE thread_id = ${threadId}
@@ -159,10 +159,10 @@ index b66a229ae5..90c35cc2e8 100644
            }),
          )
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-index a21ac7d0de..d1f7cce6a4 100644
+index 9131a64d8d..4bbaa29ce6 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-@@ -5051,6 +5051,95 @@ it.effect.each(["manual_shutdown", "server_shutdown"] as const)(
+@@ -3883,6 +3883,95 @@ it.effect.each(["manual_shutdown", "server_shutdown"] as const)(
      }),
  );
  
@@ -256,13 +256,13 @@ index a21ac7d0de..d1f7cce6a4 100644
 +);
 +
  it.effect(
-   "ProviderSessionManagerV2 cancels a pending approval when a detach releases its session",
+   "ProviderSessionManagerV2 persists session-scoped requests and recovered commands without a run",
    () =>
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-index f43d20bfbb..83e6b9d175 100644
+index c73ca6ff43..a3fe924cc6 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-@@ -361,6 +361,8 @@ interface LiveSessionEntry {
+@@ -363,6 +363,8 @@ interface LiveSessionEntry {
    >;
    readonly requestEventPermit: Semaphore.Semaphore;
    readonly scope: Scope.Closeable;
@@ -271,7 +271,7 @@ index f43d20bfbb..83e6b9d175 100644
    /** Increases with every open, so a late release can tell a replacement took its session id. */
    readonly openGeneration: number;
    readonly idleGeneration: number;
-@@ -1550,6 +1552,7 @@ export const layerWithOptions = (
+@@ -1637,6 +1639,7 @@ export const layerWithOptions = (
        const removeLiveEntry = Effect.fn("ProviderSessionManager.removeLiveEntry")(
          function* (input: {
            readonly providerSessionId: ProviderSessionId;
@@ -279,7 +279,7 @@ index f43d20bfbb..83e6b9d175 100644
            readonly onlyIfIdleGeneration?: number;
            readonly keepIfBusyOtherThan?: OwnBusyTurns;
            readonly keepIf?: Effect.Effect<boolean>;
-@@ -1559,6 +1562,9 @@ export const layerWithOptions = (
+@@ -1646,6 +1649,9 @@ export const layerWithOptions = (
            if (candidate === undefined) {
              return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
            }
@@ -289,7 +289,7 @@ index f43d20bfbb..83e6b9d175 100644
            const remove = (keepRequested: boolean) =>
              Effect.zip(
                Ref.modify(sessions, (current) => {
-@@ -3174,7 +3180,7 @@ export const layerWithOptions = (
+@@ -3365,7 +3371,7 @@ export const layerWithOptions = (
            // Several adapters never end their event stream, and a parked pump retains the whole session.
            Stream.interruptWhen(Deferred.await(sessionClosed)),
            Stream.runForEach((nativeEvent) => {
@@ -298,7 +298,7 @@ index f43d20bfbb..83e6b9d175 100644
              // Live output bypasses persistence and subscribers so floods cannot delay domain events.
              if (nativeEvent.type === "command_output.delta") {
                return commandOutput.append(nativeEvent);
-@@ -3319,7 +3325,7 @@ export const layerWithOptions = (
+@@ -3510,7 +3516,7 @@ export const layerWithOptions = (
            Effect.exit,
            Effect.flatMap((exit) =>
              Effect.gen(function* () {
@@ -307,7 +307,7 @@ index f43d20bfbb..83e6b9d175 100644
                const current = (yield* Ref.get(sessions)).get(
                  sessionKey(entry.runtime.providerSessionId),
                );
-@@ -3396,6 +3402,7 @@ export const layerWithOptions = (
+@@ -3587,6 +3593,7 @@ export const layerWithOptions = (
        // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
        const sessionScopes = yield* Scope.make("parallel");
        const shutdown = Effect.gen(function* () {
@@ -315,7 +315,7 @@ index f43d20bfbb..83e6b9d175 100644
          const activeSessions = [...(yield* Ref.get(sessions)).values()];
          yield* Effect.forEach(
            activeSessions,
-@@ -3598,6 +3605,7 @@ export const layerWithOptions = (
+@@ -3789,6 +3796,7 @@ export const layerWithOptions = (
                  eventSubscribers,
                  requestEventPermit: yield* Semaphore.make(1),
                  scope: sessionScope,
@@ -324,11 +324,11 @@ index f43d20bfbb..83e6b9d175 100644
                  idleGeneration: 0,
                  busyTurns: new Set(),
 diff --git a/apps/server/src/orchestration-v2/RestartContinuation.test.ts b/apps/server/src/orchestration-v2/RestartContinuation.test.ts
-index d4ead68d8d..9e335d95c7 100644
+index f3336eb619..a5fbf722a5 100644
 --- a/apps/server/src/orchestration-v2/RestartContinuation.test.ts
 +++ b/apps/server/src/orchestration-v2/RestartContinuation.test.ts
-@@ -1373,7 +1373,8 @@ it.effect.each([
-   ["command", "expired", "not_resumable", false],
+@@ -989,7 +989,8 @@ it.effect.each([
+   ["user_input", "expired", "not_resumable", false],
    ["user_input", "resolved", "live", true],
    ["command", "cancelled", "live", true],
 -  ["user_input", "pending", "message", true],
@@ -353,7 +353,7 @@ index 68f840c08a..00c13dcfba 100644
            request.responseCapability.type === "not_resumable" &&
            turn !== undefined &&
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 7f8b99eea2..276209717e 100644
+index fcb72e4a26..3c7b0ded15 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -50,6 +50,7 @@ import {
@@ -364,7 +364,7 @@ index 7f8b99eea2..276209717e 100644
  import * as DateTime from "effect/DateTime";
  import * as Deferred from "effect/Deferred";
  import * as Fiber from "effect/Fiber";
-@@ -15872,3 +15873,797 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
+@@ -12809,3 +12810,797 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
      );
    },
  );
@@ -1163,10 +1163,10 @@ index 7f8b99eea2..276209717e 100644
 +  }).pipe(Effect.provide(layerTest)),
 +);
 diff --git a/apps/server/src/process/agentScope.test.ts b/apps/server/src/process/agentScope.test.ts
-index 15bd37b272..48c082869a 100644
+index 8cec7ba5ba..d0f1327027 100644
 --- a/apps/server/src/process/agentScope.test.ts
 +++ b/apps/server/src/process/agentScope.test.ts
-@@ -73,6 +73,7 @@ const withFakeSystemd = <A, E>(
+@@ -51,6 +51,7 @@ const withFakeSystemd = <A, E>(
      noBinSh = false,
      noScopes = false,
      relativePath = false,
@@ -1174,7 +1174,7 @@ index 15bd37b272..48c082869a 100644
    }: {
      readonly oomPolicy?: boolean;
      readonly stopFails?: boolean;
-@@ -81,6 +82,7 @@ const withFakeSystemd = <A, E>(
+@@ -59,6 +60,7 @@ const withFakeSystemd = <A, E>(
      readonly noBinSh?: boolean;
      readonly noScopes?: boolean;
      readonly relativePath?: boolean;
@@ -1182,7 +1182,7 @@ index 15bd37b272..48c082869a 100644
    } = {},
  ) =>
    Effect.gen(function* () {
-@@ -139,10 +141,10 @@ const withFakeSystemd = <A, E>(
+@@ -117,10 +119,10 @@ const withFakeSystemd = <A, E>(
        Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
        Effect.provideService(ProcessRunner.ProcessRunner, runner),
        Effect.provideService(HostProcess.Platform, "linux"),
@@ -1197,7 +1197,7 @@ index 15bd37b272..48c082869a 100644
        Effect.provideService(FileSystem.FileSystem, {
          ...fileSystem,
          exists: (path) =>
-@@ -619,4 +621,38 @@ describe("AgentScope service", () => {
+@@ -380,4 +382,38 @@ describe("AgentScope service", () => {
        }),
      ),
    );
@@ -1237,7 +1237,7 @@ index 15bd37b272..48c082869a 100644
 +  );
  });
 diff --git a/apps/server/src/process/agentScope.ts b/apps/server/src/process/agentScope.ts
-index 3394787cff..2064696a6d 100644
+index f072c11c30..d1b7a46dea 100644
 --- a/apps/server/src/process/agentScope.ts
 +++ b/apps/server/src/process/agentScope.ts
 @@ -94,6 +94,8 @@ function parseCgroupCounter(text: string, key: string): number | undefined {

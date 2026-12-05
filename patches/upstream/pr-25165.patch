@@ -1,5 +1,5 @@
 diff --git a/docs/user/providers-muse.md b/docs/user/providers-muse.md
-index fd2734eb..3024df8f 100644
+index fd2734eb4d..3024df8f5f 100644
 --- a/docs/user/providers-muse.md
 +++ b/docs/user/providers-muse.md
 @@ -7,7 +7,7 @@ Run [Muse Code](https://dev.meta.ai/docs/muse-code) on your T3 Code server. Muse
@@ -20,7 +20,7 @@ index fd2734eb..3024df8f 100644
  - **Skills**: Muse loads its own skills (`muse skills` on the host); they do not appear in the composer's `$` menu.
  - **Forks & rewind**: Forking starts a new session with copied conversation context; conversation rewind is not supported.
 diff --git a/docs/user/usage.md b/docs/user/usage.md
-index f8c04e3a..4f5d1629 100644
+index f8c04e3ac1..4f5d1629c2 100644
 --- a/docs/user/usage.md
 +++ b/docs/user/usage.md
 @@ -39,7 +39,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
@@ -33,50 +33,10 @@ index f8c04e3a..4f5d1629 100644
  - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
  
 diff --git a/packages/provider-core/src/server/managedProvider.test.ts b/packages/provider-core/src/server/managedProvider.test.ts
-index 42082520..96673e76 100644
+index f25622b397..e21c5e2cb4 100644
 --- a/packages/provider-core/src/server/managedProvider.test.ts
 +++ b/packages/provider-core/src/server/managedProvider.test.ts
-@@ -1018,7 +1018,8 @@ describe("makeManagedServerProvider", () => {
-     { name: "no reading", hasUsage: false, clearPlan: false },
-     { name: "an empty reading after clearing the plan", hasUsage: true, clearPlan: true },
-     { name: "no reading after clearing the plan", hasUsage: false, clearPlan: true },
--  ])("keeps the live plan and limits after $name", ({ hasUsage, clearPlan }) =>
-+    { name: "a label-only account reading", hasUsage: true, clearPlan: false, labelOnly: true },
-+  ])("keeps the live plan and limits after $name", ({ hasUsage, clearPlan, labelOnly }) =>
-     Effect.scoped(
-       Effect.gen(function* () {
-         const started = yield* Deferred.make<void>();
-@@ -1037,7 +1038,11 @@ describe("makeManagedServerProvider", () => {
-             }
-             return {
-               ...refreshedSnapshot,
--              auth: { status: "authenticated", label: "tier-1" },
-+              auth: {
-+                status: "authenticated",
-+                label: "tier-1",
-+                ...(labelOnly ? { type: "accountLogin" as const } : {}),
-+              },
-               ...(hasUsage
-                 ? { usageLimits: { checkedAt: refreshedSnapshot.checkedAt, windows: [] } }
-                 : {}),
-@@ -1062,8 +1067,14 @@ describe("makeManagedServerProvider", () => {
-         }
-         yield* Deferred.succeed(release, undefined);
-         const refreshed = yield* Fiber.join(refresh);
--        assert.strictEqual(refreshed.auth.label, clearPlan ? undefined : "tier-2");
--        assert.strictEqual(refreshed.usageLimits?.windows[0]?.usedPercent, 70);
-+        assert.strictEqual(
-+          refreshed.auth.label,
-+          labelOnly ? "tier-1" : clearPlan ? undefined : "tier-2",
-+        );
-+        assert.strictEqual(
-+          refreshed.usageLimits?.windows[0]?.usedPercent,
-+          labelOnly ? undefined : 70,
-+        );
-         assert.strictEqual(refreshed.usageLimits?.unavailable, undefined);
-       }),
-     ).pipe(Effect.provide(layerAlwaysRunTest)),
-@@ -1098,6 +1109,70 @@ describe("makeManagedServerProvider", () => {
+@@ -706,6 +706,70 @@ describe("makeManagedServerProvider", () => {
      ).pipe(Effect.provide(layerAlwaysRunTest)),
    );
  
@@ -144,14 +104,14 @@ index 42082520..96673e76 100644
 +    ).pipe(Effect.provide(layerProviderHost({ runBackgroundWork: false }))),
 +  );
 +
-   it.effect("keeps sparse usage unavailable after probe failure until a full probe recovers", () =>
-     Effect.scoped(
-       Effect.gen(function* () {
+   it.effect(
+     "refreshUsage uses checkUsageLimits directly without probing provider or maintenance",
+     () =>
 diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
-index 14c3cfa4..30318456 100644
+index 5e099dfeeb..13a8cab1d1 100644
 --- a/packages/provider-core/src/server/managedProvider.ts
 +++ b/packages/provider-core/src/server/managedProvider.ts
-@@ -348,8 +348,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -349,8 +349,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
            const previous = state.snapshot.auth;
            const differs = (a: string | undefined, b: string | undefined) =>
              a !== undefined && b !== undefined && a !== b;
@@ -165,7 +125,7 @@ index 14c3cfa4..30318456 100644
              (probedSnapshot.auth.workspaceId !== undefined &&
                probedSnapshot.auth.workspaceId !== previous.workspaceId);
            const usageLimits = switchedAccount
-@@ -366,7 +370,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -367,7 +371,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                ? undefined
                : state.snapshot.auth.workspaceId;
            const usageAuthLabel =
@@ -176,7 +136,7 @@ index 14c3cfa4..30318456 100644
                ? state.usageAuthLabel
                : undefined;
            const labeledProbe =
-@@ -431,6 +437,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -432,6 +438,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                previous: state.snapshot.usageLimits,
                update,
                checkedAt: update.checkedAt,
@@ -185,7 +145,7 @@ index 14c3cfa4..30318456 100644
          const { auth } = state.snapshot;
          const label = update.windows.length > 0 ? update.authLabel : undefined;
 diff --git a/packages/provider-core/src/server/snapshot.ts b/packages/provider-core/src/server/snapshot.ts
-index 2af61f3a..84d15a7e 100644
+index 2af61f3adc..84d15a7e6a 100644
 --- a/packages/provider-core/src/server/snapshot.ts
 +++ b/packages/provider-core/src/server/snapshot.ts
 @@ -13,6 +13,7 @@ export type ProviderUsageLimitsReport = ProviderUsageLimitsUpdate & {
@@ -197,13 +157,14 @@ index 2af61f3a..84d15a7e 100644
  
  export interface ManagedServerProvider {
 diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
-index 2acdb0ba..5004134f 100644
+index 0f56328db1..aabfafea34 100644
 --- a/packages/provider-core/src/server/usageLimits.test.ts
 +++ b/packages/provider-core/src/server/usageLimits.test.ts
-@@ -89,6 +89,89 @@ describe("applyUsageLimitsUpdate", () => {
-     ).toEqual({ checkedAt, windows: [weekly], unavailable: { reason: "probeFailed" } });
+@@ -72,6 +72,89 @@ describe("applyUsageLimitsUpdate", () => {
+       windows: [{ ...session, usedPercent: 55 }, weekly],
+     });
    });
- 
++
 +  it("accepts a first whole-state report without a failure notice", () => {
 +    expect(
 +      applyUsageLimitsUpdate({
@@ -286,12 +247,11 @@ index 2acdb0ba..5004134f 100644
 +      }),
 +    ).toEqual({ ...published, checkedAt: "2026-09-03T12:00:05.000Z" });
 +  });
-+
-   it("preserves reset credits and a $0 cap when a streamed window update changes usage", () => {
-     const resetCredits = { availableCount: 2, nextExpiresAt: "2026-10-01T00:00:00.000Z" };
-     const next = applyUsageLimitsUpdate({
+ });
+ 
+ describe("resolveUsageLimitsAfterProbe", () => {
 diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
-index 37bc8160..c3cecbc6 100644
+index 37bc816040..c3cecbc603 100644
 --- a/packages/provider-core/src/server/usageLimits.ts
 +++ b/packages/provider-core/src/server/usageLimits.ts
 @@ -53,9 +53,30 @@ export function applyUsageLimitsUpdate(input: {
@@ -327,10 +287,10 @@ index 37bc8160..c3cecbc6 100644
    }
    const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
 diff --git a/packages/provider-muse/src/server/adapter.test.ts b/packages/provider-muse/src/server/adapter.test.ts
-index b446bbf7..f2a2759e 100644
+index 360b58f3e4..c958ccf05d 100644
 --- a/packages/provider-muse/src/server/adapter.test.ts
 +++ b/packages/provider-muse/src/server/adapter.test.ts
-@@ -42,7 +42,6 @@ import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
+@@ -40,7 +40,6 @@ import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
  import type { MuseSdkHost, MuseSdkHostOptions } from "./sdk.ts";
  import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
  import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -338,7 +298,7 @@ index b446bbf7..f2a2759e 100644
  import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
  import { makeMuseAdapterV2, type MuseAdapterV2Options } from "./adapter.ts";
  
-@@ -187,10 +186,11 @@ const makeFakeMuse = Effect.fnUntraced(function* (idPrefix = "native") {
+@@ -185,10 +184,11 @@ const makeFakeMuse = Effect.fnUntraced(function* (idPrefix = "native") {
        Effect.sync(() => {
          notify({ jsonrpc: "2.0", method, params: { sessionId, ...params } });
        }),
@@ -354,7 +314,7 @@ index b446bbf7..f2a2759e 100644
      takeCall: Effect.fnUntraced(function* (method: string) {
        while (true) {
          const call = yield* Queue.take(requests);
-@@ -209,7 +209,12 @@ const makeHarness = Effect.fnUntraced(function* (
+@@ -207,7 +207,12 @@ const makeHarness = Effect.fnUntraced(function* (
    policy = runtimePolicy,
    overrides: Pick<
      MuseAdapterV2Options,
@@ -368,7 +328,7 @@ index b446bbf7..f2a2759e 100644
    > = {},
  ) {
    let hostCount = 0;
-@@ -361,6 +366,7 @@ const startConversation = Effect.fnUntraced(function* (
+@@ -359,6 +364,7 @@ const startConversation = Effect.fnUntraced(function* (
    return { nativeId: call.commandId!, providerTurn: event.providerTurn };
  });
  
@@ -376,15 +336,7 @@ index b446bbf7..f2a2759e 100644
  const SUBSCRIPTION_USAGE = {
    window: { usedPercent: 0, windowDurationMins: 300, resetsAtMs: 1791465557000 },
    weekly: { usedPercent: 5, resetsAtMs: 1791763200000 },
-@@ -371,7 +377,6 @@ const QUOTA_MESSAGE =
-   "API error 429: Subscription quota exhausted. Your usage window resets soon. (rate_limit_error)";
- const RELAYED_QUOTA_MESSAGE =
-   "API error 429: All credentials for model muse-wonder-1.0-contributor are cooling down (last error: rate_limit_exceeded: Subscription quota exhausted. Your usage window resets at 2026-10-13T10:45:52Z.) (after 10 provider attempts)";
--
- const approval = (turnId: string) => ({
-   approvalId: "approval-1",
-   turnId,
-@@ -621,7 +626,7 @@ describe("MuseAdapterV2", () => {
+@@ -548,7 +554,7 @@ describe("MuseAdapterV2", () => {
    it.effect("stops at a Meta usage limit until every exhausted window resets", () =>
      Effect.gen(function* () {
        const fake = yield* makeFakeMuse();
@@ -393,7 +345,7 @@ index b446bbf7..f2a2759e 100644
        const harness = yield* makeHarness(
          fake,
          INSTANCE_ID,
-@@ -629,7 +634,7 @@ describe("MuseAdapterV2", () => {
+@@ -556,7 +562,7 @@ describe("MuseAdapterV2", () => {
          undefined,
          undefined,
          runtimePolicy,
@@ -402,7 +354,7 @@ index b446bbf7..f2a2759e 100644
        );
        yield* fake.emitHostWide("usage/changed", {
          ...SUBSCRIPTION_USAGE,
-@@ -648,8 +653,8 @@ describe("MuseAdapterV2", () => {
+@@ -575,8 +581,8 @@ describe("MuseAdapterV2", () => {
        assert.strictEqual(terminal.failure?.class, "usage_limit");
        assert.strictEqual(terminal.failure?.resetAt, "2026-10-08T13:19:17.000Z");
        assert.deepStrictEqual(
@@ -413,25 +365,7 @@ index b446bbf7..f2a2759e 100644
        );
        assert.isTrue(
          harness.allEvents.some(
-@@ -712,7 +717,7 @@ describe("MuseAdapterV2", () => {
-   it.effect("skips an unreadable usage report without ending the session", () =>
-     Effect.gen(function* () {
-       const fake = yield* makeFakeMuse();
--      const reports: Array<ProviderUsageLimitsReport> = [];
-+      const reports: Array<MuseSubscriptionUsage> = [];
-       const harness = yield* makeHarness(
-         fake,
-         INSTANCE_ID,
-@@ -720,7 +725,7 @@ describe("MuseAdapterV2", () => {
-         undefined,
-         undefined,
-         runtimePolicy,
--        { onUsageLimits: (report) => Effect.sync(() => void reports.push(report)) },
-+        { onSubscriptionUsage: (report) => Effect.sync(() => void reports.push(report)) },
-       );
-       yield* fake.emitHostWide("usage/changed", { window: "not usage" });
-       yield* fake.emitHostWide("usage/changed", {
-@@ -741,6 +746,42 @@ describe("MuseAdapterV2", () => {
+@@ -619,6 +625,42 @@ describe("MuseAdapterV2", () => {
      }).pipe(Effect.scoped, Effect.provide(testLayer)),
    );
  
@@ -475,7 +409,7 @@ index b446bbf7..f2a2759e 100644
      Effect.gen(function* () {
        const fake = yield* makeFakeMuse();
 diff --git a/packages/provider-muse/src/server/adapter.ts b/packages/provider-muse/src/server/adapter.ts
-index 0e10c715..b9e62b2e 100644
+index 0e10c715e4..b9e62b2ef5 100644
 --- a/packages/provider-muse/src/server/adapter.ts
 +++ b/packages/provider-muse/src/server/adapter.ts
 @@ -64,11 +64,7 @@ import {
@@ -561,7 +495,7 @@ index 0e10c715..b9e62b2e 100644
          const environment = McpProviderSession.withAgentDeviceEnvironment(
            options.environment,
 diff --git a/packages/provider-muse/src/server/driver.ts b/packages/provider-muse/src/server/driver.ts
-index 0dd6a593..f3d2423f 100644
+index 0dd6a593d8..f3d2423f86 100644
 --- a/packages/provider-muse/src/server/driver.ts
 +++ b/packages/provider-muse/src/server/driver.ts
 @@ -1,12 +1,13 @@
@@ -721,7 +655,7 @@ index 0dd6a593..f3d2423f 100644
      const textGeneration = yield* makeMuseTextGeneration(effectiveConfig, {
        environment: processEnvironment,
 diff --git a/packages/provider-muse/src/server/modelCatalog.test.ts b/packages/provider-muse/src/server/modelCatalog.test.ts
-index 277190c4..1eb78a1e 100644
+index 277190c4d5..1eb78a1e54 100644
 --- a/packages/provider-muse/src/server/modelCatalog.test.ts
 +++ b/packages/provider-muse/src/server/modelCatalog.test.ts
 @@ -1,8 +1,144 @@
@@ -871,7 +805,7 @@ index 277190c4..1eb78a1e 100644
      const fallback = museModelCapabilities();
      expect(resolveMuseReasoningEffort(fallback, undefined)).toBe("high");
 diff --git a/packages/provider-muse/src/server/modelCatalog.ts b/packages/provider-muse/src/server/modelCatalog.ts
-index a99deca5..e1348096 100644
+index a99deca535..e1348096b8 100644
 --- a/packages/provider-muse/src/server/modelCatalog.ts
 +++ b/packages/provider-muse/src/server/modelCatalog.ts
 @@ -4,7 +4,9 @@ import { ModelCapabilities, ServerProviderModel } from "@t3tools/contracts";
@@ -938,7 +872,7 @@ index a99deca5..e1348096 100644
 +  return { models, account: Option.getOrUndefined(account) };
  });
 diff --git a/packages/provider-muse/src/server/protocol.ts b/packages/provider-muse/src/server/protocol.ts
-index 87c9c922..f4232ce7 100644
+index 87c9c922ef..f4232ce71b 100644
 --- a/packages/provider-muse/src/server/protocol.ts
 +++ b/packages/provider-muse/src/server/protocol.ts
 @@ -167,7 +167,10 @@ const DateMillis = Schema.Finite.check(
@@ -968,7 +902,7 @@ index 87c9c922..f4232ce7 100644
  export const MuseRetryScheduled = Schema.Struct({
    turnId: NonEmptyString,
 diff --git a/packages/provider-muse/src/server/sdk.ts b/packages/provider-muse/src/server/sdk.ts
-index aece589b..2f3e4056 100644
+index e85968848c..6f97068d55 100644
 --- a/packages/provider-muse/src/server/sdk.ts
 +++ b/packages/provider-muse/src/server/sdk.ts
 @@ -58,6 +58,8 @@ export interface MuseSdkHostOptions {
@@ -1007,7 +941,7 @@ index aece589b..2f3e4056 100644
      ]);
      if (host.initializeResult.schema?.version !== 1) {
 diff --git a/packages/provider-muse/src/server/status.test.ts b/packages/provider-muse/src/server/status.test.ts
-index a5e51cf9..24583290 100644
+index cfe5dd55f2..500f65e496 100644
 --- a/packages/provider-muse/src/server/status.test.ts
 +++ b/packages/provider-muse/src/server/status.test.ts
 @@ -2,6 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1039,10 +973,11 @@ index a5e51cf9..24583290 100644
        command: vi.fn(async () => ({})),
        mintCommandId: () => "test-command",
        onNotification: () => {},
-@@ -119,6 +123,158 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
+@@ -106,4 +110,157 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
+       expect(host.close).toHaveBeenCalledOnce();
      }),
    );
- 
++
 +  it.effect("keeps a slow catalog when the optional account probe never answers", () =>
 +    Effect.gen(function* () {
 +      const binaryPath = yield* fakeCli();
@@ -1195,11 +1130,9 @@ index a5e51cf9..24583290 100644
 +      expect(museAccountAuth(undefined)).toEqual({ status: "unknown" });
 +    }),
 +  );
-   it.effect("keeps an empty discovered catalog empty instead of advertising a fallback model", () =>
-     Effect.gen(function* () {
-       const binaryPath = yield* fakeCli();
+ });
 diff --git a/packages/provider-muse/src/server/status.ts b/packages/provider-muse/src/server/status.ts
-index 344ae1d1..ed26762c 100644
+index 344ae1d1a6..ed26762cce 100644
 --- a/packages/provider-muse/src/server/status.ts
 +++ b/packages/provider-muse/src/server/status.ts
 @@ -1,5 +1,5 @@
@@ -1309,51 +1242,32 @@ index 344ae1d1..ed26762c 100644
          ? { status: "ready" }
          : {
 diff --git a/packages/provider-muse/src/server/usageLimits.test.ts b/packages/provider-muse/src/server/usageLimits.test.ts
-index dddea9e6..2e808d33 100644
+index dbcf4ffc73..07a8343279 100644
 --- a/packages/provider-muse/src/server/usageLimits.test.ts
 +++ b/packages/provider-muse/src/server/usageLimits.test.ts
-@@ -3,8 +3,13 @@ import { describe, expect, it } from "@effect/vitest";
+@@ -1,7 +1,16 @@
+ import { describe, expect, it } from "@effect/vitest";
+ 
  import type { MuseSubscriptionUsage } from "./protocol.ts";
- import {
-   isMuseUsageLimitFailure,
+-import { isMuseUsageLimitFailure, museUsageLimitResetAt } from "./usageLimits.ts";
++import {
++  isMuseUsageLimitFailure,
 +  museStatusUsageLimits,
 +  museUsageAccount,
 +  museUsageAuth,
-   museUsageLimitResetAt,
--  museUsageToLimits,
++  museUsageLimitResetAt,
 +  museUsageLimits,
 +  museUsageWindows,
 +  nextMuseUsageAccount,
- } from "./usageLimits.ts";
++} from "./usageLimits.ts";
  
  const usage = {
-@@ -59,30 +64,136 @@ describe("Muse usage limit failures", () => {
+   observedAtMs: 1791447762610,
+@@ -35,3 +44,137 @@ describe("Muse usage limit failures", () => {
+     expect(museUsageLimitResetAt(bothOut, nowMs)).toBe("2026-10-12T00:00:00.000Z");
    });
  });
- 
--describe("Muse account usage", () => {
--  it("reports the session and weekly windows, capped at 100, with the tier as plan", () => {
--    expect(museUsageToLimits({ ...usage, window: { ...usage.window, usedPercent: 103 } })).toEqual({
--      checkedAt: "2026-10-08T08:22:42.610Z",
--      authLabel: "tier-1",
--      windows: [
--        {
--          id: "session",
--          kind: "session",
--          label: "Session",
--          usedPercent: 100,
--          resetsAt: "2026-10-08T13:19:17.000Z",
--          windowDurationMins: 300,
--        },
--        {
--          id: "weekly",
--          kind: "weekly",
--          label: "Weekly",
--          usedPercent: 5,
--          resetsAt: "2026-10-12T00:00:00.000Z",
--          windowDurationMins: 10080,
--        },
--      ],
++
 +// What Meta reported after a reply on 2026-10-08, as Muse forwards it.
 +const observation = {
 +  observedAtMs: 1791447762610,
@@ -1484,12 +1398,11 @@ index dddea9e6..2e808d33 100644
 +    expect(nextMuseUsageAccount(signedOut, { ...login, email: "b@example.com" })).toEqual({
 +      generation: 3,
 +      identity: "b@example.com",
-     });
--    expect(museUsageToLimits({ ...usage, tier: " " })).not.toHaveProperty("authLabel");
-   });
- });
++    });
++  });
++});
 diff --git a/packages/provider-muse/src/server/usageLimits.ts b/packages/provider-muse/src/server/usageLimits.ts
-index be981ebc..881c5773 100644
+index be981ebc00..881c577390 100644
 --- a/packages/provider-muse/src/server/usageLimits.ts
 +++ b/packages/provider-muse/src/server/usageLimits.ts
 @@ -1,39 +1,27 @@
@@ -1698,7 +1611,7 @@ index be981ebc..881c5773 100644
  }
 diff --git a/packages/provider-muse/src/server/usageProbe.test.ts b/packages/provider-muse/src/server/usageProbe.test.ts
 new file mode 100644
-index 00000000..ec11432b
+index 0000000000..ec11432b3a
 --- /dev/null
 +++ b/packages/provider-muse/src/server/usageProbe.test.ts
 @@ -0,0 +1,385 @@
@@ -2089,7 +2002,7 @@ index 00000000..ec11432b
 +});
 diff --git a/packages/provider-muse/src/server/usageProbe.ts b/packages/provider-muse/src/server/usageProbe.ts
 new file mode 100644
-index 00000000..d2e8863f
+index 0000000000..d2e8863f2e
 --- /dev/null
 +++ b/packages/provider-muse/src/server/usageProbe.ts
 @@ -0,0 +1,179 @@

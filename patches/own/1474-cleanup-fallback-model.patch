@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/textGeneration/CodexTextGeneration.test.ts b/apps/server/src/textGeneration/CodexTextGeneration.test.ts
-index f05a2702..51e801d4 100644
+index b1a01fcb35..5d59171c71 100644
 --- a/apps/server/src/textGeneration/CodexTextGeneration.test.ts
 +++ b/apps/server/src/textGeneration/CodexTextGeneration.test.ts
-@@ -894,6 +894,156 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
+@@ -647,6 +647,156 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
    }),
  );
  
@@ -160,7 +160,7 @@ index f05a2702..51e801d4 100644
    "a review guide aimed at a text generator falls back to an agent that can read the checkout",
    () =>
 diff --git a/apps/server/src/textGeneration/TextGeneration.ts b/apps/server/src/textGeneration/TextGeneration.ts
-index 0436c552..96c815bf 100644
+index 0436c552a6..96c815bf5d 100644
 --- a/apps/server/src/textGeneration/TextGeneration.ts
 +++ b/apps/server/src/textGeneration/TextGeneration.ts
 @@ -6,6 +6,7 @@ import {
@@ -254,22 +254,47 @@ index 0436c552..96c815bf 100644
      if (textGeneratorCannotRun && selection.instanceId === textGeneratorId) {
        return yield* new TextGenerationError({
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx
-index a287217a..5d0c7a50 100644
+index 92fb4a442e..0de203e24a 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx
-@@ -668,6 +668,7 @@ it.each([
-   ["transcription-test", "voice-transcription-destination"],
-   ["speech-correction-word", "speech-post-processing"],
-   ["speech-post-processing-model", "speech-post-processing"],
-+  ["speech-post-processing-fallback-model", "speech-post-processing"],
- ])(
-   "searching for disabled %s focuses its opt-in without enabling it",
-   async (target, prerequisite) => {
+@@ -20,6 +20,7 @@ import {
+   useEnvironmentSpeechInput,
+   useVoiceTranscriptionDestination,
+ } from "../../speech/useEnvironmentSpeechInput";
++import { chooseAudioDestination, chooseTranscriptCleanup } from "../../speech/voiceConsent";
+ import { useEnvironmentScope } from "../../state/session";
+ import { toastManager } from "../ui/toast";
+ import { SettingsScopeProvider } from "./SettingsScopeContext";
+@@ -512,6 +513,24 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
+   },
+ );
+ 
++it("searching for disabled speech-post-processing-fallback-model focuses its opt-in without enabling it", async () => {
++  chooseAudioDestination(null);
++  chooseTranscriptCleanup(false);
++  await using screen = await render(
++    <SettingsScopeProvider search={{}} onChange={() => {}}>
++      <VoiceSettingsPanel />
++    </SettingsScopeProvider>,
++    { router: "/#speech-post-processing-fallback-model" },
++  );
++  await vi.waitFor(() => expect(document.activeElement?.id).toBe("speech-post-processing"));
++  await expect
++    .element(screen.getByRole("combobox", { name: "Transcribe with" }))
++    .toHaveTextContent("Off");
++  await expect
++    .element(screen.getByRole("switch", { name: "Clean up transcripts" }))
++    .not.toBeChecked();
++});
++
+ it("keeps punctuation in a saved dictionary term and its alias", async () => {
+   const previous = getClientSettings();
+   using cleanup = new DisposableStack();
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-index 8ea7f529..3e849ce4 100644
+index df20c9abea..da43c4dd4c 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-@@ -23,6 +23,7 @@ import {
+@@ -24,6 +24,7 @@ import {
    type EnvironmentId,
    type EnvironmentSpeechModel,
    type EnvironmentSpeechStatus,
@@ -277,7 +302,7 @@ index 8ea7f529..3e849ce4 100644
    type ProjectId,
    ProviderDriverKind,
    type SpeechAcceleration,
-@@ -557,8 +558,11 @@ function ProjectDictionaryRow() {
+@@ -559,8 +560,11 @@ function ProjectDictionaryRow() {
    );
  }
  
@@ -291,7 +316,7 @@ index 8ea7f529..3e849ce4 100644
    const setting = useSearchableSetting();
    const gt = useGT();
    const { environment, connectedEnvironments } = useSettingsScope();
-@@ -576,20 +580,30 @@ function CleanupModelRow() {
+@@ -578,20 +582,30 @@ function CleanupModelRow() {
      projectId: null,
      selections: [
        settings.speechPostProcessingModelSelection,
@@ -327,7 +352,7 @@ index 8ea7f529..3e849ce4 100644
      },
      textGenerationProviders,
    );
-@@ -606,20 +620,26 @@ function CleanupModelRow() {
+@@ -608,20 +622,26 @@ function CleanupModelRow() {
      if (reason) {
        toastManager.add({
          type: "error",
@@ -360,7 +385,7 @@ index 8ea7f529..3e849ce4 100644
        control={
          connectedEnvironments.length === 0 ? (
            <span className="text-sm text-muted-foreground">
-@@ -664,17 +684,19 @@ function CleanupModelRow() {
+@@ -666,17 +686,19 @@ function CleanupModelRow() {
                checked={dedicated}
                disabled={!dedicated && !hasProvider}
                onCheckedChange={(checked) =>
@@ -384,7 +409,7 @@ index 8ea7f529..3e849ce4 100644
              />
            </div>
          )
-@@ -1451,6 +1473,8 @@ export function VoiceSettingsPanel() {
+@@ -1521,6 +1543,8 @@ export function VoiceSettingsPanel() {
              : undefined,
          "speech-post-processing-model":
            cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
@@ -393,7 +418,7 @@ index 8ea7f529..3e849ce4 100644
          "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
        }}
      >
-@@ -1898,6 +1922,7 @@ export function VoiceSettingsPanel() {
+@@ -1970,6 +1994,7 @@ export function VoiceSettingsPanel() {
            </SettingsRow>
          ) : null}
          {cleanupEnabled && settingsScope !== null ? <CleanupModelRow /> : null}
@@ -402,10 +427,10 @@ index 8ea7f529..3e849ce4 100644
            <SettingsRow
              {...setting("speech-correction-word")}
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 8cee1891..bd90b573 100644
+index ea9fd5902f..139b92333a 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -672,6 +672,13 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -706,6 +706,13 @@ const SETTINGS_SEARCH_ITEMS = [
      scope: "environment",
      searchTerms: [msg("speech voice transcript cleanup provider model post-processing")],
    },
@@ -420,10 +445,10 @@ index 8cee1891..bd90b573 100644
      id: "speech-correction-word",
      title: msg("Correction cue"),
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index afeccb00..3df1d9a7 100644
+index c6aeec41ac..e8b6ca3598 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
-@@ -1484,6 +1484,10 @@ export const ServerSettings = Schema.Struct({
+@@ -1487,6 +1487,10 @@ export const ServerSettings = Schema.Struct({
    speechPostProcessingModelSelection: Schema.NullOr(ModelSelection).pipe(
      Schema.withDecodingDefault(Effect.succeed(null)),
    ),
@@ -434,7 +459,7 @@ index afeccb00..3df1d9a7 100644
    projectAgentBrowserAccessOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
      Schema.withDecodingDefault(Effect.succeed({})),
    ),
-@@ -1956,6 +1960,7 @@ export const ServerSettingsPatch = Schema.Struct({
+@@ -1966,6 +1970,7 @@ export const ServerSettingsPatch = Schema.Struct({
    speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
    speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
    speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
@@ -443,11 +468,11 @@ index afeccb00..3df1d9a7 100644
      Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
    ),
 diff --git a/packages/shared/src/serverSettings.test.ts b/packages/shared/src/serverSettings.test.ts
-index d9f2047f..dd14ab3a 100644
+index 5688001497..11dbe35835 100644
 --- a/packages/shared/src/serverSettings.test.ts
 +++ b/packages/shared/src/serverSettings.test.ts
-@@ -394,6 +394,35 @@ describe("serverSettings helpers", () => {
-     }
+@@ -274,6 +274,35 @@ describe("serverSettings helpers", () => {
+     expect(settings.sourceControlWriterModelSelection).toBe(sourceControlWriterModelSelection);
    });
  
 +  it("hands a disabled cleanup model to the chosen cleanup fallback before the text model", () => {
@@ -479,11 +504,11 @@ index d9f2047f..dd14ab3a 100644
 +    ).toBe(DEFAULT_SERVER_SETTINGS.textGenerationModelSelection);
 +  });
 +
-   it("falls back from a writer provider that cannot generate application text", () => {
-     const instanceId = ProviderInstanceId.make("acp_writer");
-     const sourceControlWriterModelSelection = createModelSelection(instanceId, "default");
+   it("routes every text task but review guides to a text generator, until it is turned off", () => {
+     const generatorId = ProviderInstanceId.make("openrouter");
+     const selection = createModelSelection(generatorId, "openai/gpt-5-mini");
 diff --git a/packages/shared/src/serverSettings.ts b/packages/shared/src/serverSettings.ts
-index 72398e3f..e6df3c83 100644
+index 72398e3f3e..e6df3c83e1 100644
 --- a/packages/shared/src/serverSettings.ts
 +++ b/packages/shared/src/serverSettings.ts
 @@ -167,12 +167,15 @@ export function resolveSpeechPostProcessingModelSelection(
