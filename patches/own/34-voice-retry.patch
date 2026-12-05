@@ -1669,7 +1669,7 @@ index 0000000000..fa1c525485
 +  });
 +}
 diff --git a/apps/mobile/src/state/use-composer-drafts.ts b/apps/mobile/src/state/use-composer-drafts.ts
-index e5afa6d488..e22cfe5f11 100644
+index c4c38c84cd..d59a07efdf 100644
 --- a/apps/mobile/src/state/use-composer-drafts.ts
 +++ b/apps/mobile/src/state/use-composer-drafts.ts
 @@ -57,6 +57,7 @@ import {
@@ -1688,7 +1688,7 @@ index e5afa6d488..e22cfe5f11 100644
  }
  
  /**
-@@ -2171,10 +2173,14 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
+@@ -2173,10 +2175,14 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
      .flatMap(([, draft]) => draft.attachments);
    // Keys with no stored draft yet (an empty thread composer) can still have a pick running.
    const environmentPrefix = `${environmentId}:`;
@@ -1707,10 +1707,10 @@ index e5afa6d488..e22cfe5f11 100644
  
    if (persistTimer !== null) {
 diff --git a/apps/mobile/src/state/use-selected-thread-requests.ts b/apps/mobile/src/state/use-selected-thread-requests.ts
-index 490a34e040..763c7fa9d4 100644
+index 19eec7e3a9..3c715af6e0 100644
 --- a/apps/mobile/src/state/use-selected-thread-requests.ts
 +++ b/apps/mobile/src/state/use-selected-thread-requests.ts
-@@ -50,6 +50,7 @@ import {
+@@ -51,6 +51,7 @@ import {
    type PendingUserInputDraftAnswer,
  } from "@t3tools/client-runtime/state/pending-user-input";
  import { appAtomRegistry } from "./atom-registry";
@@ -1718,7 +1718,7 @@ index 490a34e040..763c7fa9d4 100644
  import { useSelectedThreadPendingRequests } from "./use-thread-detail";
  import { useThreadSelection } from "./use-thread-selection";
  import { useAtomCommand } from "./use-atom-command";
-@@ -110,6 +111,53 @@ function setUserInputDraftCustomAnswer(
+@@ -111,6 +112,53 @@ function setUserInputDraftCustomAnswer(
    });
  }
  
@@ -1772,7 +1772,7 @@ index 490a34e040..763c7fa9d4 100644
  /** Drops a thread's answer and attachment drafts for every request outside `pendingRequestIds`. */
  function pruneResolvedRequestDrafts(
    environmentId: EnvironmentId,
-@@ -145,6 +193,9 @@ function pruneResolvedRequestDrafts(
+@@ -146,6 +194,9 @@ function pruneResolvedRequestDrafts(
        changed = true;
      }
    }
@@ -1782,8 +1782,8 @@ index 490a34e040..763c7fa9d4 100644
    if (changed) appAtomRegistry.set(questionAttachmentPreparationAtom, counts);
  }
  
-@@ -336,6 +387,14 @@ export function useSelectedThreadRequests() {
-       );
+@@ -327,6 +378,14 @@ export function useSelectedThreadRequests() {
+       }
      }
      setUserInputDraftOption(requestKey, question, value);
 +    notifyComposerDraftReset(
