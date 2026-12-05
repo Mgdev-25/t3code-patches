@@ -170,7 +170,7 @@
       "title": "Keep offline settled and snoozed threads out of Inbox",
       "summary": "Keeps locally cached settled and snoozed threads from offline linked environments in their shelves instead of the active Inbox list.",
       "check": "Run vp test run src/components/Sidebar.browser.test.tsx in apps/web: cached settled and snoozed threads from an offline linked environment (!serverConfigs.has(environmentId)) stay in the Settled and Snoozed shelves while active and expired-snooze threads stay visible and offline write actions stay disabled. Tracked in t3code-patches issue 71.",
-      "dropWhen": "Upstream partitionSidebarThreads in apps/web/src/components/Sidebar.tsx passes effectiveSnoozed and thread.settledOverride === 'settled' to resolveSidebarThreadSection without gating on configLoaded."
+      "dropWhen": "Upstream partitionSidebarThreads in apps/web/src/components/Sidebar.tsx calls partitionThreadList without gating snoozeEnvironmentIds or settlementEnvironmentIds on serverConfigs."
     }
   ]
 }

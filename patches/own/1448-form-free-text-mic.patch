@@ -1,8 +1,8 @@
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx
-index 8dcfb787..98452ab0 100644
+index 9a958477..eb07fc2e 100644
 --- a/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.test.tsx
-@@ -9,6 +9,9 @@ import type { PendingUserInput } from "../../lib/threadActivity";
+@@ -9,6 +9,9 @@ import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-f
  const harness = vi.hoisted(() => ({
    navigate: [] as Array<[string, object | undefined]>,
    openedUrls: [] as string[],
@@ -167,13 +167,13 @@ index 8dcfb787..98452ab0 100644
 +  harness.voice = { isBusy: false, ownerKey: null };
 +});
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
-index b6bdf25f..704e2c63 100644
+index 27fa90e5..450d60a6 100644
 --- a/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 @@ -37,6 +37,8 @@ import {
    type PendingUserInputDraftAnswer,
  } from "@t3tools/client-runtime/state/pending-user-input";
- import type { PendingUserInput } from "../../lib/threadActivity";
+ import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 +import { questionAttachmentDraftKey } from "../../state/question-attachments";
 +import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
  
