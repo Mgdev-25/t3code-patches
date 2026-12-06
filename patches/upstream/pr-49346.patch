@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/provider/Drivers/AntigravityDriver.ts b/apps/server/src/provider/Drivers/AntigravityDriver.ts
-index 8527678f0d99c..112e9a03ce675 100644
+index 7cc49c89..e2e92f24 100644
 --- a/apps/server/src/provider/Drivers/AntigravityDriver.ts
 +++ b/apps/server/src/provider/Drivers/AntigravityDriver.ts
-@@ -759,6 +759,7 @@ export const AntigravityDriver: ProviderDriver<
+@@ -1038,6 +1038,7 @@ export const AntigravityDriver: ProviderDriver<
        Effect.provideService(FileSystem.FileSystem, fileSystem),
        Effect.provideService(Path.Path, path),
        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -11,7 +11,7 @@ index 8527678f0d99c..112e9a03ce675 100644
      const provider = yield* makeAntigravityProvider(settings, {
        environment: processEnvironment,
 diff --git a/apps/server/src/provider/antigravityUsageLimits.test.ts b/apps/server/src/provider/antigravityUsageLimits.test.ts
-index 9ba59abc8c9ec..0455913649bbe 100644
+index 9ba59abc..04559136 100644
 --- a/apps/server/src/provider/antigravityUsageLimits.test.ts
 +++ b/apps/server/src/provider/antigravityUsageLimits.test.ts
 @@ -1,6 +1,8 @@
@@ -95,13 +95,13 @@ index 9ba59abc8c9ec..0455913649bbe 100644
        {
          name: "a runtime older than 1.5.22",
 diff --git a/apps/server/src/provider/antigravityUsageLimits.ts b/apps/server/src/provider/antigravityUsageLimits.ts
-index d9d19c0f44ab3..e090c9c5da434 100644
+index 31d0f688..7a7237f4 100644
 --- a/apps/server/src/provider/antigravityUsageLimits.ts
 +++ b/apps/server/src/provider/antigravityUsageLimits.ts
-@@ -5,8 +5,10 @@ import type {
- } from "@t3tools/contracts";
+@@ -6,8 +6,10 @@ import type {
  import * as HostProcess from "@t3tools/shared/HostProcess";
  import { compareSemverVersions } from "@t3tools/shared/semver";
+ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 +import * as Digest from "effect/crypto/Digest";
  import * as DateTime from "effect/DateTime";
  import * as Effect from "effect/Effect";
@@ -109,7 +109,7 @@ index d9d19c0f44ab3..e090c9c5da434 100644
  import * as FileSystem from "effect/FileSystem";
  import * as Option from "effect/Option";
  import * as Path from "effect/Path";
-@@ -59,6 +61,10 @@ const UsageOutput = Schema.Struct({
+@@ -60,6 +62,10 @@ const UsageOutput = Schema.Struct({
  });
  const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
  
@@ -120,7 +120,7 @@ index d9d19c0f44ab3..e090c9c5da434 100644
  const WINDOWS: Record<
    string,
    { kind: ServerProviderUsageWindow["kind"]; label: string; mins: number }
-@@ -124,6 +130,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+@@ -125,6 +131,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
  }) {
    const fs = yield* FileSystem.FileSystem;
    const path = yield* Path.Path;
@@ -128,7 +128,7 @@ index d9d19c0f44ab3..e090c9c5da434 100644
    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
    const caBundlePath = yield* resolveAntigravityCaBundle(
      yield* HostProcess.Platform,
-@@ -138,6 +145,25 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+@@ -139,6 +146,25 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
      "antigravity-oauth-token",
    );
  
@@ -154,7 +154,7 @@ index d9d19c0f44ab3..e090c9c5da434 100644
    const read = Effect.gen(function* () {
      const checkedAt = DateTime.formatIso(yield* DateTime.now);
      // API-key and Agent Platform sign-ins have no account quota.
-@@ -184,7 +210,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+@@ -189,7 +215,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
        ],
        { concurrency: "unbounded" },
      );
