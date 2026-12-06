@@ -206,6 +206,15 @@
       "summary": "Marks folded Antigravity ask_question items required so mobile and web block empty or partial submits while allowing options or custom text.",
       "check": "Run vp test run apps/server/src/provider/acp/AntigravityProtocol.test.ts packages/client-runtime/src/state/pendingUserInput.test.ts: folded Antigravity ask_question fields stay required: true through withOptionalChoices, non-ask_question optional MCP fields stay required: false, and buildPendingUserInputAnswers returns null on empty or partial drafts and returns answers once all questions have a choice or custom Other text. Tracked in t3code-patches issue 85.",
       "dropWhen": "Upstream extractAntigravityElicitationForm in apps/server/src/provider/acp/AntigravityProtocol.ts marks folded Antigravity ask_question items required: true so withOptionalChoices preserves required and clients block empty or partial submits."
+    },
+    {
+      "id": "87-hide-idle-remote-io-warning",
+      "bug": 87,
+      "file": "patches/own/87-hide-idle-remote-io-warning.patch",
+      "title": "Hide idle remote IO overload warnings",
+      "summary": "Hides IO-only severe host overload warnings on linked remote hosts that have zero active T3 threads.",
+      "check": "Run vp test run packages/client-runtime/src/hostPressureDismissals.test.ts packages/client-runtime/src/state/threadShell.test.ts and apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx: linked remote hosts with zero active T3 threads hide IO-only severe warnings, show them when one or more T3 threads are active (including awaited background commands), keep memory, CPU, and disk severe warnings visible at zero threads, and leave local primary host warnings unchanged. Tracked in t3code-patches issue 87.",
+      "dropWhen": "Upstream shownHostPressureKinds and host pressure warning views suppress IO-only severe warnings on linked remote hosts with zero active T3 threads."
     }
   ]
 }

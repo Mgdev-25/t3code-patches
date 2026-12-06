@@ -1,0 +1,610 @@
+diff --git a/apps/mobile-nitro/src/features/home/HostPressurePill.tsx b/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
+index a78a350988..218e74286b 100644
+--- a/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
++++ b/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
+@@ -5,6 +5,7 @@ import {
+   canHideHostPressureUntilClear,
+   type HostPressureHide,
+   hideHostPressure,
++  isLinkedRemoteEnvironment,
+   shownHostPressureKinds,
+ } from "@t3tools/client-runtime/host-pressure-dismissals";
+ import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+@@ -84,6 +85,7 @@ export function HostPressurePill(props: {
+   const insets = useSafeArea("left", "right", "bottom");
+   const configs = useAtomValue(environmentServerConfigsAtom);
+   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
++  const activeEnvironmentIds = useAtomValue(environmentThreadShells.activeEnvironmentIdsAtom);
+   const loaded = useAtomValue(preferencesLoadedAtom);
+   const dismissals = useAtomValue(preferencesAtom, (prefs) => prefs.hostPressureDismissals);
+   const now = useNowMinuteMs();
+@@ -93,9 +95,24 @@ export function HostPressurePill(props: {
+   if (loaded) {
+     for (const [environmentId, config] of configs) {
+       const pressure = config.hostPressure;
+-      const connected = presentations.get(environmentId)?.connection.phase === "connected";
+-      if (!connected || pressure === undefined) continue;
+-      const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now);
++      const presentation = presentations.get(environmentId);
++      if (
++        presentation === undefined ||
++        presentation.connection.phase !== "connected" ||
++        pressure === undefined
++      ) {
++        continue;
++      }
++      const kinds = shownHostPressureKinds(
++        dismissals,
++        {
++          environmentId,
++          pressure,
++          isRemote: isLinkedRemoteEnvironment(presentation.entry.target),
++          hasActiveThreads: activeEnvironmentIds.has(environmentId),
++        },
++        now,
++      );
+       if (kinds.length > 0) {
+         strained.push({
+           environmentId,
+diff --git a/apps/mobile/src/features/home/HostPressurePill.tsx b/apps/mobile/src/features/home/HostPressurePill.tsx
+index c004e49e51..5c7d42d575 100644
+--- a/apps/mobile/src/features/home/HostPressurePill.tsx
++++ b/apps/mobile/src/features/home/HostPressurePill.tsx
+@@ -4,6 +4,7 @@ import {
+   canHideHostPressureUntilClear,
+   type HostPressureHide,
+   hideHostPressure,
++  isLinkedRemoteEnvironment,
+   shownHostPressureKinds,
+ } from "@t3tools/client-runtime/host-pressure-dismissals";
+ import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+@@ -30,6 +31,7 @@ import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
+ import { orchestrationEnvironment } from "../../state/orchestration";
+ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+ import { environmentPresentations } from "../../state/presentation";
++import { environmentThreadShells } from "../../state/threads";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import { hostPressureAgentUsage } from "./hostPressureAgentUsage";
+ 
+@@ -59,6 +61,7 @@ export function HostPressurePill(props: {
+   const gt = useGT();
+   const configs = useServerConfigs();
+   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
++  const activeEnvironmentIds = useAtomValue(environmentThreadShells.activeEnvironmentIdsAtom);
+   const preferences = useAtomValue(mobilePreferencesAtom);
+   const savePreferences = useAtomCommand(saveMobilePreferences);
+   const now = useNowMinuteMs();
+@@ -72,10 +75,25 @@ export function HostPressurePill(props: {
+       ? []
+       : [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
+           const pressure = config.hostPressure;
++          const presentation = presentations.get(environmentId);
+           // A disconnected machine's last sample is stale, not a current warning.
+-          const connected = presentations.get(environmentId)?.connection.phase === "connected";
+-          if (!connected || pressure === undefined) return [];
+-          const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now);
++          if (
++            presentation === undefined ||
++            presentation.connection.phase !== "connected" ||
++            pressure === undefined
++          ) {
++            return [];
++          }
++          const kinds = shownHostPressureKinds(
++            dismissals,
++            {
++              environmentId,
++              pressure,
++              isRemote: isLinkedRemoteEnvironment(presentation.entry.target),
++              hasActiveThreads: activeEnvironmentIds.has(environmentId),
++            },
++            now,
++          );
+           return kinds.length > 0
+             ? [
+                 {
+diff --git a/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx b/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx
+index d8e8fdf1e7..3d4c5b3502 100644
+--- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx
++++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx
+@@ -5,17 +5,26 @@ import "~/index.css";
+ import { act, render } from "../../../test/render";
+ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
+ 
+-type Machine = { readonly environment: { readonly label: string }; hostPressure: HostPressure };
++type Machine = {
++  readonly environment: { readonly label: string };
++  readonly targetTag: "PrimaryConnectionTarget" | "BearerConnectionTarget";
++  hostPressure: HostPressure;
++};
+ const state = vi.hoisted(() => ({
+   configs: new Map<string, Machine>(),
+   disconnected: new Set<string>(),
++  activeEnvironments: new Set<string>(),
+   presentationsAtom: Symbol("presentationsAtom"),
+   hostPressureAtom: Symbol("hostPressureAtom"),
++  activeEnvironmentIdsAtom: Symbol("activeEnvironmentIdsAtom"),
+ }));
+ vi.mock("../../state/presentation", () => ({
+   environmentPresentations: { presentationsAtom: state.presentationsAtom },
+   environmentHostPressureAtom: state.hostPressureAtom,
+ }));
++vi.mock("../../state/threads", () => ({
++  environmentThreadShells: { activeEnvironmentIdsAtom: state.activeEnvironmentIdsAtom },
++}));
+ vi.mock("@effect/atom-react", async (importOriginal) => {
+   const actual = await importOriginal<typeof import("@effect/atom-react")>();
+   return {
+@@ -23,15 +32,21 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
+     useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
+       if (atom === state.presentationsAtom) {
+         return new Map(
+-          [...state.configs.keys()].map((id) => [
++          [...state.configs.entries()].map(([id, config]) => [
+             id,
+-            { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
++            {
++              entry: { target: { _tag: config.targetTag } },
++              connection: { phase: state.disconnected.has(id) ? "offline" : "connected" },
++            },
+           ]),
+         );
+       }
+       if (atom === state.hostPressureAtom) {
+         return new Map([...state.configs].map(([id, config]) => [id, config.hostPressure]));
+       }
++      if (atom === state.activeEnvironmentIdsAtom) {
++        return state.activeEnvironments;
++      }
+       return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest);
+     },
+   };
+@@ -48,13 +63,25 @@ vi.mock("../chat/useForceStopThread", () => ({
+   }),
+ }));
+ 
+-function setup(machines: Record<string, Partial<HostPressure>>, disconnected: string[] = []) {
+-  state.disconnected = new Set(disconnected);
++function setup(
++  machines: Record<string, Partial<HostPressure>>,
++  options: {
++    readonly disconnected?: ReadonlyArray<string>;
++    readonly remote?: ReadonlyArray<string>;
++    readonly active?: ReadonlyArray<string>;
++  } = {},
++) {
++  const remote = new Set(options.remote ?? []);
++  state.disconnected = new Set(options.disconnected ?? []);
++  state.activeEnvironments = new Set(
++    (options.active ?? []).map((label) => EnvironmentId.make(label)),
++  );
+   state.configs = new Map(
+     Object.entries(machines).map(([label, pressure]) => [
+       EnvironmentId.make(label),
+       {
+         environment: { label },
++        targetTag: remote.has(label) ? "BearerConnectionTarget" : "PrimaryConnectionTarget",
+         hostPressure: {
+           ...CALM_HOST_PRESSURE,
+           heaviestAgents: [
+@@ -102,4 +129,38 @@ describe("SidebarHostPressureWarning", () => {
+     await screen.rerender(<SidebarHostPressureWarning key="returned" />);
+     expect(screen.container.textContent).toBe("cups is overloaded");
+   });
++
++  it("hides io-only severe warnings on linked remote hosts with zero active threads", async () => {
++    setup({ "omarchy-cloud": { io: "severe" } }, { remote: ["omarchy-cloud"], active: [] });
++    await using screen = await render(<SidebarHostPressureWarning />);
++    expect(screen.container.textContent).toBe("");
++  });
++
++  it("shows io-only severe warnings on linked remote hosts when active threads run", async () => {
++    setup(
++      { "omarchy-cloud": { io: "severe" } },
++      { remote: ["omarchy-cloud"], active: ["omarchy-cloud"] },
++    );
++    await using screen = await render(<SidebarHostPressureWarning />);
++    expect(screen.container.textContent).toBe("omarchy-cloud is overloaded");
++  });
++
++  it("keeps io-only severe warnings visible on the local primary host at zero active threads", async () => {
++    setup({ "nobara-xmg": { io: "severe" } }, { remote: [], active: [] });
++    await using screen = await render(<SidebarHostPressureWarning />);
++    expect(screen.container.textContent).toBe("nobara-xmg is overloaded");
++  });
++
++  it.each([
++    { kind: "cpu" as const, expected: "omarchy-cloud is overloaded" },
++    { kind: "memory" as const, expected: "omarchy-cloud is low on memory" },
++    { kind: "disk" as const, expected: "omarchy-cloud is almost out of disk space" },
++  ])(
++    "keeps $kind severe warnings visible on linked remote hosts at zero active threads",
++    async ({ kind, expected }) => {
++      setup({ "omarchy-cloud": { [kind]: "severe" } }, { remote: ["omarchy-cloud"], active: [] });
++      await using screen = await render(<SidebarHostPressureWarning />);
++      expect(screen.container.textContent).toBe(expected);
++    },
++  );
+ });
+diff --git a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
+index 3addeda463..372fd2a4b6 100644
+--- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
++++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
+@@ -5,6 +5,7 @@ import {
+   type HostPressureHide,
+   HostPressureDismissals,
+   hideHostPressure,
++  isLinkedRemoteEnvironment,
+   shownHostPressureKinds,
+ } from "@t3tools/client-runtime/host-pressure-dismissals";
+ import {
+@@ -25,6 +26,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
+ import { formatBytes } from "../../lib/formatBytes";
+ import { useServerConfigs, useThreadShell } from "../../state/entities";
+ import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
++import { environmentThreadShells } from "../../state/threads";
+ import { buildThreadRouteParams } from "../../threadRoutes";
+ import { useForceStopThread } from "../chat/useForceStopThread";
+ import { Button, InlineButton } from "../ui/button";
+@@ -48,15 +50,31 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
+   const configs = useServerConfigs();
+   const pressures = useAtomValue(environmentHostPressureAtom);
+   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
++  const activeEnvironmentIds = useAtomValue(environmentThreadShells.activeEnvironmentIdsAtom);
+   const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
+   // A timed hide ends on the minute it is due.
+   const now = Date.parse(`${useNowMinute()}:00Z`);
+   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
+     const pressure = pressures.get(environmentId);
++    const presentation = presentations.get(environmentId);
+     // A disconnected machine's last sample is stale, not a current warning.
+-    const connected = presentations.get(environmentId)?.connection.phase === "connected";
+-    if (!connected || pressure === undefined) return [];
+-    const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now);
++    if (
++      presentation === undefined ||
++      presentation.connection.phase !== "connected" ||
++      pressure === undefined
++    ) {
++      return [];
++    }
++    const kinds = shownHostPressureKinds(
++      dismissals,
++      {
++        environmentId,
++        pressure,
++        isRemote: isLinkedRemoteEnvironment(presentation.entry.target),
++        hasActiveThreads: activeEnvironmentIds.has(environmentId),
++      },
++      now,
++    );
+     return kinds.length > 0
+       ? [{ environmentId, label: config.environment.label, pressure, kinds }]
+       : [];
+diff --git a/packages/client-runtime/src/hostPressureDismissals.test.ts b/packages/client-runtime/src/hostPressureDismissals.test.ts
+index 34f9d08233..69665506eb 100644
+--- a/packages/client-runtime/src/hostPressureDismissals.test.ts
++++ b/packages/client-runtime/src/hostPressureDismissals.test.ts
+@@ -6,7 +6,11 @@ import {
+ } from "@t3tools/contracts";
+ import { describe, expect, it } from "vite-plus/test";
+ 
+-import { hideHostPressure, shownHostPressureKinds } from "./hostPressureDismissals.ts";
++import {
++  hideHostPressure,
++  isLinkedRemoteEnvironment,
++  shownHostPressureKinds,
++} from "./hostPressureDismissals.ts";
+ 
+ const studio = EnvironmentId.make("studio");
+ const HOUR = 60 * 60 * 1000;
+@@ -42,4 +46,70 @@ describe("host pressure dismissals", () => {
+     });
+     expect(shownHostPressureKinds(hidden, alsoFull, 7_000)).toEqual(["disk"]);
+   });
++
++  it.each([
++    {
++      name: "hides io-only warning on idle linked remote host",
++      isRemote: true,
++      hasActiveThreads: false,
++      expected: [],
++    },
++    {
++      name: "shows io-only warning on linked remote host with active threads",
++      isRemote: true,
++      hasActiveThreads: true,
++      expected: ["io"],
++    },
++    {
++      name: "keeps io-only warning on idle local primary host",
++      isRemote: false,
++      hasActiveThreads: false,
++      expected: ["io"],
++    },
++  ])("$name", ({ isRemote, hasActiveThreads, expected }) => {
++    const ioOnly = machine({ io: "severe", severeSince: { io: 1_000 } });
++    expect(shownHostPressureKinds([], { ...ioOnly, isRemote, hasActiveThreads }, 5_000)).toEqual(
++      expected,
++    );
++  });
++
++  it.each(["memory", "cpu", "disk"] as const)(
++    "keeps %s severe warnings active on linked remote hosts with zero active threads",
++    (kind) => {
++      const target = machine({ [kind]: "severe", severeSince: { [kind]: 1_000 } });
++      expect(
++        shownHostPressureKinds([], { ...target, isRemote: true, hasActiveThreads: false }, 5_000),
++      ).toEqual([kind]);
++    },
++  );
++
++  it("omits io from combined severe warnings on idle remote hosts so dismissing the other kind hides the notice", () => {
++    const diskAndIo = machine({
++      disk: "severe",
++      io: "severe",
++      severeSince: { disk: 1_000, io: 1_000 },
++    });
++    const idleRemote = { ...diskAndIo, isRemote: true, hasActiveThreads: false };
++    const shown = shownHostPressureKinds([], idleRemote, 5_000);
++    expect(shown).toEqual(["disk"]);
++
++    const hidden = hideHostPressure([], [{ ...idleRemote, kinds: shown }], "untilClear", 5_000);
++    expect(shownHostPressureKinds(hidden, idleRemote, 6_000)).toEqual([]);
++    expect(
++      shownHostPressureKinds(
++        hidden,
++        { ...diskAndIo, isRemote: true, hasActiveThreads: true },
++        6_000,
++      ),
++    ).toEqual(["io"]);
++  });
++
++  it.each([
++    { tag: "PrimaryConnectionTarget", expected: false },
++    { tag: "BearerConnectionTarget", expected: true },
++    { tag: "RelayConnectionTarget", expected: true },
++    { tag: "SshConnectionTarget", expected: true },
++  ])("classifies $tag linked remote status as $expected", ({ tag, expected }) => {
++    expect(isLinkedRemoteEnvironment({ _tag: tag })).toBe(expected);
++  });
+ });
+diff --git a/packages/client-runtime/src/hostPressureDismissals.ts b/packages/client-runtime/src/hostPressureDismissals.ts
+index 920cc09a3d..cf4dcf53e1 100644
+--- a/packages/client-runtime/src/hostPressureDismissals.ts
++++ b/packages/client-runtime/src/hostPressureDismissals.ts
+@@ -25,6 +25,15 @@ export type HostPressureHide = "untilClear" | "hour" | "tomorrow";
+ export interface HostPressureTarget {
+   readonly environmentId: EnvironmentId;
+   readonly pressure: HostPressure;
++  /** True for linked remote hosts rather than the local primary host. */
++  readonly isRemote?: boolean;
++  /** Whether at least one T3 thread is currently active on this host. */
++  readonly hasActiveThreads?: boolean;
++}
++
++/** Whether a connection target is a linked remote host rather than the local primary host. */
++export function isLinkedRemoteEnvironment(target: { readonly _tag: string }): boolean {
++  return target._tag !== "PrimaryConnectionTarget";
+ }
+ 
+ const HOUR_MS = 60 * 60 * 1000;
+@@ -35,14 +44,18 @@ const episodeOf = (pressure: HostPressure, kind: HostPressureKind) =>
+ /**
+  * Severe kinds not hidden. A timed hide lasts until its time; "until it clears" covers one
+  * episode, so the problem returning, or a gap nobody watched, shows it again.
++ * On linked remote hosts with zero active T3 threads, IO-only stalls from non-T3 work are
++ * suppressed while memory, CPU, and disk warnings remain active.
+  */
+ export function shownHostPressureKinds(
+   dismissals: HostPressureDismissals,
+   target: HostPressureTarget,
+   now: number,
+ ): ReadonlyArray<HostPressureKind> {
++  const suppressIdleRemoteIo = target.isRemote === true && target.hasActiveThreads === false;
+   return severeHostPressureKinds(target.pressure).filter(
+     (kind) =>
++      !(suppressIdleRemoteIo && kind === "io") &&
+       !dismissals.some(
+         (dismissal) =>
+           dismissal.environmentId === target.environmentId &&
+diff --git a/packages/client-runtime/src/state/threadShell.test.ts b/packages/client-runtime/src/state/threadShell.test.ts
+index 5ee341766c..36a67c233b 100644
+--- a/packages/client-runtime/src/state/threadShell.test.ts
++++ b/packages/client-runtime/src/state/threadShell.test.ts
+@@ -19,7 +19,11 @@ import { presentThreadShell } from "./models.ts";
+ import { applyShellStreamEvent } from "./shellReducer.ts";
+ import { isThreadWorking } from "./threadInbox.ts";
+ import { filterVisibleThreadListThreads } from "./threadList.ts";
+-import { childThreadInputsTitle, createEnvironmentThreadShellAtoms } from "./threadShell.ts";
++import {
++  childThreadInputsTitle,
++  createEnvironmentThreadShellAtoms,
++  isHostPressureActiveThread,
++} from "./threadShell.ts";
+ 
+ const environmentId = EnvironmentId.make("environment-v2");
+ const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
+@@ -869,3 +873,97 @@ describe("runningSubagentCount", () => {
+     registry.dispose();
+   });
+ });
++
++describe("activeEnvironmentIdsAtom", () => {
++  it("tracks environments with active or queued threads and keeps stable Set references across idle updates", () => {
++    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
++    const idle = {
++      ...v2ThreadShell,
++      status: "completed" as const,
++      activityRunStatus: null,
++      runningSubagentCount: 0,
++    };
++    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [idle] });
++    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [idle] });
++
++    const dispose = registry.mount(threads.activeEnvironmentIdsAtom);
++    const initial = registry.get(threads.activeEnvironmentIdsAtom);
++    expect([...initial]).toEqual([]);
++
++    // Archived or deleted threads do not count even with a running status.
++    registry.set(snapshotAtom(remoteEnvironmentId), {
++      ...v2ShellSnapshot,
++      threads: [
++        { ...idle, status: "running", activityRunStatus: "running", archivedAt: v2Now },
++        {
++          ...idle,
++          id: ThreadId.make("deleted"),
++          status: "running",
++          activityRunStatus: "running",
++          deletedAt: v2Now,
++        },
++      ],
++    });
++    expect(registry.get(threads.activeEnvironmentIdsAtom)).toBe(initial);
++
++    // An active remote thread adds remoteEnvironmentId.
++    registry.set(snapshotAtom(remoteEnvironmentId), {
++      ...v2ShellSnapshot,
++      threads: [{ ...idle, status: "running", activityRunStatus: "running" }],
++    });
++    const whileRunning = registry.get(threads.activeEnvironmentIdsAtom);
++    expect([...whileRunning]).toEqual([remoteEnvironmentId]);
++
++    // A title update while still running preserves the exact Set reference.
++    registry.set(snapshotAtom(remoteEnvironmentId), {
++      ...v2ShellSnapshot,
++      threads: [{ ...idle, title: "Updated", status: "running", activityRunStatus: "running" }],
++    });
++    expect(registry.get(threads.activeEnvironmentIdsAtom)).toBe(whileRunning);
++
++    // Finishing the thread clears remoteEnvironmentId again.
++    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [idle] });
++    expect([...registry.get(threads.activeEnvironmentIdsAtom)]).toEqual([]);
++
++    // An awaited background command keeps the host active after the turn completes, while an
++    // unawaited background command (such as a dev server) does not.
++    registry.set(snapshotAtom(remoteEnvironmentId), {
++      ...v2ShellSnapshot,
++      threads: [
++        {
++          ...idle,
++          pendingBackgroundTasks: [{ taskId: "cmd-awaited", kind: "command", awaited: true }],
++        },
++      ],
++    });
++    expect([...registry.get(threads.activeEnvironmentIdsAtom)]).toEqual([remoteEnvironmentId]);
++
++    registry.set(snapshotAtom(remoteEnvironmentId), {
++      ...v2ShellSnapshot,
++      threads: [
++        {
++          ...idle,
++          pendingBackgroundTasks: [{ taskId: "cmd-server", kind: "command" }],
++        },
++      ],
++    });
++    expect([...registry.get(threads.activeEnvironmentIdsAtom)]).toEqual([]);
++
++    // Queued run or active subagent also marks the thread active; legacy server omits activityRunStatus.
++    expect(isHostPressureActiveThread({ ...idle, status: "queued" })).toBe(true);
++    expect(isHostPressureActiveThread({ ...idle, runningSubagentCount: 1 })).toBe(true);
++    expect(
++      isHostPressureActiveThread({
++        archivedAt: null,
++        deletedAt: null,
++        activityRunStatus: undefined,
++        status: "running",
++        runningSubagentCount: undefined,
++        pendingBackgroundTasks: [],
++      }),
++    ).toBe(true);
++
++    dispose();
++    registry.dispose();
++  });
++});
+diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
+index ab3e3da8d5..b83aab96db 100644
+--- a/packages/client-runtime/src/state/threadShell.ts
++++ b/packages/client-runtime/src/state/threadShell.ts
+@@ -1,3 +1,4 @@
++import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+ import { mFallback, msg, select, part } from "gt-i18n";
+ import type { M } from "gt-i18n";
+ import type {
+@@ -44,6 +45,40 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
+   ReadonlyArray<ScopedThreadRef>
+ > = new Map();
+ 
++const HOST_PRESSURE_ACTIVE_STATUSES: ReadonlySet<OrchestrationV2ThreadShell["status"]> = new Set([
++  "preparing",
++  "queued",
++  "starting",
++  "running",
++  "waiting",
++]);
++
++/** Whether a thread shell represents active, queued, or awaited background T3 work on its host. */
++export function isHostPressureActiveThread(
++  thread: Pick<
++    OrchestrationV2ThreadShell,
++    | "archivedAt"
++    | "deletedAt"
++    | "activityRunStatus"
++    | "status"
++    | "runningSubagentCount"
++    | "pendingBackgroundTasks"
++  >,
++): boolean {
++  if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
++  if ((thread.runningSubagentCount ?? 0) > 0) return true;
++  if (
++    thread.status !== "failed" &&
++    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
++  ) {
++    return true;
++  }
++  if (thread.activityRunStatus !== undefined) {
++    return thread.activityRunStatus !== null || thread.status === "queued";
++  }
++  return HOST_PRESSURE_ACTIVE_STATUSES.has(thread.status);
++}
++
+ // An async question outlives the subagent's run, but once that run ends the
+ // parent is no longer waiting on the answer, so it stops counting as input.
+ // The activity run stays set when a follow-up is queued behind a blocked run;
+@@ -401,6 +436,26 @@ export function createEnvironmentThreadShellAtoms(input: {
+     ).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
+   );
+ 
++  // Environments with at least one active or queued T3 thread, keeping the same Set reference
++  // across streaming ticks so host pressure notices only re-render on active-state transitions.
++  let previousActiveEnvironments: ReadonlySet<EnvironmentId> = new Set();
++  const activeEnvironmentIdsAtom = Atom.make((get): ReadonlySet<EnvironmentId> => {
++    const next = new Set<EnvironmentId>();
++    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
++      if (get(environmentThreadsAtom(environmentId)).some(isHostPressureActiveThread)) {
++        next.add(environmentId);
++      }
++    }
++    if (
++      next.size === previousActiveEnvironments.size &&
++      [...next].every((id) => previousActiveEnvironments.has(id))
++    ) {
++      return previousActiveEnvironments;
++    }
++    previousActiveEnvironments = next;
++    return next;
++  }).pipe(Atom.withLabel("environment-active-thread-environments"));
++
+   // Parents with a task at work on another connected environment.
+   let previousRemoteWork: ReadonlySet<string> = new Set();
+   const remoteWorkAtom = Atom.make((get) => {
+@@ -981,6 +1036,7 @@ export function createEnvironmentThreadShellAtoms(input: {
+ 
+   return {
+     environmentThreadsAtom,
++    activeEnvironmentIdsAtom,
+     environmentThreadIndexAtom,
+     environmentThreadRefsAtom,
+     environmentThreadRefsByProjectAtom,
