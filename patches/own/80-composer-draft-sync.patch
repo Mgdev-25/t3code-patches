@@ -24,10 +24,10 @@ index 732bbc2d9d..d4f908655c 100644
        stopShares();
        stopSplitSync();
 diff --git a/apps/mobile-nitro/src/features/thread/Composer.tsx b/apps/mobile-nitro/src/features/thread/Composer.tsx
-index b2decf6f49..8f04f800aa 100644
+index 4e2aed3297..c3caef289b 100644
 --- a/apps/mobile-nitro/src/features/thread/Composer.tsx
 +++ b/apps/mobile-nitro/src/features/thread/Composer.tsx
-@@ -88,6 +88,7 @@ import {
+@@ -90,6 +90,7 @@ import {
    setFreshSessionPending,
    setKeepFullHistory,
    useComposerDraftsReady,
@@ -35,7 +35,7 @@ index b2decf6f49..8f04f800aa 100644
  } from "../../state/composerDrafts.ts";
  import { environmentPresentations } from "../../state/environments.ts";
  import { preferencesAtom } from "../../state/preferences.ts";
-@@ -585,11 +586,16 @@ export function Composer(props: {
+@@ -592,11 +593,16 @@ export function Composer(props: {
  
    // A composer that opened before the saved drafts were read takes its own once they are.
    const draftsReady = useComposerDraftsReady();
@@ -253,7 +253,7 @@ index 1f058dc7e0..4ac0b8014e 100644
    if (readComposerDraft(key).text === text) return;
    update(key, (draft) => ({ ...draft, text }));
 diff --git a/apps/mobile/src/App.tsx b/apps/mobile/src/App.tsx
-index 0bc91ac88e..7aba5e7c23 100644
+index ff809e8417..e7701b8749 100644
 --- a/apps/mobile/src/App.tsx
 +++ b/apps/mobile/src/App.tsx
 @@ -1,5 +1,6 @@
@@ -263,7 +263,7 @@ index 0bc91ac88e..7aba5e7c23 100644
  import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
  import * as Linking from "expo-linking";
  import * as SplashScreen from "expo-splash-screen";
-@@ -224,6 +225,7 @@ const appServiceDisposers = [
+@@ -237,6 +238,7 @@ const appServiceDisposers = [
    installPermissionUpdateNotice(),
    installThreadOutboxDelivery(),
    installComposerAttachmentUploads(),
@@ -451,10 +451,10 @@ index 0000000000..399e636567
 +  };
 +}
 diff --git a/apps/mobile/src/state/use-composer-drafts.ts b/apps/mobile/src/state/use-composer-drafts.ts
-index c4c38c84cd..1052e643f5 100644
+index d59a07efdf..763bea8a90 100644
 --- a/apps/mobile/src/state/use-composer-drafts.ts
 +++ b/apps/mobile/src/state/use-composer-drafts.ts
-@@ -1420,6 +1420,15 @@ export function setComposerDraftText(draftKey: string, value: string): void {
+@@ -1422,6 +1422,15 @@ export function setComposerDraftText(draftKey: string, value: string): void {
    scheduleUnusedComposerAttachmentCleanup(removed);
  }
  
@@ -470,6 +470,26 @@ index c4c38c84cd..1052e643f5 100644
  export function insertComposerDraftText(
    draftKey: string,
    value: string,
+diff --git a/apps/server/integration/wireTransferBenchmark.integration.test.ts b/apps/server/integration/wireTransferBenchmark.integration.test.ts
+index 3838a6b135..70a5167156 100644
+--- a/apps/server/integration/wireTransferBenchmark.integration.test.ts
++++ b/apps/server/integration/wireTransferBenchmark.integration.test.ts
+@@ -185,6 +185,7 @@ import * as ResourceAttribution from "../src/resourceTelemetry/ResourceAttributi
+ import * as ResourceTelemetry from "../src/resourceTelemetry/ResourceTelemetry.ts";
+ import * as ReviewService from "../src/review/ReviewService.ts";
+ import * as ScheduledTasks from "../src/scheduledTasks/ScheduledTaskService.ts";
++import * as ComposerDraftSync from "../src/composerDrafts/ComposerDraftSyncService.ts";
+ import * as SecretCheck from "../src/secrets/SecretCheck.ts";
+ import * as SecretRequests from "../src/secrets/SecretRequests.ts";
+ import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
+@@ -1377,6 +1378,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
+           getDiffPreview: () => Effect.succeed(reviewDiffFixture),
+         }),
+         Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
++        Layer.mock(ComposerDraftSync.ComposerDraftSyncService)({}),
+         Workflows.layerDisabled,
+         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
+         Layer.mock(SecretRequests.SecretRequests)({}),
 diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
 index 12f44c0740..e418c6a5e2 100644
 --- a/apps/server/src/auth/RpcAuthorization.ts
@@ -1014,10 +1034,10 @@ index 67dcb6fb8d..22ac0b9862 100644
    layerThreadWorkspaceServiceProvided,
    layerSecretRequestsProvided,
 diff --git a/apps/server/src/ws.test.ts b/apps/server/src/ws.test.ts
-index cd16eb7b79..b59d3403be 100644
+index d69aab1520..d37bfc7b34 100644
 --- a/apps/server/src/ws.test.ts
 +++ b/apps/server/src/ws.test.ts
-@@ -136,6 +136,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
+@@ -177,6 +177,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
  import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
  import * as ReviewService from "./review/ReviewService.ts";
  import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
@@ -1025,7 +1045,7 @@ index cd16eb7b79..b59d3403be 100644
  import * as Workflows from "./workflows/Workflows.ts";
  import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
  import * as SecretRequests from "./secrets/SecretRequests.ts";
-@@ -873,6 +874,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
+@@ -1672,6 +1673,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
    Layer.mock(ResourceTelemetry.ResourceTelemetry)({}),
    Layer.mock(ReviewService.ReviewService)({}),
    Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
@@ -1034,10 +1054,10 @@ index cd16eb7b79..b59d3403be 100644
    Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
    Layer.mock(SecretRequests.SecretRequests)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 79dac85f59..ac31926110 100644
+index fe7c394efa..cf5d12bd77 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
-@@ -144,6 +144,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
+@@ -161,6 +161,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
  import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
  import * as DocumentText from "./provider/DocumentText.ts";
  import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
@@ -1045,7 +1065,7 @@ index 79dac85f59..ac31926110 100644
  import * as Workflows from "./workflows/Workflows.ts";
  import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
  import * as SecretRequests from "./secrets/SecretRequests.ts";
-@@ -1602,6 +1603,7 @@ export const layerWsRpc = (
+@@ -2042,6 +2043,7 @@ export const layerWsRpc = (
        const threadViewers = yield* ThreadViewers.ThreadViewers;
        const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
        const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
@@ -1053,7 +1073,7 @@ index 79dac85f59..ac31926110 100644
        const workflows = yield* Workflows.Workflows;
        const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
        // The service's messages are built from its own attributes, so they are safe to send.
-@@ -2573,6 +2575,8 @@ export const layerWsRpc = (
+@@ -3153,6 +3155,8 @@ export const layerWsRpc = (
          [WS_METHODS.workflowsSaveDefinition]: (input) =>
            workflowDefinitions.save(input.name, input.source),
          [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
@@ -1217,10 +1237,10 @@ index 0000000000..3c397eb9be
 +  };
 +}
 diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
-index b90ef1a8cd..dc1fd0da03 100644
+index 014b827ddc..1ac7343a53 100644
 --- a/packages/client-runtime/package.json
 +++ b/packages/client-runtime/package.json
-@@ -423,6 +423,10 @@
+@@ -424,6 +424,10 @@
        "types": "./src/state/server.ts",
        "default": "./src/state/server.ts"
      },
@@ -1232,7 +1252,7 @@ index b90ef1a8cd..dc1fd0da03 100644
        "types": "./src/state/outdatedServerUpdate.ts",
        "default": "./src/state/outdatedServerUpdate.ts"
 diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
-index f885266461..f98ba3f22b 100644
+index 05006a83c5..9ae87ffda0 100644
 --- a/packages/client-runtime/src/rpc/client.ts
 +++ b/packages/client-runtime/src/rpc/client.ts
 @@ -70,6 +70,7 @@ export type EnvironmentSubscriptionRpcTag =
@@ -2448,7 +2468,7 @@ index 0000000000..d5d560414c
 +  };
 +}
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index 3e1ad07e3c..1b3ad5fa3d 100644
+index a22dc3f60e..d550a09066 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
 @@ -7,6 +7,7 @@ import {
@@ -2459,15 +2479,15 @@ index 3e1ad07e3c..1b3ad5fa3d 100644
    type DesktopUpdateChannel,
    type EnvironmentId,
    type ProviderInstanceId,
-@@ -17,6 +18,7 @@ import {
-   type ServerLifecycleStreamReadyEvent,
+@@ -21,6 +22,7 @@ import {
    type ServerProviderWorkspaceSnapshot,
    ServerSelfUpdateError,
+   type ServerSelfUpdateOutcome,
 +  type SyncedComposerDraft,
    applyWorkflowRunsUpdate,
    type ServerSelfUpdateProgressEvent,
    type ServerSelfUpdateResult,
-@@ -1862,6 +1864,38 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -2186,6 +2188,38 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:scheduled-tasks:live",
        tag: WS_METHODS.scheduledTasksSubscribe,
      }),
@@ -2506,7 +2526,7 @@ index 3e1ad07e3c..1b3ad5fa3d 100644
      // A cold transcript scan is measured in seconds, so persist settled daily summaries
      // locally and keep results warm across window switches and revisits. Automatic reads
      // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
-@@ -2152,6 +2186,14 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -2533,6 +2567,14 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:signal-process",
        tag: WS_METHODS.serverSignalProcess,
      }),
@@ -2960,10 +2980,10 @@ index 0000000000..29bb68a14c
 +  };
 +}
 diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
-index 173ed70643..93389224d9 100644
+index 4f66988d03..48f8e5e95e 100644
 --- a/packages/contracts/src/index.ts
 +++ b/packages/contracts/src/index.ts
-@@ -67,6 +67,7 @@ export * from "./preview.ts";
+@@ -68,6 +68,7 @@ export * from "./preview.ts";
  export * from "./previewAutomation.ts";
  export * from "./previewCapture.ts";
  export * from "./usage.ts";
@@ -2972,10 +2992,10 @@ index 173ed70643..93389224d9 100644
  export * from "./milestones.ts";
  export * from "./workflow.ts";
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index e6738a5a31..41e50eac10 100644
+index 7c623ba9ff..f27a622be0 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
-@@ -466,6 +466,13 @@ import {
+@@ -469,6 +469,13 @@ import {
    WorkflowRunsUpdate,
    WorkflowRunsSubscribeInput,
  } from "./workflow.ts";
@@ -2989,7 +3009,7 @@ index e6738a5a31..41e50eac10 100644
  import {
    ScheduledTaskDeleteInput,
    ScheduledTaskDeleteResult,
-@@ -689,6 +696,9 @@ export const WS_METHODS = {
+@@ -692,6 +699,9 @@ export const WS_METHODS = {
    workflowsSaveDefinition: "workflows.saveDefinition",
    workflowsDeleteDefinition: "workflows.deleteDefinition",
  
@@ -2999,7 +3019,7 @@ index e6738a5a31..41e50eac10 100644
    scheduledTasksSubscribe: "scheduledTasks.subscribe",
    scheduledTasksUpsert: "scheduledTasks.upsert",
    scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
-@@ -2572,6 +2582,19 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
+@@ -2594,6 +2604,19 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
    error: EnvironmentAuthorizationError,
  });
  
@@ -3019,7 +3039,7 @@ index e6738a5a31..41e50eac10 100644
  const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
    payload: ScheduledTaskListInput,
    success: ScheduledTaskListResult,
-@@ -2764,6 +2787,8 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2786,6 +2809,8 @@ export const WsRpcGroup = RpcGroup.make(
    WsWorkflowsGetDefinitionRpc,
    WsWorkflowsSaveDefinitionRpc,
    WsWorkflowsDeleteDefinitionRpc,

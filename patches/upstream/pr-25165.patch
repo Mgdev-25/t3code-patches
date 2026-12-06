@@ -20,7 +20,7 @@ index fd2734eb4d..3024df8f5f 100644
  - **Skills**: Muse loads its own skills (`muse skills` on the host); they do not appear in the composer's `$` menu.
  - **Forks & rewind**: Forking starts a new session with copied conversation context; conversation rewind is not supported.
 diff --git a/docs/user/usage.md b/docs/user/usage.md
-index f8c04e3ac1..4f5d1629c2 100644
+index 000cf47baf..3ab27923bd 100644
 --- a/docs/user/usage.md
 +++ b/docs/user/usage.md
 @@ -39,7 +39,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
@@ -33,7 +33,7 @@ index f8c04e3ac1..4f5d1629c2 100644
  - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
  
 diff --git a/packages/provider-core/src/server/managedProvider.test.ts b/packages/provider-core/src/server/managedProvider.test.ts
-index f25622b397..e21c5e2cb4 100644
+index b2ffd63e95..4bf798a19b 100644
 --- a/packages/provider-core/src/server/managedProvider.test.ts
 +++ b/packages/provider-core/src/server/managedProvider.test.ts
 @@ -706,6 +706,70 @@ describe("makeManagedServerProvider", () => {
@@ -108,7 +108,7 @@ index f25622b397..e21c5e2cb4 100644
      "refreshUsage uses checkUsageLimits directly without probing provider or maintenance",
      () =>
 diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
-index 5e099dfeeb..13a8cab1d1 100644
+index bd8b9d7e33..916f8cc64a 100644
 --- a/packages/provider-core/src/server/managedProvider.ts
 +++ b/packages/provider-core/src/server/managedProvider.ts
 @@ -349,8 +349,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
@@ -136,22 +136,28 @@ index 5e099dfeeb..13a8cab1d1 100644
                ? state.usageAuthLabel
                : undefined;
            const labeledProbe =
-@@ -432,6 +438,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
-               previous: state.snapshot.usageLimits,
-               update,
-               checkedAt: update.checkedAt,
-+              ...(update.replace ? { replace: true } : {}),
-             });
+@@ -433,7 +439,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+             : { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
+           : complete
+             ? makeUsageLimits(update)
+-            : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
++            : applyUsageLimitsUpdate({
++                previous,
++                update,
++                checkedAt: update.checkedAt,
++                ...(update.replace ? { replace: true } : {}),
++              });
          const { auth } = state.snapshot;
          const label = update.windows.length > 0 ? update.authLabel : undefined;
+         const relabel =
 diff --git a/packages/provider-core/src/server/snapshot.ts b/packages/provider-core/src/server/snapshot.ts
-index 2af61f3adc..84d15a7e6a 100644
+index 7af1b2db71..adf55d0b2f 100644
 --- a/packages/provider-core/src/server/snapshot.ts
 +++ b/packages/provider-core/src/server/snapshot.ts
-@@ -13,6 +13,7 @@ export type ProviderUsageLimitsReport = ProviderUsageLimitsUpdate & {
-   readonly authLabel?: string;
-   /** A full reading replaces sparse windows and clears a previous probe failure. */
+@@ -15,6 +15,7 @@ export type ProviderUsageLimitsReport = ProviderUsageLimitsUpdate & {
    readonly complete?: boolean;
+   /** The user withdrew usage access: drop every window and ask for access again. */
+   readonly needsUsageAccess?: true;
 +  readonly replace?: boolean;
  };
  
@@ -251,7 +257,7 @@ index 0f56328db1..aabfafea34 100644
  
  describe("resolveUsageLimitsAfterProbe", () => {
 diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
-index 37bc816040..c3cecbc603 100644
+index 736b021cc9..a641887b69 100644
 --- a/packages/provider-core/src/server/usageLimits.ts
 +++ b/packages/provider-core/src/server/usageLimits.ts
 @@ -53,9 +53,30 @@ export function applyUsageLimitsUpdate(input: {
@@ -495,7 +501,7 @@ index 0e10c715e4..b9e62b2ef5 100644
          const environment = McpProviderSession.withAgentDeviceEnvironment(
            options.environment,
 diff --git a/packages/provider-muse/src/server/driver.ts b/packages/provider-muse/src/server/driver.ts
-index 0dd6a593d8..f3d2423f86 100644
+index 79b82f7fc7..7340ad0d78 100644
 --- a/packages/provider-muse/src/server/driver.ts
 +++ b/packages/provider-muse/src/server/driver.ts
 @@ -1,12 +1,13 @@
