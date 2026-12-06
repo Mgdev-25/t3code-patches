@@ -188,6 +188,15 @@
       "summary": "Adds environment or account labels to pooled usage limit bars when separate accounts share a display name.",
       "check": "Run vp test run packages/shared/src/usageLimits.test.ts apps/server/src/provider/antigravityUsageLimits.test.ts apps/server/src/provider/Drivers/AntigravityDriver.test.ts: same-fingerprint Antigravity accounts merge to one freshest bar with no duplicate qualifier, while separate accounts sharing a display name show distinguishing environment or account labels in web and mobile pooled limit bars. Tracked in t3code-patches issue 79.",
       "dropWhen": "Upstream packages/shared/src/usageLimits.ts and pooled usage limit views distinguish separate accounts that share a display name with environment or account labels."
+    },
+    {
+      "id": "80-composer-draft-sync",
+      "bug": 80,
+      "file": "patches/own/80-composer-draft-sync.patch",
+      "title": "Sync composer drafts across clients",
+      "summary": "Syncs unsent composer draft text across desktop, web, and mobile clients with server revision conflict handling and device-local attachments.",
+      "check": "Run vp test run packages/contracts/src/composerDraftSync.test.ts packages/client-runtime/src/state/composerDraftSyncController.test.ts apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts: desktop-to-phone and phone-to-desktop text sync works with attachments staying local, offline edits sync on reconnect without data loss, sending or clearing writes a higher revision tombstone that older revisions cannot overwrite, and drafts persist across server restarts in composer-drafts.json. Tracked in t3code-patches issue 80.",
+      "dropWhen": "Upstream T3 Code provides server-backed composer draft synchronization across desktop, web, and mobile clients."
     }
   ]
 }
