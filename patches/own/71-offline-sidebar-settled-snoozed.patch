@@ -1,8 +1,8 @@
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 0db0663ac3..8b0e908c96 100644
+index b1855920d6..1aa1a3170a 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
-@@ -47,7 +47,7 @@ import {
+@@ -48,7 +48,7 @@ import {
    useQuietThreadShells,
    useServerConfigs,
  } from "../state/entities";
@@ -11,8 +11,8 @@ index 0db0663ac3..8b0e908c96 100644
  import { useOrchestrationCommand } from "../state/use-orchestration-command";
  import { useThreadRunningTerminalIds } from "../state/terminalSessions";
  import { useTerminalUiStateStore } from "../terminalUiStateStore";
-@@ -947,3 +947,137 @@ describe("sidebar thread card layout", () => {
-     }
+@@ -1048,3 +1048,137 @@ describe("sidebar thread card layout", () => {
+     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
    });
  });
 +
@@ -150,10 +150,10 @@ index 0db0663ac3..8b0e908c96 100644
 +  });
 +});
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 09bdd10887..b359af15b1 100644
+index c201e4b59e..9e63462329 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -686,8 +686,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -687,8 +687,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
      now: preciseNow,
      scopedProjectKeys,
      delegatedUnderParent,
