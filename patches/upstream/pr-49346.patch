@@ -1,0 +1,169 @@
+diff --git a/apps/server/src/provider/Drivers/AntigravityDriver.ts b/apps/server/src/provider/Drivers/AntigravityDriver.ts
+index 8527678f0d99c..112e9a03ce675 100644
+--- a/apps/server/src/provider/Drivers/AntigravityDriver.ts
++++ b/apps/server/src/provider/Drivers/AntigravityDriver.ts
+@@ -759,6 +759,7 @@ export const AntigravityDriver: ProviderDriver<
+       Effect.provideService(FileSystem.FileSystem, fileSystem),
+       Effect.provideService(Path.Path, path),
+       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
++      Effect.provideService(Digest.Digest, digest),
+     );
+     const provider = yield* makeAntigravityProvider(settings, {
+       environment: processEnvironment,
+diff --git a/apps/server/src/provider/antigravityUsageLimits.test.ts b/apps/server/src/provider/antigravityUsageLimits.test.ts
+index 9ba59abc8c9ec..0455913649bbe 100644
+--- a/apps/server/src/provider/antigravityUsageLimits.test.ts
++++ b/apps/server/src/provider/antigravityUsageLimits.test.ts
+@@ -1,6 +1,8 @@
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import { describe, expect, it } from "@effect/vitest";
+ import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
+ import * as FileSystem from "effect/FileSystem";
+ import * as Path from "effect/Path";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+@@ -58,6 +60,8 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
+   readonly script: string;
+   readonly version?: string | null;
+   readonly signedIn?: boolean;
++  readonly token?: string;
++  readonly authMethod?: "oauth-personal" | "oauth-business";
+ }) {
+   const fs = yield* FileSystem.FileSystem;
+   const path = yield* Path.Path;
+@@ -67,7 +71,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
+     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
+     yield* fs.writeFileString(
+       path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+-      "instance-token",
++      input.token ?? "instance-token",
+     );
+   }
+   const executablePath = path.join(root, "agy");
+@@ -75,7 +79,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
+   yield* fs.chmod(executablePath, 0o755);
+   const usage = yield* makeAntigravityUsageProbe({
+     profileDirectory,
+-    authMethod: "oauth-personal",
++    authMethod: input.authMethod ?? "oauth-personal",
+     environment: { PATH: "/usr/bin:/bin" },
+     executable: Effect.succeed({
+       executablePath,
+@@ -87,7 +91,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
+ 
+ // The fake agy is a POSIX shell script.
+ describe("Antigravity usage limits", () => {
+-  it.layer(NodeServices.layer)((it) => {
++  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
+     it.effect("reads `agy usage --json` with the instance's sign-in", () =>
+       Effect.gen(function* () {
+         if (yield* HostProcess.isWindows) return;
+@@ -127,6 +131,34 @@ describe("Antigravity usage limits", () => {
+       }).pipe(Effect.scoped),
+     );
+ 
++    it.effect("fingerprints the Google account so its instances share one limits account", () =>
++      Effect.gen(function* () {
++        if (yield* HostProcess.isWindows) return;
++        const script = `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`;
++        const signIn = (email: string, refreshToken: string) =>
++          JSON.stringify({
++            token: { access_token: `access-${refreshToken}`, refresh_token: refreshToken },
++            id_token_email: email,
++          });
++        const first = yield* probeWith({ script, token: signIn("a@example.com", "one") });
++        const second = yield* probeWith({ script, token: signIn(" A@Example.com", "two") });
++        const other = yield* probeWith({ script, token: signIn("b@example.com", "one") });
++        const business = yield* probeWith({
++          script,
++          token: signIn("a@example.com", "one"),
++          authMethod: "oauth-business",
++        });
++        const unreadable = yield* probeWith({ script });
++
++        expect(first.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
++        expect(second.credentialFingerprint).toBe(first.credentialFingerprint);
++        expect(other.credentialFingerprint).not.toBe(first.credentialFingerprint);
++        expect(business.credentialFingerprint).not.toBe(first.credentialFingerprint);
++        expect(unreadable.credentialFingerprint).toBeUndefined();
++        expect(JSON.stringify([first, second, other])).not.toMatch(/example\.com|access-|"one"/);
++      }).pipe(Effect.scoped),
++    );
++
+     it.effect.each([
+       {
+         name: "a runtime older than 1.5.22",
+diff --git a/apps/server/src/provider/antigravityUsageLimits.ts b/apps/server/src/provider/antigravityUsageLimits.ts
+index d9d19c0f44ab3..e090c9c5da434 100644
+--- a/apps/server/src/provider/antigravityUsageLimits.ts
++++ b/apps/server/src/provider/antigravityUsageLimits.ts
+@@ -5,8 +5,10 @@ import type {
+ } from "@t3tools/contracts";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import { compareSemverVersions } from "@t3tools/shared/semver";
++import * as Digest from "effect/crypto/Digest";
+ import * as DateTime from "effect/DateTime";
+ import * as Effect from "effect/Effect";
++import * as Hex from "effect/encoding/Hex";
+ import * as FileSystem from "effect/FileSystem";
+ import * as Option from "effect/Option";
+ import * as Path from "effect/Path";
+@@ -59,6 +61,10 @@ const UsageOutput = Schema.Struct({
+ });
+ const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+ 
++const decodeTokenEmail = Schema.decodeUnknownOption(
++  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.String })),
++);
++
+ const WINDOWS: Record<
+   string,
+   { kind: ServerProviderUsageWindow["kind"]; label: string; mins: number }
+@@ -124,6 +130,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+ }) {
+   const fs = yield* FileSystem.FileSystem;
+   const path = yield* Path.Path;
++  const digest = yield* Digest.Digest;
+   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+   const caBundlePath = yield* resolveAntigravityCaBundle(
+     yield* HostProcess.Platform,
+@@ -138,6 +145,25 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+     "antigravity-oauth-token",
+   );
+ 
++  // Each sign-in stores its own tokens, so only the Google account merges instances' limits.
++  // Personal and business sign-ins of one account are not known to share a quota, so they stay apart.
++  const accountFingerprint = fs.readFileString(usageTokenPath).pipe(
++    Effect.map((token) =>
++      Option.getOrUndefined(decodeTokenEmail(token))?.id_token_email.trim().toLowerCase(),
++    ),
++    Effect.flatMap((email) =>
++      email
++        ? digest
++            .digest(
++              Digest.sha256,
++              new TextEncoder().encode(`antigravity\0${input.authMethod}\0${email}`),
++            )
++            .pipe(Effect.map(Hex.encode))
++        : Effect.undefined,
++    ),
++    Effect.orElseSucceed(() => undefined),
++  );
++
+   const read = Effect.gen(function* () {
+     const checkedAt = DateTime.formatIso(yield* DateTime.now);
+     // API-key and Agent Platform sign-ins have no account quota.
+@@ -184,7 +210,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+       ],
+       { concurrency: "unbounded" },
+     );
+-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
++    if (Number(exitCode) === 0) {
++      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
++      const credentialFingerprint = yield* accountFingerprint;
++      return credentialFingerprint ? { ...limits, credentialFingerprint } : limits;
++    }
+     if (/please sign in/i.test(stderr.text)) {
+       return makeUnavailableUsageLimits({
+         checkedAt,
