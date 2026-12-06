@@ -197,6 +197,15 @@
       "summary": "Syncs unsent composer draft text across desktop, web, and mobile clients with server revision conflict handling and device-local attachments.",
       "check": "Run vp test run packages/contracts/src/composerDraftSync.test.ts packages/client-runtime/src/state/composerDraftSyncController.test.ts apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts: desktop-to-phone and phone-to-desktop text sync works with attachments staying local, offline edits sync on reconnect without data loss, sending or clearing writes a higher revision tombstone that older revisions cannot overwrite, and drafts persist across server restarts in composer-drafts.json. Tracked in t3code-patches issue 80.",
       "dropWhen": "Upstream T3 Code provides server-backed composer draft synchronization across desktop, web, and mobile clients."
+    },
+    {
+      "id": "85-require-antigravity-question-answers",
+      "bug": 85,
+      "file": "patches/own/85-require-antigravity-question-answers.patch",
+      "title": "Require answers on Antigravity question forms",
+      "summary": "Marks folded Antigravity ask_question items required so mobile and web block empty or partial submits while allowing options or custom text.",
+      "check": "Run vp test run apps/server/src/provider/acp/AntigravityProtocol.test.ts packages/client-runtime/src/state/pendingUserInput.test.ts: folded Antigravity ask_question fields stay required: true through withOptionalChoices, non-ask_question optional MCP fields stay required: false, and buildPendingUserInputAnswers returns null on empty or partial drafts and returns answers once all questions have a choice or custom Other text. Tracked in t3code-patches issue 85.",
+      "dropWhen": "Upstream extractAntigravityElicitationForm in apps/server/src/provider/acp/AntigravityProtocol.ts marks folded Antigravity ask_question items required: true so withOptionalChoices preserves required and clients block empty or partial submits."
     }
   ]
 }
