@@ -1,19 +1,19 @@
 diff --git a/apps/server/src/speech/http.test.ts b/apps/server/src/speech/http.test.ts
-index a989801808..5bf5d14cf2 100644
+index c1e1b557ae..301df5e356 100644
 --- a/apps/server/src/speech/http.test.ts
 +++ b/apps/server/src/speech/http.test.ts
-@@ -28,6 +28,7 @@ import * as HttpServer from "effect/http/HttpServer";
+@@ -32,6 +32,7 @@ import * as HttpServer from "effect/http/HttpServer";
  import * as HttpApi from "effect/http-api/HttpApi";
  import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
  import type * as NetAddress from "effect/net/NetAddress";
 +import { ServerConfig } from "../config.ts";
  import * as SpeechService from "./SpeechService.ts";
  import * as CloudSpeech from "./CloudSpeech.ts";
- import * as ServerSettings from "../serverSettings.ts";
-@@ -52,6 +53,10 @@ const principal = (...scopes: AuthEnvironmentScope[]) => principalWith(new Set(s
- 
+ import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
+@@ -62,6 +63,10 @@ const principal = (...scopes: AuthEnvironmentScope[]) => principalWith(new Set(s
  const dependencies = Layer.mergeAll(
    Layer.mock(CloudSpeech.CloudSpeech)({}),
+   Layer.mock(SpeechSynthesisStreams.SpeechSynthesisStreams)({}),
 +  // Cleanup reads its server prompt file here; none exists, so it keeps the built-in prompt.
 +  Layer.succeed(ServerConfig, {
 +    stateDir: "/nonexistent/t3-speech-http-test",
