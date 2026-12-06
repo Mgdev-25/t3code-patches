@@ -16,6 +16,14 @@
       "file": "patches/upstream/pr-39799.patch",
       "title": "Antigravity message queue",
       "summary": "Queues messages sent while an Antigravity question waits instead of breaking the turn."
+    },
+    {
+      "pr": 49346,
+      "head": "b2b62c82ca945ff946c4f3ea435db58da14e7920",
+      "bug": 79,
+      "file": "patches/upstream/pr-49346.patch",
+      "title": "Antigravity account limit deduplication",
+      "summary": "Fingerprints Antigravity Google accounts so linked environments merge to one freshest quota bar."
     }
   ],
   "own": [
@@ -171,6 +179,15 @@
       "summary": "Keeps locally cached settled and snoozed threads from offline linked environments in their shelves instead of the active Inbox list.",
       "check": "Run vp test run src/components/Sidebar.browser.test.tsx in apps/web: cached settled and snoozed threads from an offline linked environment (!serverConfigs.has(environmentId)) stay in the Settled and Snoozed shelves while active and expired-snooze threads stay visible and offline write actions stay disabled. Tracked in t3code-patches issue 71.",
       "dropWhen": "Upstream partitionSidebarThreads in apps/web/src/components/Sidebar.tsx calls partitionThreadList without gating snoozeEnvironmentIds or settlementEnvironmentIds on serverConfigs."
+    },
+    {
+      "id": "79-limit-bar-duplicate-labels",
+      "bug": 79,
+      "file": "patches/own/79-limit-bar-duplicate-labels.patch",
+      "title": "Label duplicate usage limit bars",
+      "summary": "Adds environment or account labels to pooled usage limit bars when separate accounts share a display name.",
+      "check": "Run vp test run packages/shared/src/usageLimits.test.ts apps/server/src/provider/antigravityUsageLimits.test.ts apps/server/src/provider/Drivers/AntigravityDriver.test.ts: same-fingerprint Antigravity accounts merge to one freshest bar with no duplicate qualifier, while separate accounts sharing a display name show distinguishing environment or account labels in web and mobile pooled limit bars. Tracked in t3code-patches issue 79.",
+      "dropWhen": "Upstream packages/shared/src/usageLimits.ts and pooled usage limit views distinguish separate accounts that share a display name with environment or account labels."
     }
   ]
 }

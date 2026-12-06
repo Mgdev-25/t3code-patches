@@ -1,0 +1,750 @@
+diff --git a/apps/mobile-nitro/src/features/usage/UsageLimits.tsx b/apps/mobile-nitro/src/features/usage/UsageLimits.tsx
+index a3410b5507..8b46db2017 100644
+--- a/apps/mobile-nitro/src/features/usage/UsageLimits.tsx
++++ b/apps/mobile-nitro/src/features/usage/UsageLimits.tsx
+@@ -8,6 +8,7 @@ import {
+   collectLimitAccounts,
+   collectLimitPools,
+   displayLimitWindows,
++  limitAccountDuplicateQualifier,
+   paceRemainingPercent,
+   remainingPercent,
+   type LimitAccount,
+@@ -108,9 +109,17 @@ export function useRefreshLimits(
+   return { now, refreshing, failedLabels, refresh };
+ }
+ 
+-export function accountName(account: LimitAccount, resolve: MessageResolver): string {
+-  if (account.displayName) return account.displayName;
+-  if (!account.email) return providerClients.get(account.driver)?.label ?? account.driver;
++export function accountName(
++  account: LimitAccount,
++  resolve: MessageResolver,
++  peers?: ReadonlyArray<LimitAccount>,
++): string {
++  const fallback = providerClients.get(account.driver)?.label ?? account.driver;
++  const qualifier = peers ? limitAccountDuplicateQualifier(account, peers, fallback) : null;
++  if (account.displayName) {
++    return qualifier ? `${account.displayName} · ${qualifier}` : account.displayName;
++  }
++  if (!account.email) return qualifier ? `${fallback} · ${qualifier}` : fallback;
+   return (
+     emailInitials(account.email) || resolve(msg({ context: "fallback account name" })`Account`)
+   );
+@@ -163,6 +172,7 @@ function PoolWindowCard(props: {
+   readonly description?: string;
+ }) {
+   const { pool, now } = props;
++  const peerAccounts = pool.columns.map((member) => member.account);
+   const theme = useTheme();
+   const m = useMessages();
+   const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
+@@ -289,7 +299,7 @@ function PoolWindowCard(props: {
+                 numberOfLines={1}
+                 layout={{ flex: 1 }}
+               >
+-                {accountName(account, m)}
++                {accountName(account, m, peerAccounts)}
+               </Text>
+               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+                 {`${remainingPercent(window)}%`}
+diff --git a/apps/mobile/src/features/usage/UsageLimitsPooled.tsx b/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
+index 06c9c42e98..7493d8cc2c 100644
+--- a/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
++++ b/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
+@@ -8,6 +8,7 @@ import {
+   collectLimitAccounts,
+   collectLimitPools,
+   displayLimitWindows,
++  limitAccountDuplicateQualifier,
+   paceRemainingPercent,
+   remainingPercent,
+   type LimitAccount,
+@@ -44,9 +45,17 @@ const PACE_LABEL = {
+   under: msg("Under pace"),
+ } as const;
+ 
+-function accountName(account: LimitAccount, resolve: MessageResolver) {
+-  if (account.displayName) return account.displayName;
+-  if (!account.email) return providerClients.get(account.driver)?.label ?? account.driver;
++function accountName(
++  account: LimitAccount,
++  resolve: MessageResolver,
++  peers?: ReadonlyArray<LimitAccount>,
++) {
++  const fallback = providerClients.get(account.driver)?.label ?? account.driver;
++  const qualifier = peers ? limitAccountDuplicateQualifier(account, peers, fallback) : null;
++  if (account.displayName) {
++    return qualifier ? `${account.displayName} · ${qualifier}` : account.displayName;
++  }
++  if (!account.email) return qualifier ? `${fallback} · ${qualifier}` : fallback;
+   return (
+     emailInitials(account.email) || resolve(msg({ context: "fallback account name" })`Account`)
+   );
+@@ -236,6 +245,15 @@ function PoolWindowCard({
+       ) : null}
+     </>
+   );
++  const peerAccounts = pool.columns.map((member) => member.account);
++  const hasDuplicateQualifiers = peerAccounts.some(
++    (account) =>
++      limitAccountDuplicateQualifier(
++        account,
++        peerAccounts,
++        providerClients.get(account.driver)?.label ?? account.driver,
++      ) !== null,
++  );
+   const bar = (
+     <View
+       className="flex-row gap-1"
+@@ -253,14 +271,15 @@ function PoolWindowCard({
+         const timeLeft = paceRemainingPercent(window, now);
+         const credits = account.limits.resetCredits?.availableCount ?? 0;
+         const resetsIn = resetLabels(window, now, m)?.compact;
++        const label = accountName(account, m, peerAccounts);
+         return (
+           <Pressable
+             key={account.key}
+             accessibilityRole="button"
+             accessibilityLabel={
+               timeLeft === null
+-                ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left`
+-                : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${{ timeLeft }}% of the window left`
++                ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left`
++                : gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left, ${{ timeLeft }}% of the window left`
+             }
+             accessibilityHint={gt`Show account details`}
+             onPress={() => openAccount(account)}
+@@ -288,7 +307,7 @@ function PoolWindowCard({
+                       numberOfLines={1}
+                       className="min-w-0 shrink text-xs font-t3-medium text-foreground"
+                     >
+-                      {accountName(account, m)}
++                      {label}
+                     </Text>
+                   )}
+                   <Text className="text-sm font-t3-bold tabular-nums text-foreground">
+@@ -346,13 +365,14 @@ function PoolWindowCard({
+         const credits = account.limits.resetCredits?.availableCount ?? 0;
+         const reset = resetLabels(window, now, m);
+         const resetsIn = reset?.full;
++        const label = accountName(account, m, peerAccounts);
+         return (
+           <Pressable
+             key={account.key}
+             accessibilityRole="button"
+             accessibilityLabel={
+               resetsIn && credits
+-                ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${{ resetsIn }}, ${plural(
++                ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left, ${{ resetsIn }}, ${plural(
+                     { credits },
+                     {
+                       one: part`${{ credits }} reset credit banked`,
+@@ -360,16 +380,16 @@ function PoolWindowCard({
+                     },
+                   )}`
+                 : resetsIn
+-                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${{ resetsIn }}`
++                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left, ${{ resetsIn }}`
+                   : credits
+-                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${plural(
++                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left, ${plural(
+                         { credits },
+                         {
+                           one: part`${{ credits }} reset credit banked`,
+                           other: part`${{ credits }} reset credits banked`,
+                         },
+                       )}`
+-                    : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left`
++                    : gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left`
+             }
+             accessibilityHint={gt`Show account details`}
+             onPress={() => openAccount(account)}
+@@ -389,7 +409,7 @@ function PoolWindowCard({
+               numberOfLines={1}
+               className="min-w-0 flex-1 text-sm font-t3-medium text-foreground"
+             >
+-              {accountName(account, m)}
++              {label}
+             </Text>
+             <Text className="text-sm font-t3-medium tabular-nums text-foreground">
+               {remainingPercent(window)}%
+@@ -428,7 +448,7 @@ function PoolWindowCard({
+         <View className="w-44 gap-1">{summary}</View>
+         <View className="min-w-0 flex-1 gap-1">
+           {bar}
+-          {inlineLabels ? null : legend}
++          {inlineLabels && !hasDuplicateQualifiers ? null : legend}
+         </View>
+       </View>
+     );
+diff --git a/apps/web/src/components/usage/UsageLimitsPooled.tsx b/apps/web/src/components/usage/UsageLimitsPooled.tsx
+index 7d1447433e..6f39c55b8a 100644
+--- a/apps/web/src/components/usage/UsageLimitsPooled.tsx
++++ b/apps/web/src/components/usage/UsageLimitsPooled.tsx
+@@ -4,6 +4,7 @@ import {
+   collectLimitAccounts,
+   collectLimitPools,
+   displayLimitWindows,
++  limitAccountDuplicateQualifier,
+   type LimitAccount,
+   type LimitPool,
+   type LimitPoolMember,
+@@ -105,12 +106,22 @@ function AccountAvatar({
+ 
+ function AccountName({
+   account,
++  qualifier,
+   className,
+ }: {
+   readonly account: LimitAccount;
++  readonly qualifier?: string | null | undefined;
+   readonly className?: string;
+ }) {
+-  if (account.displayName) return <span className={className}>{account.displayName}</span>;
++  if (account.displayName) {
++    if (!qualifier) return <span className={className}>{account.displayName}</span>;
++    return (
++      <span className={cn("inline-flex min-w-0 items-center gap-1", className)}>
++        <span className="min-w-0 truncate">{account.displayName}</span>
++        <span className="shrink-0">· {qualifier}</span>
++      </span>
++    );
++  }
+   if (account.email) {
+     return (
+       <span className={cn("inline-flex min-w-0 items-center", className)}>
+@@ -118,9 +129,12 @@ function AccountName({
+       </span>
+     );
+   }
++  const fallback = providerClients.get(account.driver)?.label ?? String(account.driver);
++  if (!qualifier) return <span className={className}>{fallback}</span>;
+   return (
+-    <span className={className}>
+-      {providerClients.get(account.driver)?.label ?? String(account.driver)}
++    <span className={cn("inline-flex min-w-0 items-center gap-1", className)}>
++      <span className="min-w-0 truncate">{fallback}</span>
++      <span className="shrink-0">· {qualifier}</span>
+     </span>
+   );
+ }
+@@ -305,6 +319,7 @@ function PoolSegment({
+   ...props
+ }: {
+   readonly account: LimitAccount;
++  readonly qualifier?: string | null | undefined;
+   readonly window: LimitPoolMember["window"];
+   readonly reset: LimitPoolWindow["resets"][number] | undefined;
+   readonly refillPercent: number;
+@@ -341,7 +356,11 @@ function RedeemableSegment({
+       {/* The popover closed before the confirm, so progress and the outcome need a home outside it. */}
+       {redeem.busy || redeem.status ? (
+         <span role="status" className="col-span-full text-xs text-muted-foreground">
+-          <AccountName account={props.account} className="font-medium text-foreground" />{" "}
++          <AccountName
++            account={props.account}
++            qualifier={props.qualifier}
++            className="font-medium text-foreground"
++          />{" "}
+           {redeem.busy ? gt`Using reset credit…` : redeem.status}
+         </span>
+       ) : null}
+@@ -351,6 +370,7 @@ function RedeemableSegment({
+ 
+ function SegmentTriggers({
+   account,
++  qualifier,
+   window,
+   reset,
+   redeem,
+@@ -360,6 +380,7 @@ function SegmentTriggers({
+   index,
+   showAccountName,
+ }: SegmentPayload & {
++  readonly qualifier?: string | null | undefined;
+   readonly refillPercent: number;
+   readonly color: string;
+   readonly now: number;
+@@ -376,8 +397,11 @@ function SegmentTriggers({
+   const refillIn = formatResetsIn(window, now, m, "refill");
+   const credits = account.limits.resetCredits?.availableCount ?? 0;
+   const gt = useGT();
++  const baseSegmentName =
++    account.displayName ?? (account.email ? accountInitials(account.email) : account.driver);
++  const segmentAccountName = qualifier ? `${baseSegmentName} · ${qualifier}` : baseSegmentName;
+   const segmentLabel = [
+-    gt`${{ name: account.displayName ?? (account.email ? accountInitials(account.email) : account.driver) }}: ${{ remaining }}% left`,
++    gt`${{ name: segmentAccountName }}: ${{ remaining }}% left`,
+     resetsIn,
+     timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
+     credits
+@@ -447,6 +471,7 @@ function SegmentTriggers({
+           {showAccountName ? (
+             <AccountName
+               account={account}
++              qualifier={qualifier}
+               className="min-w-0 truncate font-medium text-foreground"
+             />
+           ) : null}
+@@ -476,18 +501,26 @@ function SegmentTriggers({
+           ) : null}
+         </div>
+       </PopoverTrigger>
+-      <LegendRow payload={payload} color={color} now={now} index={index} />
++      <LegendRow
++        payload={payload}
++        qualifier={qualifier}
++        color={color}
++        now={now}
++        index={index}
++      />
+     </>
+   );
+ }
+ 
+ function LegendRow({
+   payload,
++  qualifier,
+   color,
+   now,
+   index,
+ }: {
+   readonly payload: SegmentPayload;
++  readonly qualifier?: string | null | undefined;
+   readonly color: string;
+   readonly now: number;
+   readonly index: number;
+@@ -516,7 +549,11 @@ function LegendRow({
+         <span className="sr-only">{`${gt`Segment`} `}</span>
+         <span className="relative">{index}</span>
+       </span>
+-      <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
++      <AccountName
++        account={account}
++        qualifier={qualifier}
++        className="min-w-0 truncate font-medium text-foreground"
++      />
+       <span className="shrink-0 font-semibold text-foreground tabular-nums">{remaining}%</span>
+       <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
+         {resetsIn ?? ""}
+@@ -556,6 +593,7 @@ function PoolBar({
+   readonly now: number;
+ }) {
+   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
++  const peerAccounts = pool.columns.map((member) => member.account);
+   const gt = useGT();
+   return (
+     <div className="@container/pool min-w-0">
+@@ -563,11 +601,17 @@ function PoolBar({
+         className="grid gap-x-1 gap-y-1"
+         style={{ gridTemplateColumns: `repeat(${pool.columns.length}, minmax(0, 1fr))` }}
+       >
+-        {pool.columns.map((member, position) =>
+-          member.window ? (
++        {pool.columns.map((member, position) => {
++          const qualifier = limitAccountDuplicateQualifier(
++            member.account,
++            peerAccounts,
++            providerClients.get(member.account.driver)?.label ?? String(member.account.driver),
++          );
++          return member.window ? (
+             <PoolSegment
+               key={member.account.key}
+               account={member.account}
++              qualifier={qualifier}
+               window={member.window}
+               reset={restores.get(member.account.key)}
+               refillPercent={member.refillPercent}
+@@ -584,12 +628,13 @@ function PoolBar({
+             >
+               <AccountName
+                 account={member.account}
++                qualifier={qualifier}
+                 className="hidden min-w-0 truncate @2xl/pool:inline-flex"
+               />
+               {gt`$0 cap`}
+             </div>
+-          ) : null,
+-        )}
++          ) : null;
++        })}
+       </div>
+     </div>
+   );
+diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
+index f927f90205..135cec990b 100644
+--- a/packages/shared/src/usageLimits.test.ts
++++ b/packages/shared/src/usageLimits.test.ts
+@@ -17,6 +17,7 @@ import {
+   collectLimitPools,
+   elapsedShare,
+   exhaustedUsageWindow,
++  limitAccountDuplicateQualifier,
+   paceOf,
+   paceRemainingPercent,
+   resolveNewThreadModelSelection,
+@@ -1070,4 +1071,265 @@ describe("sameUsageLimitCommandCoverage", () => {
+     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
+     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+   });
++
++  it("merges same-fingerprint Antigravity accounts to one freshest bar and labels separate duplicates", () => {
++    const antigravity = ProviderDriverKind.make("antigravity");
++    const geminiWindow = {
++      id: "gemini-5h",
++      kind: "session",
++      label: "Gemini Models · 5-hour",
++      windowDurationMins: 300,
++    } as const;
++    const laptopProvider = provider({
++      driver: antigravity,
++      instanceId: ProviderInstanceId.make("antigravity"),
++      displayName: "Antigravity",
++      auth: { status: "authenticated", label: "Google account" },
++      usageLimits: {
++        checkedAt: "2026-12-06T06:50:00.000Z",
++        credentialFingerprint: "fp-same-account",
++        windows: [{ ...geminiWindow, usedPercent: 14, resetsAt: "2026-12-06T09:30:00.000Z" }],
++      },
++    });
++    const cloudProvider = provider({
++      driver: antigravity,
++      instanceId: ProviderInstanceId.make("antigravity"),
++      displayName: "Antigravity",
++      auth: { status: "authenticated", label: "Google account" },
++      usageLimits: {
++        checkedAt: "2026-12-06T06:58:00.000Z",
++        credentialFingerprint: "fp-same-account",
++        windows: [{ ...geminiWindow, usedPercent: 22, resetsAt: "2026-12-06T09:30:15.000Z" }],
++      },
++    });
++
++    const sameAccount = collectLimitAccounts(
++      new Map([
++        [
++          EnvironmentId.make("env-laptop"),
++          { entry: { target: { label: "nobara-xmg" } }, serverConfig: { providers: [laptopProvider] } },
++        ],
++        [
++          EnvironmentId.make("env-cloud"),
++          { entry: { target: { label: "omarchy-cloud" } }, serverConfig: { providers: [cloudProvider] } },
++        ],
++      ]),
++    );
++    expect(sameAccount).toHaveLength(1);
++    expect(sameAccount[0]?.limits.windows[0]?.usedPercent).toBe(22);
++    expect(sameAccount[0]?.environments.map((env) => env.label)).toEqual([
++      "nobara-xmg",
++      "omarchy-cloud",
++    ]);
++    expect(limitAccountDuplicateQualifier(sameAccount[0]!, sameAccount, "Antigravity")).toBeNull();
++
++    const separateAccounts = collectLimitAccounts(
++      new Map([
++        [
++          EnvironmentId.make("env-laptop"),
++          { entry: { target: { label: "nobara-xmg" } }, serverConfig: { providers: [laptopProvider] } },
++        ],
++        [
++          EnvironmentId.make("env-cloud"),
++          {
++            entry: { target: { label: "omarchy-cloud" } },
++            serverConfig: {
++              providers: [
++                {
++                  ...cloudProvider,
++                  usageLimits: {
++                    ...cloudProvider.usageLimits!,
++                    credentialFingerprint: "fp-other-account",
++                  },
++                },
++              ],
++            },
++          },
++        ],
++      ]),
++    );
++    expect(separateAccounts).toHaveLength(2);
++    expect(
++      separateAccounts.map((account) =>
++        limitAccountDuplicateQualifier(account, separateAccounts, "Antigravity"),
++      ),
++    ).toEqual(["nobara-xmg", "omarchy-cloud"]);
++
++    const sameHostSeparate = collectLimitAccounts(
++      new Map([
++        [
++          EnvironmentId.make("env-laptop"),
++          {
++            entry: { target: { label: "nobara-xmg" } },
++            serverConfig: {
++              providers: [
++                laptopProvider,
++                {
++                  ...laptopProvider,
++                  instanceId: ProviderInstanceId.make("antigravity-work"),
++                  usageLimits: {
++                    ...laptopProvider.usageLimits!,
++                    credentialFingerprint: "fp-other-account",
++                  },
++                },
++              ],
++            },
++          },
++        ],
++      ]),
++    );
++    expect(sameHostSeparate).toHaveLength(2);
++    expect(
++      sameHostSeparate.map((account) =>
++        limitAccountDuplicateQualifier(account, sameHostSeparate, "Antigravity"),
++      ),
++    ).toEqual(["antigravity", "antigravity-work"]);
++
++    const distinctNames = collectLimitAccounts(
++      new Map([
++        [
++          EnvironmentId.make("env-laptop"),
++          {
++            entry: { target: { label: "nobara-xmg" } },
++            serverConfig: {
++              providers: [
++                { ...laptopProvider, displayName: "Personal" },
++                {
++                  ...laptopProvider,
++                  instanceId: ProviderInstanceId.make("antigravity-work"),
++                  displayName: "Work",
++                  usageLimits: {
++                    ...laptopProvider.usageLimits!,
++                    credentialFingerprint: "fp-other-account",
++                  },
++                },
++              ],
++            },
++          },
++        ],
++      ]),
++    );
++    expect(
++      distinctNames.map((account) =>
++        limitAccountDuplicateQualifier(account, distinctNames, "Antigravity"),
++      ),
++    ).toEqual([null, null]);
++
++    // Two separate accounts both present on Laptop and Cloud whose freshest readings share the
++    // same Cloud instanceId still get distinct stable qualifiers.
++    const sharedHostsSeparate = collectLimitAccounts(
++      new Map([
++        [
++          EnvironmentId.make("env-laptop"),
++          {
++            entry: { target: { label: "nobara-xmg" } },
++            serverConfig: {
++              providers: [
++                {
++                  ...laptopProvider,
++                  instanceId: ProviderInstanceId.make("antigravity-a"),
++                  usageLimits: {
++                    ...laptopProvider.usageLimits!,
++                    credentialFingerprint: "aaaaaa111111",
++                  },
++                },
++                {
++                  ...laptopProvider,
++                  instanceId: ProviderInstanceId.make("antigravity-b"),
++                  usageLimits: {
++                    ...laptopProvider.usageLimits!,
++                    credentialFingerprint: "bbbbbb222222",
++                  },
++                },
++              ],
++            },
++          },
++        ],
++        [
++          EnvironmentId.make("env-cloud"),
++          {
++            entry: { target: { label: "omarchy-cloud" } },
++            serverConfig: {
++              providers: [
++                {
++                  ...cloudProvider,
++                  instanceId: ProviderInstanceId.make("antigravity"),
++                  usageLimits: {
++                    ...cloudProvider.usageLimits!,
++                    credentialFingerprint: "aaaaaa111111",
++                  },
++                },
++                {
++                  ...cloudProvider,
++                  instanceId: ProviderInstanceId.make("antigravity"),
++                  usageLimits: {
++                    ...cloudProvider.usageLimits!,
++                    credentialFingerprint: "bbbbbb222222",
++                  },
++                },
++              ],
++            },
++          },
++        ],
++      ]),
++    );
++    expect(sharedHostsSeparate).toHaveLength(2);
++    expect(
++      sharedHostsSeparate.map((account) =>
++        limitAccountDuplicateQualifier(account, sharedHostsSeparate, "Antigravity"),
++      ),
++    ).toEqual(["antigravity-a", "antigravity-b"]);
++
++    // When three accounts share a display name and two share a plan, the two sharing a plan
++    // still get unique qualifiers instead of repeating the plan alone.
++    const sharedPlanThree = collectLimitAccounts(
++      new Map([
++        [
++          EnvironmentId.make("env-laptop"),
++          {
++            entry: { target: { label: "nobara-xmg" } },
++            serverConfig: {
++              providers: [
++                {
++                  ...laptopProvider,
++                  instanceId: ProviderInstanceId.make("ag-personal-1"),
++                  usageLimits: {
++                    ...laptopProvider.usageLimits!,
++                    credentialFingerprint: "fp-111",
++                  },
++                },
++                {
++                  ...laptopProvider,
++                  instanceId: ProviderInstanceId.make("ag-personal-2"),
++                  usageLimits: {
++                    ...laptopProvider.usageLimits!,
++                    credentialFingerprint: "fp-222",
++                  },
++                },
++                {
++                  ...laptopProvider,
++                  instanceId: ProviderInstanceId.make("ag-biz"),
++                  auth: { status: "authenticated", label: "Google Workspace" },
++                  usageLimits: {
++                    ...laptopProvider.usageLimits!,
++                    credentialFingerprint: "fp-333",
++                  },
++                },
++              ],
++            },
++          },
++        ],
++      ]),
++    );
++    expect(sharedPlanThree).toHaveLength(3);
++    expect(
++      sharedPlanThree.map((account) =>
++        limitAccountDuplicateQualifier(account, sharedPlanThree, "Antigravity"),
++      ),
++    ).toEqual([
++      "Google account · ag-personal-1",
++      "Google account · ag-personal-2",
++      "Google Workspace",
++    ]);
++  });
+ });
+diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
+index 79473f6771..d521457a0c 100644
+--- a/packages/shared/src/usageLimits.ts
++++ b/packages/shared/src/usageLimits.ts
+@@ -608,6 +608,93 @@ function accountSortName(account: LimitAccount): string {
+   return (account.displayName ?? account.email ?? account.key).toLowerCase();
+ }
+ 
++function limitAccountBaseLabel(account: LimitAccount, fallbackLabel?: string): string | null {
++  const displayName = account.displayName?.trim();
++  if (displayName) return displayName;
++  if (account.email) return null;
++  return (fallbackLabel ?? PROVIDER_DISPLAY_NAMES[account.driver] ?? account.driver).trim() || null;
++}
++
++function limitAccountEnvironmentLabel(account: LimitAccount): string | null {
++  if (account.environments.length > 0) {
++    const labels = [...new Set(account.environments.map((env) => env.label.trim()).filter(Boolean))];
++    if (labels.length > 0) return labels.join(", ");
++  }
++  return account.sourceLabel?.trim() || null;
++}
++
++function limitAccountKeySuffix(account: LimitAccount): string | null {
++  const separator = account.key.lastIndexOf(":");
++  const suffix = separator >= 0 ? account.key.slice(separator + 1).trim() : account.key.trim();
++  return suffix || null;
++}
++
++function limitAccountInstanceLabel(account: LimitAccount): string | null {
++  const input = account.redeem?.input;
++  if (input && "instanceId" in input && input.instanceId.trim()) return input.instanceId.trim();
++  if (input && "accountId" in input && input.accountId.trim()) return input.accountId.trim();
++  return limitAccountKeySuffix(account);
++}
++
++function limitAccountFingerprintTag(account: LimitAccount): string | null {
++  const fp = account.limits.credentialFingerprint?.trim();
++  return fp ? `#${fp.slice(0, 6)}` : null;
++}
++
++const DUPLICATE_QUALIFIER_EXTRACTORS: ReadonlyArray<(account: LimitAccount) => string | null> = [
++  limitAccountEnvironmentLabel,
++  (account) => account.email?.trim() || null,
++  (account) => account.plan?.trim() || null,
++  limitAccountInstanceLabel,
++  limitAccountKeySuffix,
++  limitAccountFingerprintTag,
++  (account) => account.key.trim() || null,
++];
++
++/**
++ * Distinguishing environment or account label for a pooled limit bar when two or more
++ * accounts of the same provider share a display name. Returns null when the bar name
++ * is already unique among `peers`.
++ */
++export function limitAccountDuplicateQualifier(
++  account: LimitAccount,
++  peers: ReadonlyArray<LimitAccount>,
++  fallbackLabel?: string,
++): string | null {
++  const base = limitAccountBaseLabel(account, fallbackLabel);
++  if (!base) return null;
++  const baseKey = base.toLowerCase();
++  let remaining = peers.filter(
++    (peer) =>
++      peer.driver === account.driver &&
++      limitAccountBaseLabel(peer, fallbackLabel)?.toLowerCase() === baseKey,
++  );
++  if (remaining.length < 2) return null;
++
++  const parts: string[] = [];
++  const seenParts = new Set<string>();
++  for (const extract of DUPLICATE_QUALIFIER_EXTRACTORS) {
++    const value = extract(account);
++    if (!value) continue;
++    const normalized = value.toLowerCase();
++    const sameValue = remaining.filter((peer) => (extract(peer) ?? "").toLowerCase() === normalized);
++    if (sameValue.length >= remaining.length) continue;
++    if (!seenParts.has(normalized)) {
++      seenParts.add(normalized);
++      parts.push(value);
++    }
++    remaining = sameValue;
++    if (remaining.length < 2) break;
++  }
++
++  if (remaining.length >= 2) {
++    const index = remaining.findIndex((peer) => peer === account || peer.key === account.key);
++    parts.push(`#${index >= 0 ? index + 1 : 1}`);
++  }
++
++  return parts.length > 0 ? parts.join(" · ") : null;
++}
++
+ const CODEX_PLAN_CAPACITY: Record<string, number> = {
+   "ChatGPT Plus Subscription": 1,
+   "ChatGPT Pro 100 Subscription": 5,
