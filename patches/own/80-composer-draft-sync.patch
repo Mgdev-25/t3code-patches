@@ -1,0 +1,3030 @@
+diff --git a/apps/mobile-nitro/src/App.tsx b/apps/mobile-nitro/src/App.tsx
+index 732bbc2d9d..d4f908655c 100644
+--- a/apps/mobile-nitro/src/App.tsx
++++ b/apps/mobile-nitro/src/App.tsx
+@@ -43,6 +43,7 @@ import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
+ import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
+ import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
+ import { beginNewChat } from "./state/newChat.ts";
++import { installComposerDraftSync } from "./state/composerDraftSync.ts";
+ import { loadPreferences, preferencesAtom } from "./state/preferences.ts";
+ import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
+ import { appAtomRegistry } from "./state/registry.ts";
+@@ -153,10 +154,12 @@ export function App() {
+     void loadPreferences();
+     installAppLinks();
+     void startThreadOutbox();
++    const stopDraftSync = installComposerDraftSync();
+     const stopShortcuts = installAppShortcuts();
+     const stopShares = installIncomingShareRuntime();
+     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
+     return () => {
++      stopDraftSync();
+       stopShortcuts();
+       stopShares();
+       stopSplitSync();
+diff --git a/apps/mobile-nitro/src/features/thread/Composer.tsx b/apps/mobile-nitro/src/features/thread/Composer.tsx
+index b2decf6f49..8f04f800aa 100644
+--- a/apps/mobile-nitro/src/features/thread/Composer.tsx
++++ b/apps/mobile-nitro/src/features/thread/Composer.tsx
+@@ -88,6 +88,7 @@ import {
+   setFreshSessionPending,
+   setKeepFullHistory,
+   useComposerDraftsReady,
++  useComposerDraftText,
+ } from "../../state/composerDrafts.ts";
+ import { environmentPresentations } from "../../state/environments.ts";
+ import { preferencesAtom } from "../../state/preferences.ts";
+@@ -585,11 +586,16 @@ export function Composer(props: {
+ 
+   // A composer that opened before the saved drafts were read takes its own once they are.
+   const draftsReady = useComposerDraftsReady();
++  const syncedDraftText = useComposerDraftText(composerKey);
+   useEffect(() => {
+     if (!draftsReady || draftRef.current !== "") return;
+     const saved = readComposerDraft(composerKey).text;
+     if (saved !== "") latestReplaceDraft.current(saved);
+   }, [draftsReady, composerKey]);
++  useEffect(() => {
++    if (!draftsReady || syncedDraftText === draftRef.current) return;
++    latestReplaceDraft.current(syncedDraftText);
++  }, [draftsReady, syncedDraftText]);
+   const environmentId = props.threadRef.environmentId;
+   const freshSession = useAtomValue(freshSessionAtom(composerKey));
+   const connected = useAtomValue(
+diff --git a/apps/mobile-nitro/src/state/composerDraftSync.ts b/apps/mobile-nitro/src/state/composerDraftSync.ts
+new file mode 100644
+index 0000000000..c8bf271916
+--- /dev/null
++++ b/apps/mobile-nitro/src/state/composerDraftSync.ts
+@@ -0,0 +1,164 @@
++import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
++import {
++  createComposerDraftSyncController,
++  type LocalComposerDraftSnapshot,
++} from "@t3tools/client-runtime/state/composer-draft-sync";
++import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
++import {
++  THREAD_COMPOSER_DRAFT_PREFIX,
++  type EnvironmentId,
++  type SyncedComposerDraft,
++  ThreadId,
++} from "@t3tools/contracts";
++import * as Option from "effect/Option";
++import { AsyncResult } from "effect/reactivity";
++
++import { t3Platform } from "../platform/native.ts";
++import {
++  clearComposerDraft,
++  composerDraftsStateAtom,
++  readComposerDraft,
++  setComposerDraftText,
++  waitForComposerDraftsLoaded,
++} from "./composerDrafts.ts";
++import { newChatDraftAtom } from "./newChat.ts";
++import { appAtomRegistry } from "./registry.ts";
++import { serverEnvironment } from "./server.ts";
++import { workspaceConnections } from "./threadList.ts";
++
++const SYNC_STATE_FILE = "composer-draft-sync-state-v2.json";
++
++function readLocalEnvironmentIds(): ReadonlyArray<EnvironmentId> {
++  const environmentIds = new Set<EnvironmentId>();
++  const pendingNewChatThreadId = appAtomRegistry.get(newChatDraftAtom)?.threadId;
++  const state = appAtomRegistry.get(composerDraftsStateAtom);
++  for (const key of Object.keys(state.drafts)) {
++    const threadRef = parseScopedThreadKey(key);
++    if (!threadRef) continue;
++    if (pendingNewChatThreadId !== undefined && threadRef.threadId === pendingNewChatThreadId) {
++      continue;
++    }
++    environmentIds.add(threadRef.environmentId);
++  }
++  return [...environmentIds];
++}
++
++function readLocalDrafts(
++  environmentId: EnvironmentId,
++): ReadonlyMap<string, LocalComposerDraftSnapshot> {
++  const drafts = new Map<string, LocalComposerDraftSnapshot>();
++  const pendingNewChatThreadId = appAtomRegistry.get(newChatDraftAtom)?.threadId;
++  const state = appAtomRegistry.get(composerDraftsStateAtom);
++  for (const [key, draft] of Object.entries(state.drafts)) {
++    const threadRef = parseScopedThreadKey(key);
++    if (!threadRef || threadRef.environmentId !== environmentId) continue;
++    if (pendingNewChatThreadId !== undefined && threadRef.threadId === pendingNewChatThreadId) {
++      continue;
++    }
++    const syncKey = `${THREAD_COMPOSER_DRAFT_PREFIX}${threadRef.threadId}`;
++    drafts.set(syncKey, {
++      prompt: draft.text,
++      deleted: draft.text.trim().length === 0,
++      threadId: threadRef.threadId,
++    });
++  }
++  return drafts;
++}
++
++function applyRemoteDraft(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
++  if (!draft.key.startsWith(THREAD_COMPOSER_DRAFT_PREFIX)) return;
++  const threadId = ThreadId.make(draft.key.slice(THREAD_COMPOSER_DRAFT_PREFIX.length));
++  const draftKey = `${environmentId}:${threadId}`;
++  if (draft.deleted) {
++    setComposerDraftText(draftKey, "");
++    if (readComposerDraft(draftKey).records.length === 0) {
++      clearComposerDraft(draftKey);
++    }
++    return;
++  }
++  setComposerDraftText(draftKey, draft.prompt);
++}
++
++/** Syncs unsent per-thread composer text with desktop and web clients on the same environment. */
++export function installComposerDraftSync(): () => void {
++  void waitForComposerDraftsLoaded();
++
++  const controller = createComposerDraftSyncController({
++    readLocalDrafts,
++    readLocalEnvironmentIds,
++    applyRemoteDraft,
++    isLocalReady: () => appAtomRegistry.get(composerDraftsStateAtom).ready,
++    storage: {
++      load: () =>
++        t3Platform()
++          .readCacheFile(SYNC_STATE_FILE)
++          .then((raw) => raw ?? null)
++          .catch(() => null),
++      save: (value) =>
++        t3Platform()
++          .writeCacheFile(SYNC_STATE_FILE, value)
++          .catch(() => undefined),
++    },
++    putDrafts: async (environmentId, drafts) => {
++      const result = await runAtomCommand(
++        appAtomRegistry,
++        serverEnvironment.putComposerDrafts,
++        { environmentId, input: { drafts } },
++        { label: "composer draft sync", reportFailure: false },
++      );
++      return result._tag === "Success" ? result.value : null;
++    },
++  });
++
++  const unsubscribers = new Map<EnvironmentId, () => void>();
++  const stopEnvironments = appAtomRegistry.subscribe(
++    workspaceConnections.environmentsAtom,
++    (environments) => {
++      const connected = environments
++        .filter((environment) => environment.connectionState === "connected")
++        .map((environment) => environment.environmentId);
++      const connectedSet = new Set(connected);
++      for (const [environmentId, unsubscribe] of unsubscribers) {
++        if (!connectedSet.has(environmentId)) {
++          unsubscribe();
++          unsubscribers.delete(environmentId);
++          controller.disconnectEnvironment(environmentId);
++        }
++      }
++      for (const environmentId of connected) {
++        if (unsubscribers.has(environmentId)) continue;
++        unsubscribers.set(
++          environmentId,
++          appAtomRegistry.subscribe(
++            serverEnvironment.composerDraftsLive({ environmentId, input: {} }),
++            (result) => {
++              const value = Option.getOrNull(AsyncResult.value(result));
++              if (value === null) return;
++              controller.acceptEvent(environmentId, value);
++            },
++            { immediate: true },
++          ),
++        );
++      }
++    },
++    { immediate: true },
++  );
++
++  let wasReady = appAtomRegistry.get(composerDraftsStateAtom).ready;
++  const stopDrafts = appAtomRegistry.subscribe(composerDraftsStateAtom, (next) => {
++    if (!wasReady && next.ready) {
++      wasReady = true;
++      controller.onLocalReady();
++      return;
++    }
++    controller.onLocalChange();
++  });
++
++  return () => {
++    stopEnvironments();
++    stopDrafts();
++    for (const unsubscribe of unsubscribers.values()) unsubscribe();
++    unsubscribers.clear();
++    controller.dispose();
++  };
++}
+diff --git a/apps/mobile-nitro/src/state/composerDrafts.ts b/apps/mobile-nitro/src/state/composerDrafts.ts
+index 1f058dc7e0..4ac0b8014e 100644
+--- a/apps/mobile-nitro/src/state/composerDrafts.ts
++++ b/apps/mobile-nitro/src/state/composerDrafts.ts
+@@ -36,10 +36,11 @@ const DraftsDocument = Schema.Struct({
+ const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(DraftsDocument));
+ const encodeDocument = Schema.encodeUnknownSync(Schema.fromJsonString(DraftsDocument));
+ 
+-const state = Atom.make<{
++export const composerDraftsStateAtom = Atom.make<{
+   readonly drafts: Readonly<Record<string, ComposerDraft>>;
+   readonly ready: boolean;
+ }>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
++const state = composerDraftsStateAtom;
+ 
+ let loading: Promise<void> | undefined;
+ let writes: Promise<void> = Promise.resolve();
+@@ -120,6 +121,12 @@ export function useComposerDraftsReady(): boolean {
+   return useAtomValue(state, (value) => value.ready);
+ }
+ 
++/** Reactive draft text for one composer key, so synced remote updates reach an open editor. */
++export function useComposerDraftText(key: string): string {
++  void load();
++  return useAtomValue(state, (value) => value.drafts[key]?.text ?? "");
++}
++
+ export function setComposerDraftText(key: string, text: string): void {
+   if (readComposerDraft(key).text === text) return;
+   update(key, (draft) => ({ ...draft, text }));
+diff --git a/apps/mobile/src/App.tsx b/apps/mobile/src/App.tsx
+index 0bc91ac88e..7aba5e7c23 100644
+--- a/apps/mobile/src/App.tsx
++++ b/apps/mobile/src/App.tsx
+@@ -1,5 +1,6 @@
+ import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
+ import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
++import { installComposerDraftSync } from "./state/composer-draft-sync";
+ import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
+ import * as Linking from "expo-linking";
+ import * as SplashScreen from "expo-splash-screen";
+@@ -224,6 +225,7 @@ const appServiceDisposers = [
+   installPermissionUpdateNotice(),
+   installThreadOutboxDelivery(),
+   installComposerAttachmentUploads(),
++  installComposerDraftSync(),
+   startIncomingShareInbox(),
+   installAgentNotificationNavigation(linkToAppPath),
+   installAppShortcuts(linkToAppPath),
+diff --git a/apps/mobile/src/state/composer-draft-sync.ts b/apps/mobile/src/state/composer-draft-sync.ts
+new file mode 100644
+index 0000000000..399e636567
+--- /dev/null
++++ b/apps/mobile/src/state/composer-draft-sync.ts
+@@ -0,0 +1,173 @@
++import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
++import {
++  createComposerDraftSyncController,
++  type LocalComposerDraftSnapshot,
++} from "@t3tools/client-runtime/state/composer-draft-sync";
++import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
++import {
++  THREAD_COMPOSER_DRAFT_PREFIX,
++  type EnvironmentId,
++  type SyncedComposerDraft,
++  ThreadId,
++} from "@t3tools/contracts";
++import * as Option from "effect/Option";
++import { AsyncResult } from "effect/reactivity";
++
++import { appAtomRegistry } from "./atom-registry";
++import { isNewTaskDraftKey } from "./new-task-draft-key";
++import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
++import { serverEnvironment } from "./server";
++import {
++  clearComposerDraft,
++  composerDraftsAtom,
++  composerDraftsLoadedAtom,
++  getComposerDraftSnapshot,
++  isComposerDraftEmpty,
++  setSyncedComposerDraftText,
++} from "./use-composer-drafts";
++import { workspaceConnections } from "./workspace";
++
++const SYNC_STAMPS_DIRECTORY = "composer-drafts";
++const SYNC_STAMPS_FILE = "sync-state-v2.json";
++
++async function getSyncStampsFile() {
++  const { Directory, File, Paths } = await import("expo-file-system");
++  const directory = new Directory(Paths.document, SYNC_STAMPS_DIRECTORY);
++  directory.create({ idempotent: true, intermediates: true });
++  return new File(directory, SYNC_STAMPS_FILE);
++}
++
++function readLocalEnvironmentIds(): ReadonlyArray<EnvironmentId> {
++  const environmentIds = new Set<EnvironmentId>();
++  for (const key of Object.keys(appAtomRegistry.get(composerDraftsAtom))) {
++    if (isQueuedEditDraftKey(key) || isNewTaskDraftKey(key)) continue;
++    const threadRef = parseScopedThreadKey(key);
++    if (threadRef) environmentIds.add(threadRef.environmentId);
++  }
++  return [...environmentIds];
++}
++
++function readLocalDrafts(
++  environmentId: EnvironmentId,
++): ReadonlyMap<string, LocalComposerDraftSnapshot> {
++  const drafts = new Map<string, LocalComposerDraftSnapshot>();
++  for (const [key, draft] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
++    if (isQueuedEditDraftKey(key) || isNewTaskDraftKey(key)) continue;
++    const threadRef = parseScopedThreadKey(key);
++    if (!threadRef || threadRef.environmentId !== environmentId) continue;
++    const syncKey = `${THREAD_COMPOSER_DRAFT_PREFIX}${threadRef.threadId}`;
++    drafts.set(syncKey, {
++      prompt: draft.text,
++      deleted: draft.text.trim().length === 0,
++      threadId: threadRef.threadId,
++    });
++  }
++  return drafts;
++}
++
++function applyRemoteDraft(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
++  if (!draft.key.startsWith(THREAD_COMPOSER_DRAFT_PREFIX)) return;
++  const threadId = ThreadId.make(draft.key.slice(THREAD_COMPOSER_DRAFT_PREFIX.length));
++  const draftKey = `${environmentId}:${threadId}`;
++  if (draft.deleted) {
++    setSyncedComposerDraftText(draftKey, "");
++    const snapshot = getComposerDraftSnapshot(draftKey);
++    if (isComposerDraftEmpty(snapshot) && (snapshot.context?.records.length ?? 0) === 0) {
++      clearComposerDraft(draftKey);
++    }
++    return;
++  }
++  setSyncedComposerDraftText(draftKey, draft.prompt);
++}
++
++/** Shares unsent per-thread composer text with desktop and web clients of the same environment. */
++export function installComposerDraftSync(): () => void {
++  const controller = createComposerDraftSyncController({
++    readLocalDrafts,
++    readLocalEnvironmentIds,
++    applyRemoteDraft,
++    isLocalReady: () => appAtomRegistry.get(composerDraftsLoadedAtom),
++    storage: {
++      load: async () => {
++        try {
++          const file = await getSyncStampsFile();
++          return file.exists ? await file.text() : null;
++        } catch {
++          return null;
++        }
++      },
++      save: async (value) => {
++        try {
++          const file = await getSyncStampsFile();
++          file.write(value);
++        } catch {
++          // Keep running in memory if storage is unavailable.
++        }
++      },
++    },
++    putDrafts: async (environmentId, drafts) => {
++      const result = await runAtomCommand(
++        appAtomRegistry,
++        serverEnvironment.putComposerDrafts,
++        { environmentId, input: { drafts } },
++        { label: "composer draft sync", reportFailure: false },
++      );
++      return result._tag === "Success" ? result.value : null;
++    },
++  });
++
++  const unsubscribers = new Map<EnvironmentId, () => void>();
++  const stopEnvironments = appAtomRegistry.subscribe(
++    workspaceConnections.environmentsAtom,
++    (environments) => {
++      const connected = environments
++        .filter((environment) => environment.connectionState === "connected")
++        .map((environment) => environment.environmentId);
++      const connectedSet = new Set(connected);
++      for (const [environmentId, unsubscribe] of unsubscribers) {
++        if (!connectedSet.has(environmentId)) {
++          unsubscribe();
++          unsubscribers.delete(environmentId);
++          controller.disconnectEnvironment(environmentId);
++        }
++      }
++      for (const environmentId of connected) {
++        if (unsubscribers.has(environmentId)) continue;
++        unsubscribers.set(
++          environmentId,
++          appAtomRegistry.subscribe(
++            serverEnvironment.composerDraftsLive({ environmentId, input: {} }),
++            (result) => {
++              const value = Option.getOrNull(AsyncResult.value(result));
++              if (value === null) return;
++              controller.acceptEvent(environmentId, value);
++            },
++            { immediate: true },
++          ),
++        );
++      }
++    },
++    { immediate: true },
++  );
++
++  const stopLoaded = appAtomRegistry.subscribe(
++    composerDraftsLoadedAtom,
++    (loaded) => {
++      if (loaded) controller.onLocalReady();
++    },
++    { immediate: true },
++  );
++
++  const stopDrafts = appAtomRegistry.subscribe(composerDraftsAtom, () => {
++    controller.onLocalChange();
++  });
++
++  return () => {
++    stopEnvironments();
++    stopLoaded();
++    stopDrafts();
++    for (const unsubscribe of unsubscribers.values()) unsubscribe();
++    unsubscribers.clear();
++    controller.dispose();
++  };
++}
+diff --git a/apps/mobile/src/state/use-composer-drafts.ts b/apps/mobile/src/state/use-composer-drafts.ts
+index c4c38c84cd..1052e643f5 100644
+--- a/apps/mobile/src/state/use-composer-drafts.ts
++++ b/apps/mobile/src/state/use-composer-drafts.ts
+@@ -1420,6 +1420,15 @@ export function setComposerDraftText(draftKey: string, value: string): void {
+   scheduleUnusedComposerAttachmentCleanup(removed);
+ }
+ 
++/** Updates synced draft text without pruning device-local attachments or context records. */
++export function setSyncedComposerDraftText(draftKey: string, value: string): void {
++  updateComposerDrafts((current) => {
++    const existing = normalizeDraft(current[draftKey]);
++    if (existing.text === value) return current;
++    return withComposerDraft(current, draftKey, { ...existing, text: value });
++  });
++}
++
+ export function insertComposerDraftText(
+   draftKey: string,
+   value: string,
+diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
+index 12f44c0740..e418c6a5e2 100644
+--- a/apps/server/src/auth/RpcAuthorization.ts
++++ b/apps/server/src/auth/RpcAuthorization.ts
+@@ -143,6 +143,8 @@ export const RPC_REQUIRED_SCOPES = {
+   [WS_METHODS.serverRefreshUsageRates]: AuthDiagnosticsReadScope,
+   [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
+   [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,
++  [WS_METHODS.composerDraftsSubscribe]: AuthOrchestrationReadScope,
++  [WS_METHODS.composerDraftsPut]: AuthOrchestrationOperateScope,
+   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
+   [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
+   [WS_METHODS.workflowsCounts]: AuthOrchestrationReadScope,
+diff --git a/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts b/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts
+new file mode 100644
+index 0000000000..ed75f9164b
+--- /dev/null
++++ b/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts
+@@ -0,0 +1,238 @@
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { expect, it } from "@effect/vitest";
++import { ComposerDraftSyncPutInput } from "@t3tools/contracts";
++import * as Deferred from "effect/Deferred";
++import * as Effect from "effect/Effect";
++import * as Fiber from "effect/Fiber";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++import * as Schema from "effect/Schema";
++import * as Stream from "effect/Stream";
++
++import * as ServerConfig from "../config.ts";
++import * as ComposerDraftSync from "./ComposerDraftSyncService.ts";
++
++const decodePut = Schema.decodeUnknownEffect(ComposerDraftSyncPutInput);
++
++it.layer(NodeServices.layer)("ComposerDraftSyncService", (it) => {
++  it.effect(
++    "assigns monotonic revisions, rejects stale writes after send/clear, and streams live updates",
++    () =>
++      Effect.gen(function* () {
++        const fs = yield* FileSystem.FileSystem;
++        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-draft-sync-" });
++        const testLayer = ComposerDraftSync.layer.pipe(
++          Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
++        );
++
++        yield* Effect.gen(function* () {
++          const service = yield* ComposerDraftSync.ComposerDraftSyncService;
++
++          // Subscriber receives initial empty snapshot plus live desktop-to-phone upsert.
++          const subscribed = yield* Deferred.make<void>();
++          const streamFiber = yield* service
++            .subscribe()
++            .pipe(
++              Stream.tap((event) =>
++                event.type === "snapshot"
++                  ? Deferred.succeed(subscribed, undefined).pipe(Effect.asVoid)
++                  : Effect.void,
++              ),
++              Stream.take(3),
++              Stream.runCollect,
++              Effect.forkChild,
++            );
++          yield* Deferred.await(subscribed);
++
++          const desktopWrite = yield* decodePut({
++            drafts: [
++              {
++                key: "thread:alpha",
++                baseRevision: 0,
++                prompt: "from desktop",
++                updatedAt: "2026-12-06T04:00:00.000Z",
++                deleted: false,
++                threadId: "alpha",
++              },
++            ],
++          });
++          const res1 = yield* service.put(desktopWrite);
++          expect(res1.conflicts).toEqual([]);
++          expect(res1.accepted).toMatchObject([
++            { key: "thread:alpha", prompt: "from desktop", revision: 1, deleted: false },
++          ]);
++
++          // Phone sends/clears draft at baseRevision 1 -> server records revision 2 tombstone.
++          const phoneClear = yield* decodePut({
++            drafts: [
++              {
++                key: "thread:alpha",
++                baseRevision: 1,
++                prompt: "",
++                updatedAt: "2026-12-06T03:59:00.000Z",
++                deleted: true,
++                threadId: "alpha",
++              },
++            ],
++          });
++          const res2 = yield* service.put(phoneClear);
++          expect(res2.conflicts).toEqual([]);
++          expect(res2.accepted).toMatchObject([
++            { key: "thread:alpha", prompt: "", revision: 2, deleted: true },
++          ]);
++
++          // Stale client with baseRevision 1 cannot restore the cleared draft.
++          const staleRestore = yield* decodePut({
++            drafts: [
++              {
++                key: "thread:alpha",
++                baseRevision: 1,
++                prompt: "stale text",
++                updatedAt: "2026-12-06T04:05:00.000Z",
++                deleted: false,
++                threadId: "alpha",
++              },
++            ],
++          });
++          const res3 = yield* service.put(staleRestore);
++          expect(res3.accepted).toEqual([]);
++          expect(res3.conflicts).toMatchObject([
++            { key: "thread:alpha", prompt: "", revision: 2, deleted: true },
++          ]);
++
++          const events = Array.from(yield* Fiber.join(streamFiber));
++          expect(events[0]?.type).toBe("snapshot");
++          expect(events[1]).toMatchObject({
++            type: "upsert",
++            draft: { key: "thread:alpha", prompt: "from desktop", revision: 1, deleted: false },
++          });
++          expect(events[2]).toMatchObject({
++            type: "upsert",
++            draft: { key: "thread:alpha", prompt: "", revision: 2, deleted: true },
++          });
++        }).pipe(Effect.provide(testLayer));
++
++        // Restarting the service reloads persisted drafts and revisions from disk.
++        yield* Effect.gen(function* () {
++          const restarted = yield* ComposerDraftSync.ComposerDraftSyncService;
++          const [snapshot] = Array.from(
++            yield* restarted.subscribe().pipe(Stream.take(1), Stream.runCollect),
++          );
++          expect(snapshot?.type).toBe("snapshot");
++          if (snapshot?.type === "snapshot") {
++            expect(snapshot.drafts).toMatchObject([
++              { key: "thread:alpha", prompt: "", revision: 2, deleted: true },
++            ]);
++          }
++        }).pipe(Effect.provide(testLayer));
++      }).pipe(Effect.scoped),
++  );
++
++  it.effect("keeps live state clean if disk rename fails and rejects stale writes after tombstone pruning", () =>
++    Effect.gen(function* () {
++      const realFs = yield* FileSystem.FileSystem;
++      const baseDir = yield* realFs.makeTempDirectoryScoped({ prefix: "t3-draft-fail-" });
++      let failRename = true;
++      const flakyFsLayer = Layer.succeed(
++        FileSystem.FileSystem,
++        FileSystem.FileSystem.of({
++          ...realFs,
++          rename: (oldPath, newPath) =>
++            failRename
++              ? realFs.rename(oldPath, `${baseDir}/missing-dir/target.json`)
++              : realFs.rename(oldPath, newPath),
++        }),
++      );
++      const testLayer = ComposerDraftSync.layer.pipe(
++        Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
++        Layer.provide(flakyFsLayer),
++      );
++
++      yield* Effect.gen(function* () {
++        const service = yield* ComposerDraftSync.ComposerDraftSyncService;
++        const write = yield* decodePut({
++          drafts: [
++            {
++              key: "thread:beta",
++              baseRevision: 0,
++              prompt: "must not stick in memory",
++              updatedAt: "2026-12-06T04:00:00.000Z",
++              deleted: false,
++              threadId: "beta",
++            },
++          ],
++        });
++
++        const failed = yield* Effect.result(service.put(write));
++        expect(failed._tag).toBe("Failure");
++
++        // Snapshot stays empty after failed persist, and retrying baseRevision 0 succeeds.
++        const [emptySnap] = Array.from(
++          yield* service.subscribe().pipe(Stream.take(1), Stream.runCollect),
++        );
++        expect(emptySnap).toEqual({ type: "snapshot", drafts: [] });
++
++        failRename = false;
++        const retried = yield* service.put(write);
++        expect(retried.conflicts).toEqual([]);
++        expect(retried.accepted).toMatchObject([{ key: "thread:beta", revision: 1 }]);
++      }).pipe(Effect.provide(testLayer));
++
++      // Seed a tombstone older than 7 days on disk, trigger pruning, and verify stale baseRevision 0 is still rejected.
++      const draftsFile = `${baseDir}/userdata/composer-drafts.json`;
++      yield* realFs.writeFileString(
++        draftsFile,
++        JSON.stringify({
++          version: 1,
++          drafts: [
++            {
++              key: "thread:old-cleared",
++              prompt: "",
++              revision: 4,
++              updatedAt: "2020-01-01T00:00:00.000Z",
++              deleted: true,
++            },
++          ],
++        }),
++      );
++      const reloadLayer = ComposerDraftSync.layer.pipe(
++        Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
++      );
++      yield* Effect.gen(function* () {
++        const service = yield* ComposerDraftSync.ComposerDraftSyncService;
++        const stale = yield* decodePut({
++          drafts: [
++            {
++              key: "thread:old-cleared",
++              baseRevision: 0,
++              prompt: "cached zombie draft",
++              updatedAt: "2026-12-06T04:00:00.000Z",
++              deleted: false,
++            },
++          ],
++        });
++        const res = yield* service.put(stale);
++        expect(res.accepted).toEqual([]);
++        expect(res.conflicts).toMatchObject([
++          { key: "thread:old-cleared", revision: 4, deleted: true, prompt: "" },
++        ]);
++
++        // Initial snapshot includes pruned clear revisions so new clients start from revision 4.
++        const [prunedSnap] = Array.from(
++          yield* service.subscribe().pipe(Stream.take(1), Stream.runCollect),
++        );
++        expect(prunedSnap?.type).toBe("snapshot");
++        if (prunedSnap?.type === "snapshot") {
++          expect(prunedSnap.drafts).toContainEqual(
++            expect.objectContaining({
++              key: "thread:old-cleared",
++              revision: 4,
++              deleted: true,
++              prompt: "",
++            }),
++          );
++        }
++      }).pipe(Effect.provide(reloadLayer));
++    }).pipe(Effect.scoped),
++  );
++});
+diff --git a/apps/server/src/composerDrafts/ComposerDraftSyncService.ts b/apps/server/src/composerDrafts/ComposerDraftSyncService.ts
+new file mode 100644
+index 0000000000..c98609286a
+--- /dev/null
++++ b/apps/server/src/composerDrafts/ComposerDraftSyncService.ts
+@@ -0,0 +1,247 @@
++import {
++  ComposerDraftRevision,
++  ComposerDraftSyncError,
++  ComposerDraftSyncEvent,
++  SyncedComposerDraft,
++  type ComposerDraftSyncKey,
++  type ComposerDraftSyncPutInput,
++  type ComposerDraftSyncPutResult,
++} from "@t3tools/contracts";
++import * as Context from "effect/Context";
++import * as DateTime from "effect/DateTime";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++import * as Path from "effect/Path";
++import * as PubSub from "effect/PubSub";
++import * as Result from "effect/Result";
++import * as Schema from "effect/Schema";
++import * as Semaphore from "effect/Semaphore";
++import * as Stream from "effect/Stream";
++
++import * as ServerConfig from "../config.ts";
++
++const MAX_LIVE_DRAFTS = 200;
++const DRAFTS_FILE_NAME = "composer-drafts.json";
++
++const PersistedDraftsDocument = Schema.Struct({
++  version: Schema.Literal(1),
++  drafts: Schema.Array(SyncedComposerDraft),
++  prunedRevisions: Schema.optional(Schema.Record(Schema.String, ComposerDraftRevision)),
++});
++
++const PersistedDraftsJson = Schema.fromJsonString(PersistedDraftsDocument);
++const decodePersistedJson = Schema.decodeUnknownEffect(PersistedDraftsJson);
++const encodePersistedJson = Schema.encodeSync(PersistedDraftsJson);
++const isDraftError = Schema.is(ComposerDraftSyncError);
++
++export class ComposerDraftSyncService extends Context.Service<
++  ComposerDraftSyncService,
++  {
++    readonly subscribe: () => Stream.Stream<ComposerDraftSyncEvent, ComposerDraftSyncError>;
++    readonly put: (
++      input: ComposerDraftSyncPutInput,
++    ) => Effect.Effect<ComposerDraftSyncPutResult, ComposerDraftSyncError>;
++  }
++>()("t3/composerDrafts/ComposerDraftSyncService") {}
++
++const draftError = (message: string, cause?: unknown) =>
++  new ComposerDraftSyncError(cause === undefined ? { message } : { message, cause });
++
++interface LoadedDraftState {
++  readonly drafts: Map<string, SyncedComposerDraft>;
++  readonly prunedRevisions: Map<string, number>;
++}
++
++function loadFromDisk(
++  fs: FileSystem.FileSystem,
++  filePath: string,
++): Effect.Effect<LoadedDraftState> {
++  return Effect.gen(function* () {
++    const empty: LoadedDraftState = { drafts: new Map(), prunedRevisions: new Map() };
++    const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false));
++    if (!exists) return empty;
++    const raw = yield* fs.readFileString(filePath).pipe(Effect.result);
++    if (Result.isFailure(raw)) {
++      yield* Effect.logWarning("Could not read composer drafts file; starting empty", {
++        filePath,
++        cause: raw.failure,
++      });
++      return empty;
++    }
++    const decoded = yield* Effect.result(decodePersistedJson(raw.success));
++    if (Result.isFailure(decoded)) {
++      yield* Effect.logWarning("Skipping unreadable composer drafts file; starting empty", {
++        filePath,
++        cause: decoded.failure,
++      });
++      return empty;
++    }
++    const drafts = new Map<string, SyncedComposerDraft>();
++    for (const draft of decoded.success.drafts) {
++      drafts.set(draft.key, draft);
++    }
++    const prunedRevisions = new Map<string, number>();
++    if (decoded.success.prunedRevisions) {
++      for (const [key, rev] of Object.entries(decoded.success.prunedRevisions)) {
++        if (!drafts.has(key)) prunedRevisions.set(key, rev);
++      }
++    }
++    return { drafts, prunedRevisions };
++  });
++}
++
++export const layer = Layer.effect(
++  ComposerDraftSyncService,
++  Effect.gen(function* () {
++    const config = yield* ServerConfig.ServerConfig;
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const filePath = path.join(config.stateDir, DRAFTS_FILE_NAME);
++    const lock = yield* Semaphore.make(1);
++    const changes = yield* PubSub.unbounded<ComposerDraftSyncEvent>();
++    let { drafts, prunedRevisions } = yield* loadFromDisk(fs, filePath);
++    let writeSeq = 0;
++
++    const persistState = Effect.fn("ComposerDraftSyncService.persist")(function* (
++      nextDrafts: ReadonlyMap<string, SyncedComposerDraft>,
++      nextPruned: ReadonlyMap<string, number>,
++    ) {
++      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
++      writeSeq += 1;
++      const tmpPath = `${filePath}.${nowMs}.${writeSeq}.tmp`;
++      const payload = encodePersistedJson({
++        version: 1,
++        drafts: [...nextDrafts.values()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
++        ...(nextPruned.size > 0 ? { prunedRevisions: Object.fromEntries(nextPruned) } : {}),
++      });
++      yield* fs.makeDirectory(config.stateDir, { recursive: true });
++      yield* fs.writeFileString(tmpPath, payload, { flag: "wx", mode: 0o600 }).pipe(
++        Effect.andThen(fs.rename(tmpPath, filePath)),
++        Effect.onError(() => fs.remove(tmpPath, { force: true }).pipe(Effect.ignore)),
++      );
++    });
++
++    const saveDrafts = Effect.fn("ComposerDraftSyncService.put")(function* (
++      input: ComposerDraftSyncPutInput,
++    ) {
++      return yield* lock.withPermits(1)(
++        Effect.gen(function* () {
++          const now = yield* DateTime.now;
++          const serverNow = DateTime.formatIso(now);
++          const cutoff = DateTime.formatIso(DateTime.subtract(now, { days: 7 }));
++
++          // Stage all mutations before persisting so a disk failure leaves live state untouched.
++          const stagedDrafts = new Map(drafts);
++          const stagedPruned = new Map(prunedRevisions);
++
++          let pruned = false;
++          for (const [key, draft] of stagedDrafts) {
++            if (draft.deleted && draft.updatedAt < cutoff) {
++              stagedDrafts.delete(key);
++              const prevFloor = stagedPruned.get(key) ?? 0;
++              stagedPruned.set(key, Math.max(prevFloor, draft.revision));
++              pruned = true;
++            }
++          }
++
++          const accepted: SyncedComposerDraft[] = [];
++          const conflicts: SyncedComposerDraft[] = [];
++
++          for (const write of input.drafts) {
++            const existing = stagedDrafts.get(write.key);
++            const prunedFloor = stagedPruned.get(write.key) ?? 0;
++            const currentRevision = existing?.revision ?? prunedFloor;
++
++            if (write.baseRevision !== currentRevision) {
++              conflicts.push(
++                existing ?? {
++                  key: write.key,
++                  prompt: "",
++                  revision: currentRevision,
++                  updatedAt: serverNow,
++                  deleted: true,
++                  ...(write.threadId === undefined ? {} : { threadId: write.threadId }),
++                },
++              );
++              continue;
++            }
++
++            const deleted = write.deleted || write.prompt.trim().length === 0;
++            if (!deleted && (existing === undefined || existing.deleted)) {
++              let liveCount = 0;
++              for (const candidate of stagedDrafts.values()) {
++                if (!candidate.deleted) liveCount += 1;
++              }
++              if (liveCount >= MAX_LIVE_DRAFTS) {
++                return yield* draftError("Too many unsent drafts to sync.");
++              }
++            }
++
++            const next: SyncedComposerDraft = {
++              key: write.key,
++              prompt: deleted ? "" : write.prompt,
++              revision: currentRevision + 1,
++              updatedAt: serverNow,
++              deleted,
++              ...(write.threadId === undefined ? {} : { threadId: write.threadId }),
++            };
++            stagedDrafts.set(write.key, next);
++            stagedPruned.delete(write.key);
++            accepted.push(next);
++          }
++
++          if (accepted.length > 0 || pruned) {
++            // Keep disk rename, in-memory commit, and broadcast atomic against fiber interruption.
++            yield* Effect.uninterruptible(
++              Effect.gen(function* () {
++                yield* persistState(stagedDrafts, stagedPruned);
++                drafts = stagedDrafts;
++                prunedRevisions = stagedPruned;
++                for (const draft of accepted) {
++                  yield* PubSub.publish(changes, { type: "upsert", draft });
++                }
++              }),
++            );
++          }
++
++          return { accepted, conflicts };
++        }),
++      );
++    });
++
++    const put: ComposerDraftSyncService["Service"]["put"] = (input) =>
++      saveDrafts(input).pipe(
++        Effect.mapError((cause) =>
++          isDraftError(cause) ? cause : draftError("Could not save the unsent draft.", cause),
++        ),
++      );
++
++    const subscribe: ComposerDraftSyncService["Service"]["subscribe"] = () =>
++      Stream.unwrap(
++        lock.withPermits(1)(
++          Effect.gen(function* () {
++            const subscription = yield* PubSub.subscribe(changes);
++            const snapshot: SyncedComposerDraft[] = [
++              ...[...drafts.values()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
++              ...[...prunedRevisions.entries()].map(
++                ([key, revision]): SyncedComposerDraft => ({
++                  key: key as ComposerDraftSyncKey,
++                  prompt: "",
++                  revision,
++                  updatedAt: "1970-01-01T00:00:00.000Z",
++                  deleted: true,
++                }),
++              ),
++            ];
++            return Stream.concat(
++              Stream.make({ type: "snapshot" as const, drafts: snapshot }),
++              Stream.fromSubscription(subscription),
++            );
++          }),
++        ),
++      ).pipe(Stream.mapError((cause) => draftError("Could not sync composer drafts.", cause)));
++
++    return ComposerDraftSyncService.of({ subscribe, put });
++  }),
++);
+diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
+index 8158f5e96f..0a44f8484f 100644
+--- a/apps/server/src/observability/RpcInstrumentation.ts
++++ b/apps/server/src/observability/RpcInstrumentation.ts
+@@ -127,6 +127,8 @@ const RPC_AGGREGATES = {
+   [WS_METHODS.workflowsGetDefinition]: "workflows",
+   [WS_METHODS.workflowsSaveDefinition]: "workflows",
+   [WS_METHODS.workflowsDeleteDefinition]: "workflows",
++  [WS_METHODS.composerDraftsSubscribe]: "composerDrafts",
++  [WS_METHODS.composerDraftsPut]: "composerDrafts",
+   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
+   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
+   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
+diff --git a/apps/server/src/orchestration-v2/runtimeLayer.ts b/apps/server/src/orchestration-v2/runtimeLayer.ts
+index 67dcb6fb8d..22ac0b9862 100644
+--- a/apps/server/src/orchestration-v2/runtimeLayer.ts
++++ b/apps/server/src/orchestration-v2/runtimeLayer.ts
+@@ -66,6 +66,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
+ import * as ThreadForkService from "./ThreadForkService.ts";
+ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
++import * as ComposerDraftSync from "../composerDrafts/ComposerDraftSyncService.ts";
+ import * as SecretRequests from "../secrets/SecretRequests.ts";
+ import * as FeedbackStore from "../feedback/FeedbackStore.ts";
+ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+@@ -458,6 +459,7 @@ export const layerProduction = Layer.mergeAll(
+   layerThreadLaunchProvided,
+   layerThreadImportProvided,
+   layerScheduledTaskProvided,
++  ComposerDraftSync.layer,
+   layerWorkflowsProvided,
+   layerThreadWorkspaceServiceProvided,
+   layerSecretRequestsProvided,
+diff --git a/apps/server/src/ws.test.ts b/apps/server/src/ws.test.ts
+index cd16eb7b79..b59d3403be 100644
+--- a/apps/server/src/ws.test.ts
++++ b/apps/server/src/ws.test.ts
+@@ -136,6 +136,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
+ import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+ import * as ReviewService from "./review/ReviewService.ts";
+ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
++import * as ComposerDraftSync from "./composerDrafts/ComposerDraftSyncService.ts";
+ import * as Workflows from "./workflows/Workflows.ts";
+ import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+ import * as SecretRequests from "./secrets/SecretRequests.ts";
+@@ -873,6 +874,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
+   Layer.mock(ResourceTelemetry.ResourceTelemetry)({}),
+   Layer.mock(ReviewService.ReviewService)({}),
+   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
++  Layer.mock(ComposerDraftSync.ComposerDraftSyncService)({}),
+   Workflows.layerDisabled,
+   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
+   Layer.mock(SecretRequests.SecretRequests)({}),
+diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
+index 79dac85f59..ac31926110 100644
+--- a/apps/server/src/ws.ts
++++ b/apps/server/src/ws.ts
+@@ -144,6 +144,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
+ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
+ import * as DocumentText from "./provider/DocumentText.ts";
+ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
++import * as ComposerDraftSync from "./composerDrafts/ComposerDraftSyncService.ts";
+ import * as Workflows from "./workflows/Workflows.ts";
+ import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+ import * as SecretRequests from "./secrets/SecretRequests.ts";
+@@ -1602,6 +1603,7 @@ export const layerWsRpc = (
+       const threadViewers = yield* ThreadViewers.ThreadViewers;
+       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
++      const composerDrafts = yield* ComposerDraftSync.ComposerDraftSyncService;
+       const workflows = yield* Workflows.Workflows;
+       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
+       // The service's messages are built from its own attributes, so they are safe to send.
+@@ -2573,6 +2575,8 @@ export const layerWsRpc = (
+         [WS_METHODS.workflowsSaveDefinition]: (input) =>
+           workflowDefinitions.save(input.name, input.source),
+         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
++        [WS_METHODS.composerDraftsSubscribe]: (_input) => composerDrafts.subscribe(),
++        [WS_METHODS.composerDraftsPut]: (input) => composerDrafts.put(input),
+         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
+           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
+         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
+diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
+index 4f63894821..cd901bd73b 100644
+--- a/apps/web/src/appInit.tsx
++++ b/apps/web/src/appInit.tsx
+@@ -38,6 +38,7 @@ import {
+   subscribeDraftThreadPromotion,
+   useComposerDraftStore,
+ } from "./composerDraftStore";
++import { startComposerDraftSync } from "./composerDraftSync";
+ import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
+ import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
+ import { startThemeBackground } from "./themeBackground";
+@@ -303,6 +304,7 @@ export function startAppServices(): AppRouter {
+     threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+     threadRefsAtom: environmentThreadShells.threadRefsAtom,
+   });
++  startComposerDraftSync();
+   subscribeComposerDraftModelReconciliation({
+     registry: appAtomRegistry,
+     threadShellAtom: environmentThreadShells.threadShellAtom,
+diff --git a/apps/web/src/composerDraftSync.ts b/apps/web/src/composerDraftSync.ts
+new file mode 100644
+index 0000000000..3c397eb9be
+--- /dev/null
++++ b/apps/web/src/composerDraftSync.ts
+@@ -0,0 +1,128 @@
++import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
++import {
++  createComposerDraftSyncController,
++  type LocalComposerDraftSnapshot,
++} from "@t3tools/client-runtime/state/composer-draft-sync";
++import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
++import {
++  THREAD_COMPOSER_DRAFT_PREFIX,
++  type EnvironmentId,
++  type SyncedComposerDraft,
++  ThreadId,
++} from "@t3tools/contracts";
++import * as Option from "effect/Option";
++import { AsyncResult } from "effect/reactivity";
++
++import { useComposerDraftStore } from "./composerDraftStore";
++import { appAtomRegistry } from "./rpc/atomRegistry";
++import { environmentSummaries } from "./state/presentation";
++import { serverEnvironment } from "./state/server";
++
++const SYNC_STORAGE_KEY = "t3code:composer-draft-sync-state:v2";
++
++function readLocalEnvironmentIds(): ReadonlyArray<EnvironmentId> {
++  const state = useComposerDraftStore.getState();
++  const environmentIds = new Set<EnvironmentId>();
++  for (const key of Object.keys(state.draftsByThreadKey)) {
++    if (state.draftThreadsByThreadKey[key]) continue;
++    const threadRef = parseScopedThreadKey(key);
++    if (threadRef) environmentIds.add(threadRef.environmentId);
++  }
++  return [...environmentIds];
++}
++
++function readLocalDrafts(
++  environmentId: EnvironmentId,
++): ReadonlyMap<string, LocalComposerDraftSnapshot> {
++  const state = useComposerDraftStore.getState();
++  const drafts = new Map<string, LocalComposerDraftSnapshot>();
++  for (const [key, draft] of Object.entries(state.draftsByThreadKey)) {
++    if (state.draftThreadsByThreadKey[key]) continue;
++    const threadRef = parseScopedThreadKey(key);
++    if (!threadRef || threadRef.environmentId !== environmentId) continue;
++    const syncKey = `${THREAD_COMPOSER_DRAFT_PREFIX}${threadRef.threadId}`;
++    drafts.set(syncKey, {
++      prompt: draft.prompt,
++      deleted: draft.prompt.trim().length === 0,
++      threadId: threadRef.threadId,
++    });
++  }
++  return drafts;
++}
++
++function applyRemoteDraft(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
++  if (!draft.key.startsWith(THREAD_COMPOSER_DRAFT_PREFIX)) return;
++  const threadId = ThreadId.make(draft.key.slice(THREAD_COMPOSER_DRAFT_PREFIX.length));
++  useComposerDraftStore.getState().setPrompt({ environmentId, threadId }, draft.deleted ? "" : draft.prompt);
++}
++
++/**
++ * Syncs unsent per-thread composer text across desktop, web, and mobile clients connected to
++ * the same environment. Attachments and composer settings stay on the device that set them.
++ */
++export function startComposerDraftSync(): () => void {
++  const controller = createComposerDraftSyncController({
++    readLocalDrafts,
++    readLocalEnvironmentIds,
++    applyRemoteDraft,
++    storage:
++      typeof localStorage === "undefined"
++        ? undefined
++        : {
++            load: () => localStorage.getItem(SYNC_STORAGE_KEY),
++            save: (value) => localStorage.setItem(SYNC_STORAGE_KEY, value),
++          },
++    putDrafts: async (environmentId, drafts) => {
++      const result = await runAtomCommand(
++        appAtomRegistry,
++        serverEnvironment.putComposerDrafts,
++        { environmentId, input: { drafts } },
++        { label: "composer draft sync", reportFailure: false },
++      );
++      return result._tag === "Success" ? result.value : null;
++    },
++  });
++
++  const unsubscribers = new Map<EnvironmentId, () => void>();
++  const stopEnvironments = appAtomRegistry.subscribe(
++    environmentSummaries.connectedEnvironmentIdsAtom,
++    (environmentIds) => {
++      const connected = new Set(environmentIds);
++      for (const [environmentId, unsubscribe] of unsubscribers) {
++        if (!connected.has(environmentId)) {
++          unsubscribe();
++          unsubscribers.delete(environmentId);
++          controller.disconnectEnvironment(environmentId);
++        }
++      }
++      for (const environmentId of environmentIds) {
++        if (unsubscribers.has(environmentId)) continue;
++        unsubscribers.set(
++          environmentId,
++          appAtomRegistry.subscribe(
++            serverEnvironment.composerDraftsLive({ environmentId, input: {} }),
++            (result) => {
++              const value = Option.getOrNull(AsyncResult.value(result));
++              if (value === null) return;
++              controller.acceptEvent(environmentId, value);
++            },
++            { immediate: true },
++          ),
++        );
++      }
++    },
++    { immediate: true },
++  );
++
++  const stopDrafts = useComposerDraftStore.subscribe(() => {
++    controller.onLocalChange();
++  });
++
++  return () => {
++    stopEnvironments();
++    stopDrafts();
++    for (const unsubscribe of unsubscribers.values()) unsubscribe();
++    unsubscribers.clear();
++    controller.dispose();
++  };
++}
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index b90ef1a8cd..dc1fd0da03 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -423,6 +423,10 @@
+       "types": "./src/state/server.ts",
+       "default": "./src/state/server.ts"
+     },
++    "./state/composer-draft-sync": {
++      "types": "./src/state/composerDraftSyncController.ts",
++      "default": "./src/state/composerDraftSyncController.ts"
++    },
+     "./state/outdatedServerUpdate": {
+       "types": "./src/state/outdatedServerUpdate.ts",
+       "default": "./src/state/outdatedServerUpdate.ts"
+diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
+index f885266461..f98ba3f22b 100644
+--- a/packages/client-runtime/src/rpc/client.ts
++++ b/packages/client-runtime/src/rpc/client.ts
+@@ -70,6 +70,7 @@ export type EnvironmentSubscriptionRpcTag =
+   | typeof WS_METHODS.subscribeAuthAccess
+   | typeof WS_METHODS.subscribeServerConfig
+   | typeof WS_METHODS.subscribeServerLifecycle
++  | typeof WS_METHODS.composerDraftsSubscribe
+   | typeof WS_METHODS.scheduledTasksSubscribe
+   | typeof WS_METHODS.workflowsSubscribe
+   | typeof WS_METHODS.workflowsCounts
+diff --git a/packages/client-runtime/src/state/composerDraftSyncController.test.ts b/packages/client-runtime/src/state/composerDraftSyncController.test.ts
+new file mode 100644
+index 0000000000..cac3a03412
+--- /dev/null
++++ b/packages/client-runtime/src/state/composerDraftSyncController.test.ts
+@@ -0,0 +1,615 @@
++import {
++  EnvironmentId,
++  ThreadId,
++  type ComposerDraftSyncEvent,
++  type ComposerDraftSyncPutResult,
++  type ComposerDraftSyncWrite,
++  type SyncedComposerDraft,
++} from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  createComposerDraftSyncController,
++  type LocalComposerDraftSnapshot,
++} from "./composerDraftSyncController.ts";
++
++class InMemoryDraftServer {
++  private readonly drafts = new Map<string, SyncedComposerDraft>();
++  private readonly subscribers = new Set<(event: ComposerDraftSyncEvent) => void>();
++  public now = "2026-12-06T08:00:00.000Z";
++
++  subscribe(listener: (event: ComposerDraftSyncEvent) => void): () => void {
++    this.subscribers.add(listener);
++    listener({ type: "snapshot", drafts: [...this.drafts.values()] });
++    return () => {
++      this.subscribers.delete(listener);
++    };
++  }
++
++  put(writes: ReadonlyArray<ComposerDraftSyncWrite>): ComposerDraftSyncPutResult {
++    const accepted: SyncedComposerDraft[] = [];
++    const conflicts: SyncedComposerDraft[] = [];
++    for (const write of writes) {
++      const existing = this.drafts.get(write.key);
++      const currentRev = existing?.revision ?? 0;
++      if (write.baseRevision !== currentRev) {
++        conflicts.push(
++          existing ?? {
++            key: write.key,
++            prompt: "",
++            revision: 0,
++            updatedAt: this.now,
++            deleted: true,
++          },
++        );
++        continue;
++      }
++      const deleted = write.deleted || write.prompt.trim().length === 0;
++      const next: SyncedComposerDraft = {
++        key: write.key,
++        prompt: deleted ? "" : write.prompt,
++        revision: currentRev + 1,
++        updatedAt: this.now,
++        deleted,
++        ...(write.threadId === undefined ? {} : { threadId: write.threadId }),
++      };
++      this.drafts.set(write.key, next);
++      accepted.push(next);
++    }
++    for (const draft of accepted) {
++      for (const listener of this.subscribers) {
++        listener({ type: "upsert", draft });
++      }
++    }
++    return { accepted, conflicts };
++  }
++
++  get(key: string): SyncedComposerDraft | undefined {
++    return this.drafts.get(key);
++  }
++}
++
++interface FakeClientDraft {
++  text: string;
++  attachments: string[];
++}
++
++function makeClient(input: {
++  server: InMemoryDraftServer;
++  envId: EnvironmentId;
++  clock: () => string;
++  persisted?: { value: string | null };
++}) {
++  const local = new Map<string, FakeClientDraft>();
++  const storageBox = input.persisted ?? { value: null };
++  const controller = createComposerDraftSyncController({
++    debounceMs: 0,
++    now: input.clock,
++    storage: {
++      load: () => storageBox.value,
++      save: (value) => {
++        storageBox.value = value;
++      },
++    },
++    readLocalDrafts: () => {
++      const out = new Map<string, LocalComposerDraftSnapshot>();
++      for (const [key, draft] of local) {
++        const threadId = ThreadId.make(key.slice("thread:".length));
++        out.set(key, {
++          prompt: draft.text,
++          deleted: draft.text.trim().length === 0,
++          threadId,
++        });
++      }
++      return out;
++    },
++    applyRemoteDraft: (_envId, draft) => {
++      const existing = local.get(draft.key);
++      if (draft.deleted) {
++        if (existing && existing.attachments.length > 0) {
++          local.set(draft.key, { text: "", attachments: existing.attachments });
++        } else {
++          local.delete(draft.key);
++        }
++        return;
++      }
++      local.set(draft.key, {
++        text: draft.prompt,
++        attachments: existing?.attachments ?? [],
++      });
++    },
++    putDrafts: async (_envId, writes) => input.server.put(writes),
++  });
++
++  let unsubscribe: (() => void) | null = null;
++  return {
++    local,
++    storageBox,
++    controller,
++    connect() {
++      unsubscribe = input.server.subscribe((event) => controller.acceptEvent(input.envId, event));
++    },
++    disconnect() {
++      unsubscribe?.();
++      unsubscribe = null;
++      controller.disconnectEnvironment(input.envId);
++    },
++    type(key: string, text: string) {
++      const existing = local.get(key);
++      local.set(key, { text, attachments: existing?.attachments ?? [] });
++      controller.onLocalChange([input.envId]);
++    },
++    attach(key: string, file: string) {
++      const existing = local.get(key) ?? { text: "", attachments: [] };
++      local.set(key, { text: existing.text, attachments: [...existing.attachments, file] });
++    },
++    sendOrClear(key: string) {
++      local.delete(key);
++      controller.onLocalChange([input.envId]);
++    },
++  };
++}
++
++describe("createComposerDraftSyncController", () => {
++  const envId = EnvironmentId.make("env-1");
++  const key = "thread:t-1";
++
++  it("syncs drafts desktop-to-phone and phone-to-desktop while keeping attachments device-local", async () => {
++    const server = new InMemoryDraftServer();
++    let clock = "2026-12-06T08:00:01.000Z";
++    const desktop = makeClient({ server, envId, clock: () => clock });
++    const phone = makeClient({ server, envId, clock: () => clock });
++
++    desktop.connect();
++    phone.connect();
++    await Promise.all([desktop.controller.flush(envId), phone.controller.flush(envId)]);
++
++    desktop.attach(key, "desktop-photo.png");
++    desktop.type(key, "typed on desktop");
++    await desktop.controller.flush(envId);
++    await phone.controller.flush(envId);
++
++    expect(phone.local.get(key)).toEqual({ text: "typed on desktop", attachments: [] });
++    expect(desktop.local.get(key)?.attachments).toEqual(["desktop-photo.png"]);
++
++    clock = "2026-12-06T08:00:05.000Z";
++    server.now = clock;
++    phone.attach(key, "phone-photo.jpg");
++    phone.type(key, "edited on phone");
++    await phone.controller.flush(envId);
++    await desktop.controller.flush(envId);
++
++    expect(desktop.local.get(key)).toEqual({
++      text: "edited on phone",
++      attachments: ["desktop-photo.png"],
++    });
++    expect(phone.local.get(key)?.attachments).toEqual(["phone-photo.jpg"]);
++    expect(server.get(key)?.revision).toBe(2);
++
++    desktop.controller.dispose();
++    phone.controller.dispose();
++  });
++
++  it("syncs offline edits on reconnect without data loss", async () => {
++    const server = new InMemoryDraftServer();
++    let clock = "2026-12-06T08:00:01.000Z";
++    const desktop = makeClient({ server, envId, clock: () => clock });
++    const phone = makeClient({ server, envId, clock: () => clock });
++
++    desktop.connect();
++    phone.connect();
++    await Promise.all([desktop.controller.flush(envId), phone.controller.flush(envId)]);
++
++    desktop.type(key, "before offline");
++    await desktop.controller.flush(envId);
++    await phone.controller.flush(envId);
++    expect(phone.local.get(key)?.text).toBe("before offline");
++
++    // Phone goes offline, edits draft, then reconnects.
++    phone.disconnect();
++    clock = "2026-12-06T08:01:00.000Z";
++    phone.type(key, "edited while offline on phone");
++
++    server.now = "2026-12-06T08:01:05.000Z";
++    phone.connect();
++    await phone.controller.flush(envId);
++    await desktop.controller.flush(envId);
++
++    expect(server.get(key)).toMatchObject({
++      prompt: "edited while offline on phone",
++      revision: 2,
++      deleted: false,
++    });
++    expect(desktop.local.get(key)?.text).toBe("edited while offline on phone");
++
++    desktop.controller.dispose();
++    phone.controller.dispose();
++  });
++
++  it("prevents sending or clearing a message from being undone by an older draft revision", async () => {
++    const server = new InMemoryDraftServer();
++    let desktopClock = "2026-12-06T08:00:01.000Z";
++    let phoneClock = "2026-12-06T07:59:50.000Z"; // Phone clock behind desktop.
++    const desktop = makeClient({ server, envId, clock: () => desktopClock });
++    const phone = makeClient({ server, envId, clock: () => phoneClock });
++
++    desktop.connect();
++    phone.connect();
++    await Promise.all([desktop.controller.flush(envId), phone.controller.flush(envId)]);
++
++    desktop.type(key, "draft to send");
++    await desktop.controller.flush(envId);
++    await phone.controller.flush(envId);
++    expect(phone.local.get(key)?.text).toBe("draft to send");
++
++    // Desktop disconnects with an older edit before phone sends the message.
++    desktop.disconnect();
++    desktopClock = "2026-12-06T08:00:10.000Z";
++    desktop.type(key, "stale older edit");
++
++    // Phone sends and clears the message at server time 08:00:30.
++    server.now = "2026-12-06T08:00:30.000Z";
++    phoneClock = "2026-12-06T07:59:55.000Z";
++    phone.sendOrClear(key);
++    await phone.controller.flush(envId);
++    expect(server.get(key)).toMatchObject({ prompt: "", revision: 2, deleted: true });
++
++    // Desktop reconnects: its older revision cannot restore the cleared draft.
++    desktop.connect();
++    await desktop.controller.flush(envId);
++    await phone.controller.flush(envId);
++
++    expect(server.get(key)).toMatchObject({ prompt: "", revision: 2, deleted: true });
++    expect(desktop.local.get(key)).toBeUndefined();
++    expect(phone.local.get(key)).toBeUndefined();
++
++    desktop.controller.dispose();
++    phone.controller.dispose();
++  });
++
++  it("waits for local drafts to load before reconciling on startup", async () => {
++    const server = new InMemoryDraftServer();
++    const persisted = {
++      value: JSON.stringify({
++        version: 2,
++        stamps: {
++          [`${envId}\n${key}`]: {
++            signature: JSON.stringify([false, "saved locally"]),
++            baseRevision: 1,
++            updatedAt: "2026-12-06T08:00:00.000Z",
++            deleted: false,
++          },
++        },
++        dirty: {},
++      }),
++    };
++    server.put([
++      {
++        key: key as never,
++        baseRevision: 0,
++        prompt: "saved locally",
++        updatedAt: "2026-12-06T08:00:00.000Z",
++        deleted: false,
++      },
++    ]);
++
++    let ready = false;
++    const local = new Map<string, string>();
++    const puts: ComposerDraftSyncWrite[][] = [];
++    const controller = createComposerDraftSyncController({
++      debounceMs: 0,
++      isLocalReady: () => ready,
++      storage: {
++        load: () => persisted.value,
++        save: (v) => {
++          persisted.value = v;
++        },
++      },
++      readLocalDrafts: () =>
++        new Map(
++          [...local].map(([k, text]) => [
++            k,
++            { prompt: text, deleted: text.trim().length === 0 },
++          ]),
++        ),
++      applyRemoteDraft: (_e, draft) => {
++        if (draft.deleted) local.delete(draft.key);
++        else local.set(draft.key, draft.prompt);
++      },
++      putDrafts: async (_e, writes) => {
++        puts.push([...writes]);
++        return server.put(writes);
++      },
++    });
++
++    // Server snapshot arrives before local file finishes loading: must NOT push a clear.
++    server.subscribe((event) => controller.acceptEvent(envId, event));
++    await controller.flush(envId);
++    expect(puts).toEqual([]);
++    expect(server.get(key)).toMatchObject({ prompt: "saved locally", revision: 1, deleted: false });
++
++    // Local drafts finish loading: still matches server, zero clears sent.
++    local.set(key, "saved locally");
++    ready = true;
++    controller.onLocalReady();
++    await controller.flush(envId);
++    expect(puts).toEqual([]);
++    expect(server.get(key)).toMatchObject({ prompt: "saved locally", revision: 1, deleted: false });
++
++    controller.dispose();
++  });
++
++  it("restores remote text instead of pushing a clear if the app restarted before draft disk flush", async () => {
++    const server = new InMemoryDraftServer();
++    server.put([
++      {
++        key: key as never,
++        baseRevision: 0,
++        prompt: "untouched draft",
++        updatedAt: "2026-12-06T08:00:00.000Z",
++        deleted: false,
++      },
++    ]);
++    const persisted = {
++      value: JSON.stringify({
++        version: 2,
++        stamps: {
++          [`${envId}\n${key}`]: {
++            signature: JSON.stringify([false, "untouched draft"]),
++            baseRevision: 1,
++            updatedAt: "2026-12-06T08:00:00.000Z",
++            deleted: false,
++          },
++        },
++        dirty: {},
++      }),
++    };
++    const local = new Map<string, string>(); // Draft file had not flushed before restart.
++    const puts: ComposerDraftSyncWrite[][] = [];
++    const controller = createComposerDraftSyncController({
++      debounceMs: 0,
++      storage: {
++        load: () => persisted.value,
++        save: (v) => {
++          persisted.value = v;
++        },
++      },
++      readLocalDrafts: () =>
++        new Map([...local].map(([k, text]) => [k, { prompt: text, deleted: text.trim().length === 0 }])),
++      applyRemoteDraft: (_e, draft) => {
++        if (draft.deleted) local.delete(draft.key);
++        else local.set(draft.key, draft.prompt);
++      },
++      putDrafts: async (_e, writes) => {
++        puts.push([...writes]);
++        return server.put(writes);
++      },
++    });
++    server.subscribe((event) => controller.acceptEvent(envId, event));
++    await controller.flush(envId);
++
++    expect(puts).toEqual([]);
++    expect(local.get(key)).toBe("untouched draft");
++    expect(server.get(key)).toMatchObject({ prompt: "untouched draft", revision: 1, deleted: false });
++
++    controller.dispose();
++  });
++
++  it("updates dirty edit timestamp on later offline edits and ignores stale delayed put replies", async () => {
++    const server = new InMemoryDraftServer();
++    let clock = "2026-12-06T08:00:20.000Z";
++    const desktop = makeClient({ server, envId, clock: () => clock });
++    const phone = makeClient({ server, envId, clock: () => clock });
++
++    desktop.connect();
++    phone.connect();
++    await Promise.all([desktop.controller.flush(envId), phone.controller.flush(envId)]);
++
++    desktop.type(key, "initial");
++    await desktop.controller.flush(envId);
++    await phone.controller.flush(envId);
++
++    // Phone goes offline, edits at :23, desktop edits at :25, phone edits again at :27.
++    phone.disconnect();
++    clock = "2026-12-06T08:00:23.000Z";
++    phone.type(key, "first offline edit");
++
++    clock = "2026-12-06T08:00:25.000Z";
++    server.now = clock;
++    desktop.type(key, "desktop edit at 25");
++    await desktop.controller.flush(envId);
++
++    clock = "2026-12-06T08:00:27.000Z";
++    phone.type(key, "second offline edit at 27");
++
++    server.now = "2026-12-06T08:00:28.000Z";
++    phone.connect();
++    await phone.controller.flush(envId);
++    await desktop.controller.flush(envId);
++    expect(server.get(key)).toMatchObject({ prompt: "second offline edit at 27", revision: 3 });
++
++    // Delayed put reply for an older revision must not clobber a newer stream clear.
++    const pendingPuts: Array<(res: ComposerDraftSyncPutResult) => void> = [];
++    const local = new Map<string, string>([[key, "typing"]]);
++    const delayed = createComposerDraftSyncController({
++      debounceMs: 0,
++      now: () => "2026-12-06T08:01:00.000Z",
++      readLocalDrafts: () =>
++        new Map([...local].map(([k, text]) => [k, { prompt: text, deleted: text.trim().length === 0 }])),
++      applyRemoteDraft: (_e, draft) => {
++        if (draft.deleted) local.delete(draft.key);
++        else local.set(draft.key, draft.prompt);
++      },
++      putDrafts: () =>
++        new Promise<ComposerDraftSyncPutResult>((resolve) => {
++          pendingPuts.push(resolve);
++        }),
++    });
++    delayed.acceptEvent(envId, {
++      type: "snapshot",
++      drafts: [
++        {
++          key: key as never,
++          prompt: "old",
++          revision: 1,
++          updatedAt: "2026-12-06T08:00:00.000Z",
++          deleted: false,
++        },
++      ],
++    });
++    // Start flushing revision 2 push while stream delivers revision 3 clear first.
++    const flushPromise = delayed.flush(envId);
++    await Promise.resolve();
++    delayed.acceptEvent(envId, {
++      type: "upsert",
++      draft: {
++        key: key as never,
++        prompt: "",
++        revision: 3,
++        updatedAt: "2026-12-06T08:01:05.000Z",
++        deleted: true,
++      },
++    });
++    pendingPuts[0]?.({
++      accepted: [
++        {
++          key: key as never,
++          prompt: "typing",
++          revision: 2,
++          updatedAt: "2026-12-06T08:01:00.000Z",
++          deleted: false,
++        },
++      ],
++      conflicts: [],
++    });
++    await flushPromise;
++    await delayed.flush(envId);
++    expect(local.get(key)).toBeUndefined();
++
++    delayed.dispose();
++    desktop.controller.dispose();
++    phone.controller.dispose();
++  });
++
++  it("clears a saved draft sent offline after a cold start regardless of storage/local load order", async () => {
++    const runScenario = async (storageResolvesFirst: boolean) => {
++      const server = new InMemoryDraftServer();
++      server.put([
++        {
++          key: key as never,
++          baseRevision: 0,
++          prompt: "draft saved before offline restart",
++          updatedAt: "2026-12-06T08:00:00.000Z",
++          deleted: false,
++        },
++      ]);
++      const persisted = {
++        value: JSON.stringify({
++          version: 2,
++          stamps: {
++            [`${envId}\n${key}`]: {
++              signature: JSON.stringify([false, "draft saved before offline restart"]),
++              baseRevision: 1,
++              updatedAt: "2026-12-06T08:00:00.000Z",
++              deleted: false,
++            },
++          },
++          dirty: {},
++        }),
++      };
++
++      let resolveStorage!: (value: string | null) => void;
++      const storagePromise = new Promise<string | null>((resolve) => {
++        resolveStorage = resolve;
++      });
++      let ready = false;
++      const local = new Map<string, string>();
++
++      const controller = createComposerDraftSyncController({
++        debounceMs: 0,
++        now: () => "2026-12-06T08:05:00.000Z",
++        isLocalReady: () => ready,
++        readLocalEnvironmentIds: () => (local.size > 0 ? [envId] : []),
++        storage: {
++          load: () => storagePromise,
++          save: (value) => {
++            persisted.value = value;
++          },
++        },
++        readLocalDrafts: () =>
++          new Map(
++            [...local].map(([k, text]) => [
++              k,
++              { prompt: text, deleted: text.trim().length === 0 },
++            ]),
++          ),
++        applyRemoteDraft: (_e, draft) => {
++          if (draft.deleted) local.delete(draft.key);
++          else local.set(draft.key, draft.prompt);
++        },
++        putDrafts: async (_e, writes) => server.put(writes),
++      });
++
++      if (storageResolvesFirst) {
++        resolveStorage(persisted.value);
++        await storagePromise;
++        await Promise.resolve();
++        local.set(key, "draft saved before offline restart");
++        ready = true;
++        controller.onLocalReady();
++        // User sends/clears draft while still offline.
++        local.delete(key);
++        controller.onLocalChange();
++      } else {
++        // Local draft file loads before async sync-state storage finishes.
++        local.set(key, "draft saved before offline restart");
++        ready = true;
++        controller.onLocalReady();
++        // User sends/clears draft immediately before async storage resolves.
++        local.delete(key);
++        controller.onLocalChange();
++        resolveStorage(persisted.value);
++        await storagePromise;
++        await Promise.resolve();
++      }
++
++      // Simulate a second offline app restart before reconnecting.
++      controller.dispose();
++      const restartedLocal = new Map<string, string>();
++      const restarted = createComposerDraftSyncController({
++        debounceMs: 0,
++        now: () => "2026-12-06T08:06:00.000Z",
++        readLocalEnvironmentIds: () => (restartedLocal.size > 0 ? [envId] : []),
++        storage: {
++          load: () => persisted.value,
++          save: (value) => {
++            persisted.value = value;
++          },
++        },
++        readLocalDrafts: () =>
++          new Map(
++            [...restartedLocal].map(([k, text]) => [
++              k,
++              { prompt: text, deleted: text.trim().length === 0 },
++            ]),
++          ),
++        applyRemoteDraft: (_e, draft) => {
++          if (draft.deleted) restartedLocal.delete(draft.key);
++          else restartedLocal.set(draft.key, draft.prompt);
++        },
++        putDrafts: async (_e, writes) => server.put(writes),
++      });
++
++      server.now = "2026-12-06T08:06:05.000Z";
++      server.subscribe((event) => restarted.acceptEvent(envId, event));
++      await restarted.flush(envId);
++
++      expect(server.get(key)).toMatchObject({ prompt: "", revision: 2, deleted: true });
++      expect(restartedLocal.get(key)).toBeUndefined();
++      restarted.dispose();
++    };
++
++    await runScenario(true);
++    await runScenario(false);
++  });
++});
+diff --git a/packages/client-runtime/src/state/composerDraftSyncController.ts b/packages/client-runtime/src/state/composerDraftSyncController.ts
+new file mode 100644
+index 0000000000..d5d560414c
+--- /dev/null
++++ b/packages/client-runtime/src/state/composerDraftSyncController.ts
+@@ -0,0 +1,577 @@
++// @effect-diagnostics globalTimers:off - Draft sync debounce runs in client atom subscriptions, outside an Effect runtime.
++import {
++  composerDraftSyncBody,
++  decideComposerDraftSync,
++  THREAD_COMPOSER_DRAFT_PREFIX,
++  type ComposerDraftSyncEvent,
++  type ComposerDraftSyncKey,
++  type ComposerDraftSyncLocal,
++  type ComposerDraftSyncPutResult,
++  type ComposerDraftSyncWrite,
++  type EnvironmentId,
++  type SyncedComposerDraft,
++  type ThreadId,
++} from "@t3tools/contracts";
++import * as DateTime from "effect/DateTime";
++
++export interface LocalComposerDraftSnapshot {
++  readonly prompt: string;
++  readonly deleted: boolean;
++  readonly threadId?: ThreadId | undefined;
++}
++
++export interface ComposerDraftSyncStorage {
++  readonly load: () => string | null | Promise<string | null>;
++  readonly save: (value: string) => void | Promise<void>;
++}
++
++export interface ComposerDraftSyncControllerOptions {
++  readonly readLocalDrafts: (
++    environmentId: EnvironmentId,
++  ) => ReadonlyMap<string, LocalComposerDraftSnapshot>;
++  readonly readLocalEnvironmentIds?: (() => ReadonlyArray<EnvironmentId>) | undefined;
++  readonly applyRemoteDraft: (environmentId: EnvironmentId, draft: SyncedComposerDraft) => void;
++  readonly putDrafts: (
++    environmentId: EnvironmentId,
++    drafts: ReadonlyArray<ComposerDraftSyncWrite>,
++  ) => Promise<ComposerDraftSyncPutResult | null>;
++  readonly isLocalReady?: (() => boolean) | undefined;
++  readonly storage?: ComposerDraftSyncStorage | undefined;
++  readonly debounceMs?: number | undefined;
++  readonly now?: (() => string) | undefined;
++}
++
++interface Stamp {
++  readonly signature: string;
++  readonly baseRevision: number;
++  readonly updatedAt: string;
++  readonly deleted: boolean;
++  readonly threadId?: ThreadId | undefined;
++}
++
++interface DirtyEdit {
++  readonly signature: string;
++  readonly editedAt: string;
++}
++
++interface PersistedSyncState {
++  readonly version: 2;
++  readonly stamps: Record<string, Stamp>;
++  readonly dirty: Record<string, DirtyEdit>;
++}
++
++const PUT_BATCH_SIZE = 32;
++const DEFAULT_DEBOUNCE_MS = 500;
++const MAX_CONFLICT_RETRIES = 2;
++
++function stampId(environmentId: EnvironmentId, key: string): string {
++  return `${environmentId}\n${key}`;
++}
++
++function parseStampId(id: string): { environmentId: EnvironmentId; key: string } | null {
++  const index = id.indexOf("\n");
++  if (index <= 0 || index === id.length - 1) return null;
++  return {
++    environmentId: id.slice(0, index) as EnvironmentId,
++    key: id.slice(index + 1),
++  };
++}
++
++function isValidSyncKey(key: string): key is ComposerDraftSyncKey {
++  return key.startsWith(THREAD_COMPOSER_DRAFT_PREFIX);
++}
++
++/**
++ * Shared client-side revision sync controller for per-thread composer draft text across
++ * web/desktop, mobile, and mobile-nitro. Keeps attachments and settings device-local and
++ * persists stamps so offline edits reconcile cleanly on reconnect.
++ */
++export function createComposerDraftSyncController(options: ComposerDraftSyncControllerOptions) {
++  const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
++  const nowIso = options.now ?? (() => DateTime.formatIso(DateTime.nowUnsafe()));
++  const localReady = () => options.isLocalReady?.() ?? true;
++
++  const stamps = new Map<string, Stamp>();
++  const dirtyEdits = new Map<string, DirtyEdit>();
++  const observedPresentKeys = new Set<string>();
++  const remoteByEnvironment = new Map<EnvironmentId, Map<string, SyncedComposerDraft>>();
++  const readyEnvironments = new Set<EnvironmentId>();
++  const knownEnvironments = new Set<EnvironmentId>();
++  const inFlightKeys = new Set<string>();
++  const reconcilingEnvironments = new Set<EnvironmentId>();
++  const pendingReconcile = new Set<EnvironmentId>();
++  let applying = false;
++  let disposed = false;
++  let storageLoaded = false;
++  let pushTimer: ReturnType<typeof setTimeout> | null = null;
++  let pendingLocalChange: {
++    readonly environmentIds: Set<EnvironmentId>;
++    now: string;
++  } | null = null;
++
++  function hydratePersistedState(raw: string | null): void {
++    if (!raw) return;
++    const parsed = JSON.parse(raw) as Partial<PersistedSyncState>;
++    if (parsed.stamps && typeof parsed.stamps === "object") {
++      for (const [id, stamp] of Object.entries(parsed.stamps)) {
++        const parsedId = parseStampId(id);
++        if (
++          parsedId &&
++          isValidSyncKey(parsedId.key) &&
++          stamp &&
++          typeof stamp.signature === "string" &&
++          typeof stamp.baseRevision === "number" &&
++          typeof stamp.updatedAt === "string" &&
++          typeof stamp.deleted === "boolean" &&
++          !stamps.has(id)
++        ) {
++          stamps.set(id, stamp);
++          knownEnvironments.add(parsedId.environmentId);
++        }
++      }
++    }
++    if (parsed.dirty && typeof parsed.dirty === "object") {
++      for (const [id, entry] of Object.entries(parsed.dirty)) {
++        if (
++          entry &&
++          typeof entry.signature === "string" &&
++          typeof entry.editedAt === "string" &&
++          !dirtyEdits.has(id)
++        ) {
++          dirtyEdits.set(id, entry);
++        }
++      }
++    }
++  }
++
++  function observeLoadedDrafts(): void {
++    if (disposed || !localReady()) return;
++    const targets = new Set<EnvironmentId>([
++      ...readyEnvironments,
++      ...knownEnvironments,
++      ...(options.readLocalEnvironmentIds?.() ?? []),
++    ]);
++    for (const environmentId of targets) {
++      knownEnvironments.add(environmentId);
++      for (const [key, local] of options.readLocalDrafts(environmentId)) {
++        if (!isValidSyncKey(key)) continue;
++        if (!local.deleted && local.prompt.trim().length > 0) {
++          observedPresentKeys.add(stampId(environmentId, key));
++        }
++      }
++    }
++  }
++
++  function processLocalChange(
++    environmentIds: Iterable<EnvironmentId> | undefined,
++    now: string,
++  ): void {
++    if (applying || disposed || !localReady()) return;
++    const targets = new Set<EnvironmentId>([
++      ...readyEnvironments,
++      ...knownEnvironments,
++      ...(options.readLocalEnvironmentIds?.() ?? []),
++      ...(environmentIds ?? []),
++    ]);
++    let urgent = false;
++    for (const environmentId of targets) {
++      knownEnvironments.add(environmentId);
++      const { hasUrgentClear } = buildLocalMap(environmentId, now);
++      if (hasUrgentClear && readyEnvironments.has(environmentId)) urgent = true;
++    }
++    if (readyEnvironments.size > 0) {
++      scheduleReconcile(urgent);
++    }
++  }
++
++  function finishStorageLoad(): void {
++    storageLoaded = true;
++    if (disposed) return;
++    observeLoadedDrafts();
++    if (pendingLocalChange !== null) {
++      const pending = pendingLocalChange;
++      pendingLocalChange = null;
++      processLocalChange(pending.environmentIds, pending.now);
++    }
++  }
++
++  let storageReady: Promise<void>;
++  if (!options.storage) {
++    storageLoaded = true;
++    storageReady = Promise.resolve();
++  } else {
++    let loaded: string | null | Promise<string | null>;
++    try {
++      loaded = options.storage.load();
++    } catch {
++      loaded = null;
++    }
++    if (loaded === null || typeof loaded === "string") {
++      try {
++        hydratePersistedState(loaded);
++      } catch {
++        // Ignore corrupt persisted sync state; the next sync rebuilds it.
++      }
++      storageLoaded = true;
++      storageReady = Promise.resolve();
++    } else {
++      storageReady = loaded.then(
++        (raw) => {
++          try {
++            hydratePersistedState(raw);
++          } catch {
++            // Ignore corrupt persisted sync state; the next sync rebuilds it.
++          }
++          finishStorageLoad();
++        },
++        () => {
++          finishStorageLoad();
++        },
++      );
++    }
++  }
++
++  observeLoadedDrafts();
++
++  function saveState(): void {
++    if (!options.storage || disposed || !storageLoaded) return;
++    const payload: PersistedSyncState = {
++      version: 2,
++      stamps: Object.fromEntries(stamps),
++      dirty: Object.fromEntries(dirtyEdits),
++    };
++    try {
++      void Promise.resolve(options.storage.save(JSON.stringify(payload))).catch(() => undefined);
++    } catch {
++      // Storage errors keep drafts in memory; the next edit retries persistence.
++    }
++  }
++
++  function mergeRemoteDraft(
++    remote: Map<string, SyncedComposerDraft>,
++    draft: SyncedComposerDraft,
++  ): SyncedComposerDraft {
++    const existing = remote.get(draft.key);
++    if (existing && existing.revision > draft.revision) {
++      return existing;
++    }
++    remote.set(draft.key, draft);
++    return draft;
++  }
++
++  function remember(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
++    const id = stampId(environmentId, draft.key);
++    const existing = stamps.get(id);
++    if (existing && existing.baseRevision > draft.revision) return;
++    stamps.set(id, {
++      signature: composerDraftSyncBody(draft),
++      baseRevision: draft.revision,
++      updatedAt: draft.updatedAt,
++      deleted: draft.deleted,
++      ...(draft.threadId === undefined ? {} : { threadId: draft.threadId }),
++    });
++    dirtyEdits.delete(id);
++    knownEnvironments.add(environmentId);
++    saveState();
++  }
++
++  function buildLocalMap(
++    environmentId: EnvironmentId,
++    now: string,
++  ): {
++    readonly drafts: Map<string, ComposerDraftSyncLocal>;
++    readonly hasUrgentClear: boolean;
++  } {
++    const raw = options.readLocalDrafts(environmentId);
++    const drafts = new Map<string, ComposerDraftSyncLocal>();
++    let hasUrgentClear = false;
++    let dirtyChanged = false;
++
++    for (const [key, local] of raw) {
++      if (!isValidSyncKey(key)) continue;
++      const id = stampId(environmentId, key);
++      const localEmpty = local.deleted || local.prompt.trim().length === 0;
++      if (!localEmpty) observedPresentKeys.add(id);
++      const stamp = stamps.get(id);
++      const sig = composerDraftSyncBody(local);
++      const isClean = stamp !== undefined && stamp.signature === sig;
++      let editedAt: string | null = null;
++      if (isClean) {
++        if (dirtyEdits.delete(id)) dirtyChanged = true;
++      } else {
++        const existingDirty = dirtyEdits.get(id);
++        if (existingDirty === undefined || existingDirty.signature !== sig) {
++          dirtyEdits.set(id, { signature: sig, editedAt: now });
++          dirtyChanged = true;
++          editedAt = now;
++        } else {
++          editedAt = existingDirty.editedAt;
++        }
++        if (localEmpty && stamp !== undefined && !stamp.deleted) {
++          hasUrgentClear = true;
++        }
++      }
++      drafts.set(key, {
++        prompt: local.prompt,
++        deleted: local.deleted,
++        baseRevision: stamp?.baseRevision ?? null,
++        dirty: !isClean,
++        editedAt,
++        ...(local.threadId === undefined ? {} : { threadId: local.threadId }),
++      });
++    }
++
++    // Only infer a clear for a missing draft when this session observed it present or an
++    // explicit offline clear was already recorded, so a restart before debounced draft disk
++    // flush cannot erase untouched remote text.
++    const deletedSig = composerDraftSyncBody({ prompt: "", deleted: true });
++    for (const [id, stamp] of stamps) {
++      const parsed = parseStampId(id);
++      if (!parsed || parsed.environmentId !== environmentId) continue;
++      if (drafts.has(parsed.key)) continue;
++      if (stamp.deleted) {
++        if (dirtyEdits.delete(id)) dirtyChanged = true;
++        continue;
++      }
++      const existingDirty = dirtyEdits.get(id);
++      if (!observedPresentKeys.has(id) && existingDirty?.signature !== deletedSig) {
++        continue;
++      }
++      let editedAt: string;
++      if (existingDirty === undefined || existingDirty.signature !== deletedSig) {
++        editedAt = now;
++        dirtyEdits.set(id, { signature: deletedSig, editedAt });
++        dirtyChanged = true;
++      } else {
++        editedAt = existingDirty.editedAt;
++      }
++      hasUrgentClear = true;
++      drafts.set(parsed.key, {
++        prompt: "",
++        deleted: true,
++        baseRevision: stamp.baseRevision,
++        dirty: true,
++        editedAt,
++        ...(stamp.threadId === undefined ? {} : { threadId: stamp.threadId }),
++      });
++    }
++
++    if (dirtyChanged) saveState();
++    return { drafts, hasUrgentClear };
++  }
++
++  function applyDraft(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
++    const id = stampId(environmentId, draft.key);
++    if (draft.deleted) observedPresentKeys.delete(id);
++    else observedPresentKeys.add(id);
++    applying = true;
++    try {
++      options.applyRemoteDraft(environmentId, draft);
++    } finally {
++      applying = false;
++    }
++  }
++
++  async function reconcile(environmentId: EnvironmentId, conflictRetry = 0): Promise<void> {
++    await storageReady;
++    if (disposed || !readyEnvironments.has(environmentId) || !localReady()) return;
++    if (reconcilingEnvironments.has(environmentId)) {
++      pendingReconcile.add(environmentId);
++      return;
++    }
++    reconcilingEnvironments.add(environmentId);
++    try {
++      const remote =
++        remoteByEnvironment.get(environmentId) ?? new Map<string, SyncedComposerDraft>();
++      const now = nowIso();
++      const { drafts: local } = buildLocalMap(environmentId, now);
++      const pushing: ComposerDraftSyncWrite[] = [];
++
++      for (const key of new Set([...remote.keys(), ...local.keys()])) {
++        if (!isValidSyncKey(key)) continue;
++        const id = stampId(environmentId, key);
++        if (inFlightKeys.has(id)) continue;
++
++        const decision = decideComposerDraftSync({
++          key,
++          local: local.get(key) ?? null,
++          remote: remote.get(key) ?? null,
++          now,
++        });
++        if (decision.action === "apply") {
++          remember(environmentId, decision.draft);
++          applyDraft(environmentId, decision.draft);
++        } else if (decision.action === "remember") {
++          remember(environmentId, decision.draft);
++        } else if (decision.action === "push") {
++          pushing.push(decision.write);
++        }
++      }
++
++      if (pushing.length === 0) return;
++
++      let hadConflicts = false;
++      let hadFollowUp = false;
++      for (let index = 0; index < pushing.length; index += PUT_BATCH_SIZE) {
++        const batch = pushing.slice(index, index + PUT_BATCH_SIZE);
++        const batchIds = batch.map((write) => stampId(environmentId, write.key));
++        for (const id of batchIds) inFlightKeys.add(id);
++        try {
++          const result = await options.putDrafts(environmentId, batch);
++          if (disposed || result === null) continue;
++          const currentRemote =
++            remoteByEnvironment.get(environmentId) ?? new Map<string, SyncedComposerDraft>();
++          remoteByEnvironment.set(environmentId, currentRemote);
++
++          for (const accepted of result.accepted) {
++            const latestRemote = mergeRemoteDraft(currentRemote, accepted);
++            if (latestRemote.revision > accepted.revision) {
++              // A newer stream revision arrived while this reply was in flight; adopt it on next pass.
++              hadFollowUp = true;
++              continue;
++            }
++            const id = stampId(environmentId, accepted.key);
++            const prevDirty = dirtyEdits.get(id);
++            const latestLocal = options.readLocalDrafts(environmentId).get(accepted.key);
++            const acceptedSig = composerDraftSyncBody(accepted);
++            const latestSig =
++              latestLocal !== undefined
++                ? composerDraftSyncBody(latestLocal)
++                : composerDraftSyncBody({ prompt: "", deleted: true });
++            remember(environmentId, accepted);
++            if (latestSig !== acceptedSig) {
++              dirtyEdits.set(id, {
++                signature: latestSig,
++                editedAt: prevDirty?.signature === latestSig ? prevDirty.editedAt : nowIso(),
++              });
++              saveState();
++              hadFollowUp = true;
++            }
++          }
++
++          for (const conflict of result.conflicts) {
++            mergeRemoteDraft(currentRemote, conflict);
++            hadConflicts = true;
++          }
++        } finally {
++          for (const id of batchIds) inFlightKeys.delete(id);
++        }
++      }
++
++      if (hadConflicts && conflictRetry < MAX_CONFLICT_RETRIES) {
++        pendingReconcile.add(environmentId);
++      } else if (hadFollowUp) {
++        pendingReconcile.add(environmentId);
++      }
++    } finally {
++      reconcilingEnvironments.delete(environmentId);
++      if (
++        pendingReconcile.delete(environmentId) &&
++        !disposed &&
++        readyEnvironments.has(environmentId) &&
++        localReady()
++      ) {
++        void reconcile(environmentId, conflictRetry + 1);
++      }
++    }
++  }
++
++  function scheduleReconcile(urgent: boolean): void {
++    if (disposed || !localReady()) return;
++    if (pushTimer !== null) clearTimeout(pushTimer);
++    pushTimer = setTimeout(
++      () => {
++        pushTimer = null;
++        if (applying || disposed || !localReady()) return;
++        for (const environmentId of readyEnvironments) {
++          void reconcile(environmentId);
++        }
++      },
++      urgent ? 0 : debounceMs,
++    );
++  }
++
++  return {
++    acceptEvent(environmentId: EnvironmentId, event: ComposerDraftSyncEvent): void {
++      if (disposed) return;
++      knownEnvironments.add(environmentId);
++      const remote =
++        remoteByEnvironment.get(environmentId) ?? new Map<string, SyncedComposerDraft>();
++      if (event.type === "snapshot") {
++        const next = new Map<string, SyncedComposerDraft>();
++        for (const draft of event.drafts) {
++          if (!isValidSyncKey(draft.key)) continue;
++          const prev = remote.get(draft.key);
++          next.set(draft.key, prev && prev.revision > draft.revision ? prev : draft);
++        }
++        remoteByEnvironment.set(environmentId, next);
++        readyEnvironments.add(environmentId);
++      } else if (event.type === "upsert") {
++        if (isValidSyncKey(event.draft.key)) {
++          mergeRemoteDraft(remote, event.draft);
++        }
++        remoteByEnvironment.set(environmentId, remote);
++      }
++      if (localReady()) {
++        void reconcile(environmentId);
++      }
++    },
++
++    onLocalReady(): void {
++      if (disposed || !localReady()) return;
++      observeLoadedDrafts();
++      for (const environmentId of readyEnvironments) {
++        void reconcile(environmentId);
++      }
++    },
++
++    disconnectEnvironment(environmentId: EnvironmentId): void {
++      readyEnvironments.delete(environmentId);
++      remoteByEnvironment.delete(environmentId);
++      pendingReconcile.delete(environmentId);
++    },
++
++    onLocalChange(environmentIds?: ReadonlyArray<EnvironmentId>): void {
++      if (applying || disposed || !localReady()) return;
++      const now = nowIso();
++      if (!storageLoaded) {
++        if (pendingLocalChange === null) {
++          pendingLocalChange = { environmentIds: new Set(environmentIds ?? []), now };
++        } else {
++          pendingLocalChange.now = now;
++          for (const id of environmentIds ?? []) pendingLocalChange.environmentIds.add(id);
++        }
++        return;
++      }
++      processLocalChange(environmentIds, now);
++    },
++
++    async flush(environmentId?: EnvironmentId): Promise<void> {
++      if (pushTimer !== null) {
++        clearTimeout(pushTimer);
++        pushTimer = null;
++      }
++      if (!localReady()) return;
++      if (environmentId !== undefined) {
++        await reconcile(environmentId);
++        return;
++      }
++      await Promise.all([...readyEnvironments].map((id) => reconcile(id)));
++    },
++
++    isApplying(): boolean {
++      return applying;
++    },
++
++    dispose(): void {
++      disposed = true;
++      if (pushTimer !== null) {
++        clearTimeout(pushTimer);
++        pushTimer = null;
++      }
++      readyEnvironments.clear();
++      remoteByEnvironment.clear();
++      pendingReconcile.clear();
++    },
++  };
++}
+diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
+index 3e1ad07e3c..1b3ad5fa3d 100644
+--- a/packages/client-runtime/src/state/server.ts
++++ b/packages/client-runtime/src/state/server.ts
+@@ -7,6 +7,7 @@ import {
+   withI18nMessage,
+ } from "../errors/translatable.ts";
+ import {
++  type ComposerDraftSyncEvent,
+   type DesktopUpdateChannel,
+   type EnvironmentId,
+   type ProviderInstanceId,
+@@ -17,6 +18,7 @@ import {
+   type ServerLifecycleStreamReadyEvent,
+   type ServerProviderWorkspaceSnapshot,
+   ServerSelfUpdateError,
++  type SyncedComposerDraft,
+   applyWorkflowRunsUpdate,
+   type ServerSelfUpdateProgressEvent,
+   type ServerSelfUpdateResult,
+@@ -1862,6 +1864,38 @@ export function createServerEnvironmentAtoms<R, E>(
+       label: "environment-data:server:scheduled-tasks:live",
+       tag: WS_METHODS.scheduledTasksSubscribe,
+     }),
++    composerDraftsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
++      label: "environment-data:server:composer-drafts:live",
++      tag: WS_METHODS.composerDraftsSubscribe,
++      // Accumulate every stream event into a full snapshot before it reaches the atom so
++      // back-to-back updates in one batch never drop the initial snapshot or intermediate drafts.
++      transform: (stream) =>
++        stream.pipe(
++          Stream.mapAccum(
++            () => ({
++              ready: false,
++              drafts: new Map<string, SyncedComposerDraft>(),
++            }),
++            (acc, event) => {
++              const next = new Map(event.type === "snapshot" ? undefined : acc.drafts);
++              if (event.type === "snapshot") {
++                for (const draft of event.drafts) next.set(draft.key, draft);
++              } else {
++                const existing = next.get(event.draft.key);
++                if (!existing || event.draft.revision >= existing.revision) {
++                  next.set(event.draft.key, event.draft);
++                }
++              }
++              const ready = acc.ready || event.type === "snapshot";
++              const nextState = { ready, drafts: next };
++              const emitted: ComposerDraftSyncEvent = ready
++                ? { type: "snapshot", drafts: [...next.values()] }
++                : event;
++              return [nextState, [emitted]] as const;
++            },
++          ),
++        ),
++    }),
+     // A cold transcript scan is measured in seconds, so persist settled daily summaries
+     // locally and keep results warm across window switches and revisits. Automatic reads
+     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
+@@ -2152,6 +2186,14 @@ export function createServerEnvironmentAtoms<R, E>(
+       label: "environment-data:server:signal-process",
+       tag: WS_METHODS.serverSignalProcess,
+     }),
++    putComposerDrafts: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:composer-drafts:put",
++      tag: WS_METHODS.composerDraftsPut,
++      concurrency: {
++        mode: "serial",
++        key: ({ environmentId }) => environmentId,
++      },
++    }),
+     upsertScheduledTask: createEnvironmentRpcCommand(runtime, {
+       label: "environment-data:server:scheduled-task:upsert",
+       tag: WS_METHODS.scheduledTasksUpsert,
+diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
+index ad0e49044f..b0a72353af 100644
+--- a/packages/contracts/src/clientRpcPermissions.ts
++++ b/packages/contracts/src/clientRpcPermissions.ts
+@@ -84,6 +84,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+ 
+   // Starts an agent session on this environment that can read its logs and database.
+   [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
++  [WS_METHODS.composerDraftsPut]: AuthOrchestrationOperateScope,
+   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
+   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
+   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
+diff --git a/packages/contracts/src/composerDraftSync.test.ts b/packages/contracts/src/composerDraftSync.test.ts
+new file mode 100644
+index 0000000000..383c42978d
+--- /dev/null
++++ b/packages/contracts/src/composerDraftSync.test.ts
+@@ -0,0 +1,190 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  decideComposerDraftSync,
++  type ComposerDraftSyncKey,
++  type SyncedComposerDraft,
++} from "./composerDraftSync.ts";
++
++const key = "thread:thread-1" as ComposerDraftSyncKey;
++const now = "2026-12-06T03:00:00.000Z";
++
++function remote(patch: Partial<SyncedComposerDraft> = {}): SyncedComposerDraft {
++  return {
++    key,
++    prompt: "remote",
++    revision: 2,
++    updatedAt: "2026-12-06T02:00:00.000Z",
++    deleted: false,
++    ...patch,
++  };
++}
++
++describe("decideComposerDraftSync", () => {
++  it("applies a draft that exists only on another device", () => {
++    expect(decideComposerDraftSync({ key, local: null, remote: remote(), now })).toMatchObject({
++      action: "apply",
++      draft: { prompt: "remote", revision: 2 },
++    });
++  });
++
++  it("remembers a remote tombstone without creating an empty local draft", () => {
++    expect(
++      decideComposerDraftSync({
++        key,
++        local: null,
++        remote: remote({ prompt: "", deleted: true, revision: 3 }),
++        now,
++      }),
++    ).toMatchObject({
++      action: "remember",
++      draft: { deleted: true, revision: 3 },
++    });
++  });
++
++  it("pushes a fast-forward local edit or clear on top of the current server revision", () => {
++    expect(
++      decideComposerDraftSync({
++        key,
++        local: {
++          prompt: "local edit",
++          deleted: false,
++          baseRevision: 2,
++          dirty: true,
++          editedAt: "2026-12-06T01:00:00.000Z",
++        },
++        remote: remote({ revision: 2 }),
++        now,
++      }),
++    ).toMatchObject({
++      action: "push",
++      write: { key, baseRevision: 2, prompt: "local edit", deleted: false },
++    });
++
++    // Clearing on a client whose clock is behind still fast-forwards on revision.
++    expect(
++      decideComposerDraftSync({
++        key,
++        local: {
++          prompt: "",
++          deleted: true,
++          baseRevision: 2,
++          dirty: true,
++          editedAt: "2026-12-06T01:00:00.000Z",
++        },
++        remote: remote({ revision: 2 }),
++        now,
++      }),
++    ).toMatchObject({
++      action: "push",
++      write: { key, baseRevision: 2, prompt: "", deleted: true },
++    });
++  });
++
++  it("prevents an older dirty draft from restoring a newer remote clear or send even with a fast clock", () => {
++    expect(
++      decideComposerDraftSync({
++        key,
++        local: {
++          prompt: "older draft with fast clock",
++          deleted: false,
++          baseRevision: 1,
++          dirty: true,
++          editedAt: "2026-12-06T09:00:00.000Z",
++        },
++        remote: remote({
++          prompt: "",
++          deleted: true,
++          revision: 3,
++          updatedAt: "2026-12-06T02:00:00.000Z",
++        }),
++        now,
++      }),
++    ).toMatchObject({
++      action: "apply",
++      draft: { prompt: "", deleted: true, revision: 3 },
++    });
++  });
++
++  it("syncs a newer offline edit on reconnect without losing text", () => {
++    expect(
++      decideComposerDraftSync({
++        key,
++        local: {
++          prompt: "typed offline after reconnect",
++          deleted: false,
++          baseRevision: 1,
++          dirty: true,
++          editedAt: "2026-12-06T02:30:00.000Z",
++        },
++        remote: remote({
++          prompt: "earlier desktop edit",
++          deleted: false,
++          revision: 2,
++          updatedAt: "2026-12-06T02:00:00.000Z",
++        }),
++        now,
++      }),
++    ).toMatchObject({
++      action: "push",
++      write: {
++        key,
++        baseRevision: 2,
++        prompt: "typed offline after reconnect",
++        deleted: false,
++      },
++    });
++  });
++
++  it("adopts a newer remote draft when the local composer is clean or empty", () => {
++    expect(
++      decideComposerDraftSync({
++        key,
++        local: {
++          prompt: "old synced text",
++          deleted: false,
++          baseRevision: 1,
++          dirty: false,
++          editedAt: null,
++        },
++        remote: remote({ prompt: "from phone", revision: 2 }),
++        now,
++      }),
++    ).toMatchObject({
++      action: "apply",
++      draft: { prompt: "from phone", revision: 2 },
++    });
++
++    expect(
++      decideComposerDraftSync({
++        key,
++        local: {
++          prompt: "  ",
++          deleted: false,
++          baseRevision: null,
++          dirty: true,
++          editedAt: now,
++        },
++        remote: remote(),
++        now,
++      }),
++    ).toMatchObject({ action: "apply", draft: { prompt: "remote" } });
++  });
++
++  it("remembers the server revision when both sides already match", () => {
++    expect(
++      decideComposerDraftSync({
++        key,
++        local: {
++          prompt: "remote",
++          deleted: false,
++          baseRevision: null,
++          dirty: true,
++          editedAt: now,
++        },
++        remote: remote({ revision: 2 }),
++        now,
++      }),
++    ).toMatchObject({ action: "remember", draft: { revision: 2 } });
++  });
++});
+diff --git a/packages/contracts/src/composerDraftSync.ts b/packages/contracts/src/composerDraftSync.ts
+new file mode 100644
+index 0000000000..29bb68a14c
+--- /dev/null
++++ b/packages/contracts/src/composerDraftSync.ts
+@@ -0,0 +1,224 @@
++import * as Schema from "effect/Schema";
++
++import { IsoDateTime, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
++import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "./chatAttachment.ts";
++
++export const THREAD_COMPOSER_DRAFT_PREFIX = "thread:";
++const COMPOSER_DRAFT_SYNC_KEY_MAX_LENGTH = 200;
++const COMPOSER_DRAFT_SYNC_PUT_MAX = 32;
++
++const isComposerDraftSyncKey = Schema.makeFilter(
++  (value: string) => {
++    const id = value.startsWith(THREAD_COMPOSER_DRAFT_PREFIX)
++      ? value.slice(THREAD_COMPOSER_DRAFT_PREFIX.length)
++      : null;
++    return (
++      id !== null &&
++      id.length > 0 &&
++      !id.includes("\n") &&
++      !id.includes("\r") &&
++      value.length <= COMPOSER_DRAFT_SYNC_KEY_MAX_LENGTH
++    );
++  },
++  { expected: "thread:<id>" },
++);
++
++export const ComposerDraftSyncKey = TrimmedNonEmptyString.check(isComposerDraftSyncKey);
++export type ComposerDraftSyncKey = typeof ComposerDraftSyncKey.Type;
++
++export const ComposerDraftRevision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
++export type ComposerDraftRevision = typeof ComposerDraftRevision.Type;
++
++/**
++ * Unsent per-thread composer text shared by every client of one environment.
++ * Attachments and composer settings stay local to each device.
++ */
++export const SyncedComposerDraft = Schema.Struct({
++  key: ComposerDraftSyncKey,
++  prompt: Schema.String.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
++  revision: ComposerDraftRevision,
++  updatedAt: IsoDateTime,
++  deleted: Schema.Boolean,
++  threadId: Schema.optional(ThreadId),
++});
++export type SyncedComposerDraft = typeof SyncedComposerDraft.Type;
++
++export const ComposerDraftSyncWrite = Schema.Struct({
++  key: ComposerDraftSyncKey,
++  baseRevision: ComposerDraftRevision,
++  prompt: Schema.String.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
++  updatedAt: IsoDateTime,
++  deleted: Schema.Boolean,
++  threadId: Schema.optional(ThreadId),
++});
++export type ComposerDraftSyncWrite = typeof ComposerDraftSyncWrite.Type;
++
++export const ComposerDraftSyncSnapshot = Schema.Struct({
++  type: Schema.Literal("snapshot"),
++  drafts: Schema.Array(SyncedComposerDraft),
++});
++export type ComposerDraftSyncSnapshot = typeof ComposerDraftSyncSnapshot.Type;
++
++export const ComposerDraftSyncUpsert = Schema.Struct({
++  type: Schema.Literal("upsert"),
++  draft: SyncedComposerDraft,
++});
++export type ComposerDraftSyncUpsert = typeof ComposerDraftSyncUpsert.Type;
++
++export const ComposerDraftSyncEvent = Schema.Union([
++  ComposerDraftSyncSnapshot,
++  ComposerDraftSyncUpsert,
++]);
++export type ComposerDraftSyncEvent = typeof ComposerDraftSyncEvent.Type;
++
++export const ComposerDraftSyncSubscribeInput = Schema.Struct({});
++export type ComposerDraftSyncSubscribeInput = typeof ComposerDraftSyncSubscribeInput.Type;
++
++export const ComposerDraftSyncPutInput = Schema.Struct({
++  drafts: Schema.Array(ComposerDraftSyncWrite).check(
++    Schema.isMinLength(1),
++    Schema.isMaxLength(COMPOSER_DRAFT_SYNC_PUT_MAX),
++  ),
++});
++export type ComposerDraftSyncPutInput = typeof ComposerDraftSyncPutInput.Type;
++
++export const ComposerDraftSyncPutResult = Schema.Struct({
++  accepted: Schema.Array(SyncedComposerDraft),
++  conflicts: Schema.Array(SyncedComposerDraft),
++});
++export type ComposerDraftSyncPutResult = typeof ComposerDraftSyncPutResult.Type;
++
++export class ComposerDraftSyncError extends Schema.TaggedError<ComposerDraftSyncError>()(
++  "ComposerDraftSyncError",
++  {
++    message: Schema.String,
++    cause: Schema.optional(Schema.Defect()),
++  },
++) {}
++
++export interface ComposerDraftSyncLocal {
++  readonly prompt: string;
++  readonly deleted: boolean;
++  readonly baseRevision: number | null;
++  readonly dirty: boolean;
++  readonly editedAt: string | null;
++  readonly threadId?: ThreadId | undefined;
++}
++
++export type ComposerDraftSyncDecision =
++  | { readonly action: "noop" }
++  | { readonly action: "remember"; readonly draft: SyncedComposerDraft }
++  | { readonly action: "apply"; readonly draft: SyncedComposerDraft }
++  | { readonly action: "push"; readonly write: ComposerDraftSyncWrite };
++
++export function composerDraftSyncBody(draft: {
++  readonly prompt: string;
++  readonly deleted: boolean;
++}): string {
++  const deleted = draft.deleted || draft.prompt.trim().length === 0;
++  return JSON.stringify([deleted, deleted ? "" : draft.prompt]);
++}
++
++function toWrite(
++  key: ComposerDraftSyncKey,
++  source: ComposerDraftSyncLocal,
++  baseRevision: number,
++  updatedAt: string,
++): ComposerDraftSyncWrite {
++  const deleted = source.deleted || source.prompt.trim().length === 0;
++  return {
++    key,
++    baseRevision,
++    prompt: deleted ? "" : source.prompt,
++    updatedAt,
++    deleted,
++    ...(source.threadId === undefined ? {} : { threadId: source.threadId }),
++  };
++}
++
++/**
++ * Revision-based sync decision between a client's local draft state and the server's latest
++ * synced draft for one thread. Clean local drafts adopt newer server revisions, dirty edits
++ * based on the current server revision push cleanly, and a newer server clear revision always
++ * beats a stale base revision regardless of device clock skew.
++ */
++export function decideComposerDraftSync(input: {
++  readonly key: ComposerDraftSyncKey;
++  readonly local: ComposerDraftSyncLocal | null;
++  readonly remote: SyncedComposerDraft | null;
++  readonly now: string;
++}): ComposerDraftSyncDecision {
++  const { key, local, remote, now } = input;
++  if (local === null && remote === null) return { action: "noop" };
++  if (local === null && remote !== null) {
++    return remote.deleted ? { action: "remember", draft: remote } : { action: "apply", draft: remote };
++  }
++  if (local !== null && remote === null) {
++    const localEmpty = local.deleted || local.prompt.trim().length === 0;
++    if (localEmpty) return { action: "noop" };
++    // Preserve prior baseRevision if known so a pruned tombstone on the server rejects stale restores.
++    return {
++      action: "push",
++      write: toWrite(key, local, local.baseRevision ?? 0, local.editedAt ?? now),
++    };
++  }
++  if (local === null || remote === null) return { action: "noop" };
++
++  if (composerDraftSyncBody(local) === composerDraftSyncBody(remote)) {
++    return local.baseRevision === remote.revision && !local.dirty
++      ? { action: "noop" }
++      : { action: "remember", draft: remote };
++  }
++
++  const localEmpty = local.deleted || local.prompt.trim().length === 0;
++
++  // Clean local state always follows the server revision.
++  if (!local.dirty) {
++    return { action: "apply", draft: remote };
++  }
++
++  // Fast-forward: client edited or cleared on top of the current server revision.
++  if (local.baseRevision === remote.revision) {
++    return {
++      action: "push",
++      write: toWrite(key, local, remote.revision, local.editedAt ?? now),
++    };
++  }
++
++  // Client never synced this thread before.
++  if (local.baseRevision === null) {
++    if (localEmpty) return { action: "apply", draft: remote };
++    if (remote.deleted) return { action: "apply", draft: remote };
++    if (local.editedAt !== null && local.editedAt <= remote.updatedAt) {
++      return { action: "apply", draft: remote };
++    }
++    return {
++      action: "push",
++      write: toWrite(key, local, remote.revision, local.editedAt ?? now),
++    };
++  }
++
++  // Server moved ahead of this client's base revision (concurrent edit, send, or clear).
++  if (local.baseRevision < remote.revision) {
++    if (remote.deleted) {
++      // A newer clear/send revision always beats a stale base revision regardless of clock skew.
++      return localEmpty ? { action: "remember", draft: remote } : { action: "apply", draft: remote };
++    }
++    if (local.editedAt !== null && local.editedAt > remote.updatedAt) {
++      return {
++        action: "push",
++        write: toWrite(key, local, remote.revision, local.editedAt),
++      };
++    }
++    return { action: "apply", draft: remote };
++  }
++
++  // Server state was reset to an older revision (local.baseRevision > remote.revision).
++  if (localEmpty) {
++    return { action: "remember", draft: remote };
++  }
++  return {
++    action: "push",
++    write: toWrite(key, local, remote.revision, local.editedAt ?? now),
++  };
++}
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index 173ed70643..93389224d9 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -67,6 +67,7 @@ export * from "./preview.ts";
+ export * from "./previewAutomation.ts";
+ export * from "./previewCapture.ts";
+ export * from "./usage.ts";
++export * from "./composerDraftSync.ts";
+ export * from "./scheduledTask.ts";
+ export * from "./milestones.ts";
+ export * from "./workflow.ts";
+diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
+index e6738a5a31..41e50eac10 100644
+--- a/packages/contracts/src/rpc.ts
++++ b/packages/contracts/src/rpc.ts
+@@ -466,6 +466,13 @@ import {
+   WorkflowRunsUpdate,
+   WorkflowRunsSubscribeInput,
+ } from "./workflow.ts";
++import {
++  ComposerDraftSyncError,
++  ComposerDraftSyncEvent,
++  ComposerDraftSyncPutInput,
++  ComposerDraftSyncPutResult,
++  ComposerDraftSyncSubscribeInput,
++} from "./composerDraftSync.ts";
+ import {
+   ScheduledTaskDeleteInput,
+   ScheduledTaskDeleteResult,
+@@ -689,6 +696,9 @@ export const WS_METHODS = {
+   workflowsSaveDefinition: "workflows.saveDefinition",
+   workflowsDeleteDefinition: "workflows.deleteDefinition",
+ 
++  composerDraftsSubscribe: "composerDrafts.subscribe",
++  composerDraftsPut: "composerDrafts.put",
++
+   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+   scheduledTasksUpsert: "scheduledTasks.upsert",
+   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
+@@ -2572,6 +2582,19 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
+   error: EnvironmentAuthorizationError,
+ });
+ 
++const WsComposerDraftsSubscribeRpc = Rpc.make(WS_METHODS.composerDraftsSubscribe, {
++  payload: ComposerDraftSyncSubscribeInput,
++  success: ComposerDraftSyncEvent,
++  error: Schema.Union([ComposerDraftSyncError, EnvironmentAuthorizationError]),
++  stream: true,
++});
++
++const WsComposerDraftsPutRpc = Rpc.make(WS_METHODS.composerDraftsPut, {
++  payload: ComposerDraftSyncPutInput,
++  success: ComposerDraftSyncPutResult,
++  error: Schema.Union([ComposerDraftSyncError, EnvironmentAuthorizationError]),
++});
++
+ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
+   payload: ScheduledTaskListInput,
+   success: ScheduledTaskListResult,
+@@ -2764,6 +2787,8 @@ export const WsRpcGroup = RpcGroup.make(
+   WsWorkflowsGetDefinitionRpc,
+   WsWorkflowsSaveDefinitionRpc,
+   WsWorkflowsDeleteDefinitionRpc,
++  WsComposerDraftsSubscribeRpc,
++  WsComposerDraftsPutRpc,
+   WsScheduledTasksSubscribeRpc,
+   WsScheduledTasksUpsertRpc,
+   WsScheduledTasksSetEnabledRpc,

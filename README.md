@@ -9,7 +9,7 @@ decisions.
 
 - `patches.json` is the list. Upstream PRs come first, each pinned to a head
   SHA with its saved diff in `patches/upstream/`. Own patches follow, each with
-  its Shell bug, its check and a `dropWhen` line, in `patches/own/`. At most 18
+  its Shell bug, its check and a `dropWhen` line, in `patches/own/`. At most 19
   own patches, bug fixes only. Morgan allowed these exceptions:
   - `1448-form-free-text-mic`, the mic button in the free-text answer of a
     question form, in Shell issue 1448.
@@ -34,6 +34,10 @@ decisions.
     `gemini-3.5-transcribe` with local Parakeet Ultra fallback, on 2026-11-26 in
     [t3code-patches issue 53](https://github.com/Mgdev-25/t3code-patches/issues/53)
     and [Shell issue 1743](https://github.com/Mgdev-25/shell/issues/1743).
+  - `80-composer-draft-sync`, syncing unsent composer draft text across
+    desktop, web, and mobile clients with server revision conflict handling and
+    atomic JSON persistence (without a database migration), on 2026-12-06 in
+    [t3code-patches issue 80](https://github.com/Mgdev-25/t3code-patches/issues/80#issuecomment-7453324099).
 - `.github/workflows/nightly.yml` runs with no model. Its cron asks for a run
   every 30 minutes, but GitHub drops most of these runs. So the Shell timer
   `patch-store-gate` on Morgan's PC also starts it for each new nightly with no
