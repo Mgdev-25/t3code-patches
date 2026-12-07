@@ -316,7 +316,7 @@ index 94b40e3609..025bb3f439 100644
      mocks.setDatabaseFailures(true, true);
      await expect(savePreferencesPatch({ baseFontSize: 19 })).resolves.toEqual({ baseFontSize: 19 });
 diff --git a/apps/mobile/src/persistence/mobile-preferences.ts b/apps/mobile/src/persistence/mobile-preferences.ts
-index c81b294c14..312f507ded 100644
+index a98c575759..18108df44a 100644
 --- a/apps/mobile/src/persistence/mobile-preferences.ts
 +++ b/apps/mobile/src/persistence/mobile-preferences.ts
 @@ -24,6 +24,7 @@ import {
@@ -335,24 +335,24 @@ index c81b294c14..312f507ded 100644
  
  export { PullRequestListControls, PullRequestSavedView };
  const isPullRequestSavedView = Schema.is(PullRequestSavedView);
-@@ -166,6 +168,7 @@ export interface Preferences {
-   readonly followUpBehavior?: FollowUpBehavior;
+@@ -168,6 +170,7 @@ export interface Preferences {
+   readonly streamingHapticsEnabled?: boolean;
    /** The client `language` setting: a locale code or "system". Unset means English. */
    readonly language?: string;
 +  readonly speechLanguage?: string;
    readonly microphones?: ReadonlyArray<MicrophoneEntry>;
    readonly projectGroupingEnabled?: boolean;
    readonly projectGroupingMode?: SidebarProjectGroupingMode;
-@@ -271,6 +274,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
-     composerEnterBehavior?: ComposerEnterBehavior;
+@@ -274,6 +277,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
      followUpBehavior?: FollowUpBehavior;
+     streamingHapticsEnabled?: boolean;
      language?: string;
 +    speechLanguage?: string;
      microphones?: ReadonlyArray<MicrophoneEntry>;
      projectGroupingEnabled?: boolean;
      projectGroupingMode?: SidebarProjectGroupingMode;
-@@ -418,6 +422,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
-     preferences.followUpBehavior = parsed.followUpBehavior;
+@@ -424,6 +428,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+     preferences.streamingHapticsEnabled = parsed.streamingHapticsEnabled;
    }
    if (typeof parsed.language === "string") preferences.language = parsed.language;
 +  if (isSpeechLanguage(parsed.speechLanguage)) {
