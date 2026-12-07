@@ -274,11 +274,11 @@ index 0000000000..94ba49513a
 +  harness.voice = { isBusy: false, ownerKey: null };
 +});
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.tsx b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-index 067e6ffad3..b9b0f97691 100644
+index 3969a19751..5a337e19cd 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-@@ -8,7 +8,7 @@ import { useNativePaste } from "../../lib/useNativePaste";
- import { convertPastedImagesToAttachments } from "../../lib/composerImages";
+@@ -11,7 +11,7 @@ import {
+ } from "../../lib/composerImages";
  import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
  import { useAtomValue } from "@effect/atom-react";
 -import { View, type TextInputInstance } from "react-native";
@@ -286,7 +286,7 @@ index 067e6ffad3..b9b0f97691 100644
  import { useEffect, useEffectEvent, useRef, useState } from "react";
  import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
  import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
-@@ -30,12 +30,23 @@ import {
+@@ -33,12 +33,23 @@ import {
    pickQuestionAttachments,
    startQuestionImagePreparation,
  } from "../../state/question-attachment-preparation";
@@ -310,7 +310,7 @@ index 067e6ffad3..b9b0f97691 100644
    value: string;
    onChangeText: (value: string) => void;
    onInputFocusChange?: ((focused: boolean) => void) | undefined;
-@@ -67,16 +78,75 @@ export function QuestionAttachments(props: {
+@@ -70,16 +81,75 @@ export function QuestionAttachments(props: {
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases keyboard ownership on unmount, since an unmounted native input never emits blur
    useEffect(() => () => releaseFocus(), []);
    // A controlled value makes Fabric rebuild the native text on every keystroke, which discards
@@ -389,7 +389,7 @@ index 067e6ffad3..b9b0f97691 100644
    }, [props.value]);
    const append = (
      key: string,
-@@ -189,29 +259,80 @@ export function QuestionAttachments(props: {
+@@ -192,29 +262,80 @@ export function QuestionAttachments(props: {
        />
        <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
        <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
@@ -815,10 +815,10 @@ index 0000000000..f7f8c39c6e
 +  screen.unmount();
 +});
 diff --git a/apps/mobile/vite.config.ts b/apps/mobile/vite.config.ts
-index 3459447385..ef0278db3c 100644
+index 3a579b822a..03c804b8c2 100644
 --- a/apps/mobile/vite.config.ts
 +++ b/apps/mobile/vite.config.ts
-@@ -37,6 +37,8 @@ const reactTests = [
+@@ -38,6 +38,8 @@ const reactTests = [
    "src/features/threads/ThreadMarkdownImage.test.tsx",
    "src/components/ui/FilePreviewSession.test.tsx",
    "src/features/threads/UsageLimitRecoveryCard.test.tsx",
