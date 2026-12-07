@@ -1,5 +1,5 @@
 diff --git a/docs/user/providers-muse.md b/docs/user/providers-muse.md
-index fd2734eb4d..3024df8f5f 100644
+index 2299fac699..666d1febe2 100644
 --- a/docs/user/providers-muse.md
 +++ b/docs/user/providers-muse.md
 @@ -7,7 +7,7 @@ Run [Muse Code](https://dev.meta.ai/docs/muse-code) on your T3 Code server. Muse
@@ -16,7 +16,7 @@ index fd2734eb4d..3024df8f5f 100644
  
  - **Models**: Reported by Muse on the host (refresh provider status after config changes). If a listed model fails with an access error, pick another or add an allowed ID under **Custom models**.
 +- **Usage limits**: **Usage → Limits** checks your Meta subscription's session and weekly windows when provider status refreshes on Muse 1.4.13+ (`muse usage --json`) and updates them on replies. Failed refreshes keep the last reported limits. Connections reporting the same email count once; label-only connections count separately; API keys report no subscription limits.
- - **Permission modes**: Supports **Supervised** and **Full access** only (**Auto** and **Auto-accept edits** are unavailable).
+ - **Permission modes**: **Supervised** asks before commands and edits; **Auto** uses Muse's own reviewer; **Full access** runs without approval prompts. **Auto-accept edits** is unavailable.
  - **Skills**: Muse loads its own skills (`muse skills` on the host); they do not appear in the composer's `$` menu.
  - **Forks & rewind**: Forking starts a new session with copied conversation context; conversation rewind is not supported.
 diff --git a/docs/user/usage.md b/docs/user/usage.md
@@ -293,7 +293,7 @@ index 736b021cc9..a641887b69 100644
    }
    const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
 diff --git a/packages/provider-muse/src/server/adapter.test.ts b/packages/provider-muse/src/server/adapter.test.ts
-index 360b58f3e4..c958ccf05d 100644
+index 1bbd3995af..45a795ed09 100644
 --- a/packages/provider-muse/src/server/adapter.test.ts
 +++ b/packages/provider-muse/src/server/adapter.test.ts
 @@ -40,7 +40,6 @@ import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
@@ -342,7 +342,7 @@ index 360b58f3e4..c958ccf05d 100644
  const SUBSCRIPTION_USAGE = {
    window: { usedPercent: 0, windowDurationMins: 300, resetsAtMs: 1791465557000 },
    weekly: { usedPercent: 5, resetsAtMs: 1791763200000 },
-@@ -548,7 +554,7 @@ describe("MuseAdapterV2", () => {
+@@ -549,7 +555,7 @@ describe("MuseAdapterV2", () => {
    it.effect("stops at a Meta usage limit until every exhausted window resets", () =>
      Effect.gen(function* () {
        const fake = yield* makeFakeMuse();
@@ -351,7 +351,7 @@ index 360b58f3e4..c958ccf05d 100644
        const harness = yield* makeHarness(
          fake,
          INSTANCE_ID,
-@@ -556,7 +562,7 @@ describe("MuseAdapterV2", () => {
+@@ -557,7 +563,7 @@ describe("MuseAdapterV2", () => {
          undefined,
          undefined,
          runtimePolicy,
@@ -360,7 +360,7 @@ index 360b58f3e4..c958ccf05d 100644
        );
        yield* fake.emitHostWide("usage/changed", {
          ...SUBSCRIPTION_USAGE,
-@@ -575,8 +581,8 @@ describe("MuseAdapterV2", () => {
+@@ -576,8 +582,8 @@ describe("MuseAdapterV2", () => {
        assert.strictEqual(terminal.failure?.class, "usage_limit");
        assert.strictEqual(terminal.failure?.resetAt, "2026-10-08T13:19:17.000Z");
        assert.deepStrictEqual(
@@ -371,7 +371,7 @@ index 360b58f3e4..c958ccf05d 100644
        );
        assert.isTrue(
          harness.allEvents.some(
-@@ -619,6 +625,42 @@ describe("MuseAdapterV2", () => {
+@@ -620,6 +626,42 @@ describe("MuseAdapterV2", () => {
      }).pipe(Effect.scoped, Effect.provide(testLayer)),
    );
  
@@ -415,7 +415,7 @@ index 360b58f3e4..c958ccf05d 100644
      Effect.gen(function* () {
        const fake = yield* makeFakeMuse();
 diff --git a/packages/provider-muse/src/server/adapter.ts b/packages/provider-muse/src/server/adapter.ts
-index 0e10c715e4..b9e62b2ef5 100644
+index 1923428a7f..13795ad953 100644
 --- a/packages/provider-muse/src/server/adapter.ts
 +++ b/packages/provider-muse/src/server/adapter.ts
 @@ -64,11 +64,7 @@ import {
@@ -908,7 +908,7 @@ index 87c9c922ef..f4232ce71b 100644
  export const MuseRetryScheduled = Schema.Struct({
    turnId: NonEmptyString,
 diff --git a/packages/provider-muse/src/server/sdk.ts b/packages/provider-muse/src/server/sdk.ts
-index e85968848c..6f97068d55 100644
+index d888775e9d..974e924a11 100644
 --- a/packages/provider-muse/src/server/sdk.ts
 +++ b/packages/provider-muse/src/server/sdk.ts
 @@ -58,6 +58,8 @@ export interface MuseSdkHostOptions {
@@ -920,7 +920,7 @@ index e85968848c..6f97068d55 100644
    readonly signal?: AbortSignal;
    readonly startupTimeoutMs?: number;
    readonly onProcessExit?: (exit: ProcessExit) => void;
-@@ -157,10 +159,14 @@ export function museServeArgs(
+@@ -158,10 +160,14 @@ export function museServeArgs(
    return args;
  }
  
@@ -937,7 +937,7 @@ index e85968848c..6f97068d55 100644
    };
  }
  
-@@ -201,7 +207,7 @@ export async function createMuseSdkHost(
+@@ -202,7 +208,7 @@ export async function createMuseSdkHost(
    timer.unref();
    try {
      const host = await Promise.race([
@@ -1138,7 +1138,7 @@ index cfe5dd55f2..500f65e496 100644
 +  );
  });
 diff --git a/packages/provider-muse/src/server/status.ts b/packages/provider-muse/src/server/status.ts
-index 344ae1d1a6..ed26762cce 100644
+index 318e78c332..542eb1c60f 100644
 --- a/packages/provider-muse/src/server/status.ts
 +++ b/packages/provider-muse/src/server/status.ts
 @@ -1,5 +1,5 @@
