@@ -98,10 +98,10 @@ diff --git a/apps/server/src/provider/antigravityUsageLimits.ts b/apps/server/sr
 index 31d0f688..7a7237f4 100644
 --- a/apps/server/src/provider/antigravityUsageLimits.ts
 +++ b/apps/server/src/provider/antigravityUsageLimits.ts
-@@ -6,8 +6,10 @@ import type {
- import * as HostProcess from "@t3tools/shared/HostProcess";
+@@ -8,8 +8,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
  import { compareSemverVersions } from "@t3tools/shared/semver";
  import { resolveSpawnCommand } from "@t3tools/shared/shell";
+ import { sortUsageWindows } from "@t3tools/shared/usageLimits";
 +import * as Digest from "effect/crypto/Digest";
  import * as DateTime from "effect/DateTime";
  import * as Effect from "effect/Effect";

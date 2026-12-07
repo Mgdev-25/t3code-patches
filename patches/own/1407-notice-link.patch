@@ -22,10 +22,11 @@ diff --git a/apps/mobile/app.config.ts b/apps/mobile/app.config.ts
 index 97fe5cf977..74af45cfa5 100644
 --- a/apps/mobile/app.config.ts
 +++ b/apps/mobile/app.config.ts
-@@ -460,6 +460,7 @@ const config: ExpoConfig = {
+@@ -473,7 +473,8 @@ const config: ExpoConfig = {
      // MainActivity mods run in reverse order; extend the tablet-orientation override.
      "./plugins/withAndroidWindowDisplayMetrics.cjs",
      "./plugins/withAndroidTabletOrientation.cjs",
+     "./plugins/withAndroidFreshLaunchIntent.cjs",
 +    "./plugins/withAndroidNewIntentLink.cjs",
      ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
    ],

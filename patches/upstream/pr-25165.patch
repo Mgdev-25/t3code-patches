@@ -499,7 +499,7 @@ index 0e10c715e4..b9e62b2ef5 100644
 +          : 0;
          const mcpSession = yield* mcpSessions.read(input.threadId);
          const environment = McpProviderSession.withAgentDeviceEnvironment(
-           options.environment,
+           {
 diff --git a/packages/provider-muse/src/server/driver.ts b/packages/provider-muse/src/server/driver.ts
 index 79b82f7fc7..7340ad0d78 100644
 --- a/packages/provider-muse/src/server/driver.ts
