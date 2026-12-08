@@ -409,7 +409,7 @@ index 920cc09a..cf4dcf53 100644
          (dismissal) =>
            dismissal.environmentId === target.environmentId &&
 diff --git a/packages/client-runtime/src/state/threadShell.test.ts b/packages/client-runtime/src/state/threadShell.test.ts
-index 6e73692d..c53b6e74 100644
+index 31a94fc1..25a3607c 100644
 --- a/packages/client-runtime/src/state/threadShell.test.ts
 +++ b/packages/client-runtime/src/state/threadShell.test.ts
 @@ -21,7 +21,11 @@ import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
@@ -425,7 +425,7 @@ index 6e73692d..c53b6e74 100644
  
  const environmentId = EnvironmentId.make("environment-v2");
  const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
-@@ -978,3 +982,97 @@ describe("runningSubagentCount", () => {
+@@ -1005,3 +1009,97 @@ describe("runningSubagentCount", () => {
      registry.dispose();
    });
  });
@@ -524,7 +524,7 @@ index 6e73692d..c53b6e74 100644
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
-index 0a5e8b26..4ad48765 100644
+index d9b99a12..79703958 100644
 --- a/packages/client-runtime/src/state/threadShell.ts
 +++ b/packages/client-runtime/src/state/threadShell.ts
 @@ -13,7 +13,10 @@ import {
@@ -580,8 +580,8 @@ index 0a5e8b26..4ad48765 100644
  // An async question outlives the subagent's run, but once that run ends the
  // parent is no longer waiting on the answer, so it stops counting as input.
  // The activity run stays set when a follow-up is queued behind a blocked run;
-@@ -409,6 +446,26 @@ export function createEnvironmentThreadShellAtoms(input: {
-     ).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
+@@ -420,6 +457,26 @@ export function createEnvironmentThreadShellAtoms(input: {
+     }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
    );
  
 +  // Environments with at least one active or queued T3 thread, keeping the same Set reference
@@ -607,7 +607,7 @@ index 0a5e8b26..4ad48765 100644
    // Parents with a task at work on another connected environment.
    let previousRemoteWork: ReadonlySet<string> = new Set();
    const remoteWorkAtom = Atom.make((get) => {
-@@ -989,6 +1046,7 @@ export function createEnvironmentThreadShellAtoms(input: {
+@@ -1000,6 +1057,7 @@ export function createEnvironmentThreadShellAtoms(input: {
  
    return {
      environmentThreadsAtom,
