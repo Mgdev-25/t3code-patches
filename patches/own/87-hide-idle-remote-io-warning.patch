@@ -1,5 +1,5 @@
 diff --git a/apps/mobile-nitro/src/features/home/HostPressurePill.tsx b/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
-index a78a350988..218e74286b 100644
+index 5b76cead..904d26c4 100644
 --- a/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
 +++ b/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
 @@ -5,6 +5,7 @@ import {
@@ -47,7 +47,7 @@ index a78a350988..218e74286b 100644
          strained.push({
            environmentId,
 diff --git a/apps/mobile/src/features/home/HostPressurePill.tsx b/apps/mobile/src/features/home/HostPressurePill.tsx
-index c004e49e51..5c7d42d575 100644
+index c004e49e..5c7d42d5 100644
 --- a/apps/mobile/src/features/home/HostPressurePill.tsx
 +++ b/apps/mobile/src/features/home/HostPressurePill.tsx
 @@ -4,6 +4,7 @@ import {
@@ -104,7 +104,7 @@ index c004e49e51..5c7d42d575 100644
              ? [
                  {
 diff --git a/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx b/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx
-index d8e8fdf1e7..3d4c5b3502 100644
+index d8e8fdf1..3d4c5b35 100644
 --- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx
 +++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx
 @@ -5,17 +5,26 @@ import "~/index.css";
@@ -227,7 +227,7 @@ index d8e8fdf1e7..3d4c5b3502 100644
 +  );
  });
 diff --git a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
-index 3addeda463..372fd2a4b6 100644
+index 3addeda4..372fd2a4 100644
 --- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
 +++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
 @@ -5,6 +5,7 @@ import {
@@ -282,7 +282,7 @@ index 3addeda463..372fd2a4b6 100644
        ? [{ environmentId, label: config.environment.label, pressure, kinds }]
        : [];
 diff --git a/packages/client-runtime/src/hostPressureDismissals.test.ts b/packages/client-runtime/src/hostPressureDismissals.test.ts
-index 34f9d08233..69665506eb 100644
+index 34f9d082..69665506 100644
 --- a/packages/client-runtime/src/hostPressureDismissals.test.ts
 +++ b/packages/client-runtime/src/hostPressureDismissals.test.ts
 @@ -6,7 +6,11 @@ import {
@@ -370,7 +370,7 @@ index 34f9d08233..69665506eb 100644
 +  });
  });
 diff --git a/packages/client-runtime/src/hostPressureDismissals.ts b/packages/client-runtime/src/hostPressureDismissals.ts
-index 920cc09a3d..cf4dcf53e1 100644
+index 920cc09a..cf4dcf53 100644
 --- a/packages/client-runtime/src/hostPressureDismissals.ts
 +++ b/packages/client-runtime/src/hostPressureDismissals.ts
 @@ -25,6 +25,15 @@ export type HostPressureHide = "untilClear" | "hour" | "tomorrow";
@@ -409,13 +409,13 @@ index 920cc09a3d..cf4dcf53e1 100644
          (dismissal) =>
            dismissal.environmentId === target.environmentId &&
 diff --git a/packages/client-runtime/src/state/threadShell.test.ts b/packages/client-runtime/src/state/threadShell.test.ts
-index 5ee341766c..36a67c233b 100644
+index 6e73692d..c53b6e74 100644
 --- a/packages/client-runtime/src/state/threadShell.test.ts
 +++ b/packages/client-runtime/src/state/threadShell.test.ts
-@@ -19,7 +19,11 @@ import { presentThreadShell } from "./models.ts";
- import { applyShellStreamEvent } from "./shellReducer.ts";
+@@ -21,7 +21,11 @@ import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
  import { isThreadWorking } from "./threadInbox.ts";
  import { filterVisibleThreadListThreads } from "./threadList.ts";
+ import { resolveThreadListStatus } from "./threadStatus.ts";
 -import { childThreadInputsTitle, createEnvironmentThreadShellAtoms } from "./threadShell.ts";
 +import {
 +  childThreadInputsTitle,
@@ -425,7 +425,7 @@ index 5ee341766c..36a67c233b 100644
  
  const environmentId = EnvironmentId.make("environment-v2");
  const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
-@@ -869,3 +873,97 @@ describe("runningSubagentCount", () => {
+@@ -978,3 +982,97 @@ describe("runningSubagentCount", () => {
      registry.dispose();
    });
  });
@@ -524,15 +524,22 @@ index 5ee341766c..36a67c233b 100644
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
-index ab3e3da8d5..b83aab96db 100644
+index 0a5e8b26..4ad48765 100644
 --- a/packages/client-runtime/src/state/threadShell.ts
 +++ b/packages/client-runtime/src/state/threadShell.ts
-@@ -1,3 +1,4 @@
-+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
- import { mFallback, msg, select, part } from "gt-i18n";
- import type { M } from "gt-i18n";
- import type {
-@@ -44,6 +45,40 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
+@@ -13,7 +13,10 @@ import {
+   isProviderNativeSubagentThread,
+   type OrchestrationV2ThreadShell,
+ } from "@t3tools/contracts";
+-import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
++import {
++  backgroundWorkHoldsCompletion,
++  backgroundWorkNeedsUserAction,
++} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+ import { Atom } from "effect/reactivity";
+ import { sameData } from "./sameData.ts";
+ 
+@@ -45,6 +48,40 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
    ReadonlyArray<ScopedThreadRef>
  > = new Map();
  
@@ -573,7 +580,7 @@ index ab3e3da8d5..b83aab96db 100644
  // An async question outlives the subagent's run, but once that run ends the
  // parent is no longer waiting on the answer, so it stops counting as input.
  // The activity run stays set when a follow-up is queued behind a blocked run;
-@@ -401,6 +436,26 @@ export function createEnvironmentThreadShellAtoms(input: {
+@@ -409,6 +446,26 @@ export function createEnvironmentThreadShellAtoms(input: {
      ).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
    );
  
@@ -600,7 +607,7 @@ index ab3e3da8d5..b83aab96db 100644
    // Parents with a task at work on another connected environment.
    let previousRemoteWork: ReadonlySet<string> = new Set();
    const remoteWorkAtom = Atom.make((get) => {
-@@ -981,6 +1036,7 @@ export function createEnvironmentThreadShellAtoms(input: {
+@@ -989,6 +1046,7 @@ export function createEnvironmentThreadShellAtoms(input: {
  
    return {
      environmentThreadsAtom,
