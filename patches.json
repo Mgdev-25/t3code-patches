@@ -10,12 +10,12 @@
       "summary": "Shows Muse Code subscription usage in Usage and Limits."
     },
     {
-      "pr": 39799,
-      "head": "da4e902702f1b6e874440b7dcc0cf812518e2354",
+      "pr": 45318,
+      "head": "e58d21081b040c855b33a42a7dcc82b52e4c3717",
       "bug": 1578,
-      "file": "patches/upstream/pr-39799.patch",
+      "file": "patches/upstream/pr-45318.patch",
       "title": "Antigravity message queue",
-      "summary": "Queues messages sent while an Antigravity question waits instead of breaking the turn."
+      "summary": "Queues messages sent while an Antigravity question waits and cancels orphaned prompts instead of breaking the turn."
     },
     {
       "pr": 49346,

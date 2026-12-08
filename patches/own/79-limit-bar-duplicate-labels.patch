@@ -1,5 +1,5 @@
 diff --git a/apps/mobile-nitro/src/features/usage/UsageLimits.tsx b/apps/mobile-nitro/src/features/usage/UsageLimits.tsx
-index a3410b5507..8b46db2017 100644
+index 9ededc27201..14a2dc06164 100644
 --- a/apps/mobile-nitro/src/features/usage/UsageLimits.tsx
 +++ b/apps/mobile-nitro/src/features/usage/UsageLimits.tsx
 @@ -8,6 +8,7 @@ import {
@@ -39,8 +39,8 @@ index a3410b5507..8b46db2017 100644
    const theme = useTheme();
    const m = useMessages();
    const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
-@@ -289,7 +299,7 @@ function PoolWindowCard(props: {
-                 numberOfLines={1}
+@@ -290,7 +300,7 @@ function PoolWindowCard(props: {
+                 iosRenderer="label"
                  layout={{ flex: 1 }}
                >
 -                {accountName(account, m)}
@@ -49,7 +49,7 @@ index a3410b5507..8b46db2017 100644
                <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
                  {`${remainingPercent(window)}%`}
 diff --git a/apps/mobile/src/features/usage/UsageLimitsPooled.tsx b/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
-index 06c9c42e98..7493d8cc2c 100644
+index 06c9c42e988..7493d8cc2c4 100644
 --- a/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
 +++ b/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
 @@ -8,6 +8,7 @@ import {
@@ -179,7 +179,7 @@ index 06c9c42e98..7493d8cc2c 100644
        </View>
      );
 diff --git a/apps/web/src/components/usage/UsageLimitsPooled.tsx b/apps/web/src/components/usage/UsageLimitsPooled.tsx
-index 7d1447433e..6f39c55b8a 100644
+index 7d1447433e3..6f39c55b8a5 100644
 --- a/apps/web/src/components/usage/UsageLimitsPooled.tsx
 +++ b/apps/web/src/components/usage/UsageLimitsPooled.tsx
 @@ -4,6 +4,7 @@ import {
@@ -373,10 +373,10 @@ index 7d1447433e..6f39c55b8a 100644
      </div>
    );
 diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
-index f927f90205..135cec990b 100644
+index 9dc369898e7..afb3965187b 100644
 --- a/packages/shared/src/usageLimits.test.ts
 +++ b/packages/shared/src/usageLimits.test.ts
-@@ -17,6 +17,7 @@ import {
+@@ -18,6 +18,7 @@ import {
    collectLimitPools,
    elapsedShare,
    exhaustedUsageWindow,
@@ -384,7 +384,7 @@ index f927f90205..135cec990b 100644
    paceOf,
    paceRemainingPercent,
    resolveNewThreadModelSelection,
-@@ -1070,4 +1071,265 @@ describe("sameUsageLimitCommandCoverage", () => {
+@@ -1224,4 +1225,265 @@ describe("sameUsageLimitCommandCoverage", () => {
      expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
      expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
    });
@@ -651,10 +651,10 @@ index f927f90205..135cec990b 100644
 +  });
  });
 diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
-index 79473f6771..d521457a0c 100644
+index 3bf6c63bc9f..a4de6cc3517 100644
 --- a/packages/shared/src/usageLimits.ts
 +++ b/packages/shared/src/usageLimits.ts
-@@ -608,6 +608,93 @@ function accountSortName(account: LimitAccount): string {
+@@ -682,6 +682,93 @@ function accountSortName(account: LimitAccount): string {
    return (account.displayName ?? account.email ?? account.key).toLowerCase();
  }
  
