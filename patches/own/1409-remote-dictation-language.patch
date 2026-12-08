@@ -115,19 +115,6 @@ index c4581bf678..0518a0622b 100644
          {!grant && transcriber === null ? (
            <Text className="px-2 text-sm text-foreground-muted">{m(UNAVAILABLE_EXPLANATION)}</Text>
          ) : null}
-diff --git a/apps/mobile/src/features/settings/VoiceModelSection.tsx b/apps/mobile/src/features/settings/VoiceModelSection.tsx
-index 470559aabf..4050a19f1b 100644
---- a/apps/mobile/src/features/settings/VoiceModelSection.tsx
-+++ b/apps/mobile/src/features/settings/VoiceModelSection.tsx
-@@ -120,7 +120,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
- export type VoiceModels = ReturnType<typeof useVoiceModels>;
- 
- const languageNames = new Map<string, Intl.DisplayNames>();
--function languageLabel(code: string, locale: string) {
-+export function languageLabel(code: string, locale: string) {
-   if (typeof Intl.DisplayNames !== "function") return code.toUpperCase();
-   let names = languageNames.get(locale);
-   if (!names)
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.test.ts b/apps/mobile/src/features/voice-input/voiceDestination.test.ts
 index f755ba8df1..6fa57172e4 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.test.ts

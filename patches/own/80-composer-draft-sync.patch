@@ -1,5 +1,5 @@
 diff --git a/apps/mobile-nitro/src/App.tsx b/apps/mobile-nitro/src/App.tsx
-index 732bbc2d9d..d4f908655c 100644
+index 5c60ea064d..3f8256ab90 100644
 --- a/apps/mobile-nitro/src/App.tsx
 +++ b/apps/mobile-nitro/src/App.tsx
 @@ -43,6 +43,7 @@ import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
@@ -7,7 +7,7 @@ index 732bbc2d9d..d4f908655c 100644
  import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
  import { beginNewChat } from "./state/newChat.ts";
 +import { installComposerDraftSync } from "./state/composerDraftSync.ts";
- import { loadPreferences, preferencesAtom } from "./state/preferences.ts";
+ import { loadPreferences, preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
  import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
  import { appAtomRegistry } from "./state/registry.ts";
 @@ -153,10 +154,12 @@ export function App() {
@@ -1034,10 +1034,10 @@ index 67dcb6fb8d..22ac0b9862 100644
    layerThreadWorkspaceServiceProvided,
    layerSecretRequestsProvided,
 diff --git a/apps/server/src/ws.test.ts b/apps/server/src/ws.test.ts
-index d69aab1520..d37bfc7b34 100644
+index 6b014c89ba..188bc43d73 100644
 --- a/apps/server/src/ws.test.ts
 +++ b/apps/server/src/ws.test.ts
-@@ -177,6 +177,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
+@@ -178,6 +178,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
  import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
  import * as ReviewService from "./review/ReviewService.ts";
  import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
@@ -1045,7 +1045,7 @@ index d69aab1520..d37bfc7b34 100644
  import * as Workflows from "./workflows/Workflows.ts";
  import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
  import * as SecretRequests from "./secrets/SecretRequests.ts";
-@@ -1672,6 +1673,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
+@@ -1673,6 +1674,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
    Layer.mock(ResourceTelemetry.ResourceTelemetry)({}),
    Layer.mock(ReviewService.ReviewService)({}),
    Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
@@ -1054,7 +1054,7 @@ index d69aab1520..d37bfc7b34 100644
    Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
    Layer.mock(SecretRequests.SecretRequests)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index fe7c394efa..cf5d12bd77 100644
+index d740f286bd..dcb4bf2a47 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -161,6 +161,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
@@ -1065,7 +1065,7 @@ index fe7c394efa..cf5d12bd77 100644
  import * as Workflows from "./workflows/Workflows.ts";
  import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
  import * as SecretRequests from "./secrets/SecretRequests.ts";
-@@ -2042,6 +2043,7 @@ export const layerWsRpc = (
+@@ -2060,6 +2061,7 @@ export const layerWsRpc = (
        const threadViewers = yield* ThreadViewers.ThreadViewers;
        const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
        const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
@@ -1073,7 +1073,7 @@ index fe7c394efa..cf5d12bd77 100644
        const workflows = yield* Workflows.Workflows;
        const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
        // The service's messages are built from its own attributes, so they are safe to send.
-@@ -3153,6 +3155,8 @@ export const layerWsRpc = (
+@@ -3177,6 +3179,8 @@ export const layerWsRpc = (
          [WS_METHODS.workflowsSaveDefinition]: (input) =>
            workflowDefinitions.save(input.name, input.source),
          [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
