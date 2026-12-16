@@ -70,11 +70,10 @@ decisions.
 [Upstream #55295](https://github.com/pingdotgg/t3code/pull/55295) defers a
 steer when a question is already open. If a question arrives during dispatch,
 the agent can still reject the steer and leave the earlier prompt open.
-[Closed PR #45318](https://github.com/pingdotgg/t3code/pull/45318) stays
-pinned for that case pending Morgan's decision. The store reports
-`needsRepair` while the closed pin remains. To check both orderings, run
-`vp test run src/orchestration-v2/Adapters/AntigravityAdapter.test.ts` in
-`apps/server`. Drop the remaining diff when both regression tests pass without the adapter change.
+Own patch 1578 retains the cleanup from
+[closed PR #45318](https://github.com/pingdotgg/t3code/pull/45318) for that
+race. The two phone dictation fixes now share a single patch under Shell
+issue 1409, keeping the total at 21 own patches.
 
 The store retired [#49346](https://github.com/pingdotgg/t3code/pull/49346)
 after [#53053](https://github.com/pingdotgg/t3code/pull/53053) and
