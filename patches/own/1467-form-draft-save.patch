@@ -1,8 +1,8 @@
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.tsx b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-index c3d59c7cae..adaa72ca16 100644
+index edd15930d8..f5713888a8 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-@@ -83,6 +83,8 @@ export function QuestionAttachments(props: {
+@@ -86,6 +86,8 @@ export function QuestionAttachments(props: {
    const inputRef = useRef<TextInputInstance>(null);
    const [input, setInput] = useState(() => ({ text: props.value, version: 0 }));
    const nativeText = useRef(props.value);
@@ -11,7 +11,7 @@ index c3d59c7cae..adaa72ca16 100644
    const [selection, setSelection] = useState<ComposerEditorSelection>(() => ({
      start: props.value.length,
      end: props.value.length,
-@@ -109,6 +111,7 @@ export function QuestionAttachments(props: {
+@@ -112,6 +114,7 @@ export function QuestionAttachments(props: {
          focusedRef.current = false;
          onInputFocusChange?.(false);
        }
@@ -19,7 +19,7 @@ index c3d59c7cae..adaa72ca16 100644
        nativeText.current = text;
        setInput((current) => ({ text, version: current.version + 1 }));
        props.onChangeText(text);
-@@ -148,6 +151,13 @@ export function QuestionAttachments(props: {
+@@ -151,6 +154,13 @@ export function QuestionAttachments(props: {
      inputRef.current?.clear();
      setSelection({ start: 0, end: 0 });
    }, [props.value]);
@@ -33,7 +33,7 @@ index c3d59c7cae..adaa72ca16 100644
    const append = (
      key: string,
      attachments: Parameters<typeof appendComposerDraftAttachments>[1],
-@@ -275,6 +285,7 @@ export function QuestionAttachments(props: {
+@@ -277,6 +287,7 @@ export function QuestionAttachments(props: {
                submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
                editable={!props.disabled && !voice.freezesEditor}
                onChangeText={(text) => {
@@ -42,10 +42,10 @@ index c3d59c7cae..adaa72ca16 100644
                  props.onChangeText(text);
                }}
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
-index f7f8c39c6e..b8455f17c6 100644
+index d0059fc76e..4e313f8d75 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
-@@ -165,7 +165,7 @@ vi.mock("../voice-input/useVoiceInputController", () => ({
+@@ -158,7 +158,7 @@ vi.mock("../voice-input/useVoiceInputController", () => ({
  
  import { QuestionAttachments } from "./QuestionAttachments";
  
@@ -54,7 +54,7 @@ index f7f8c39c6e..b8455f17c6 100644
    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
    harness.voice = null;
    harness.started = 0;
-@@ -180,25 +180,28 @@ function setup(options?: { readonly hidden?: boolean }) {
+@@ -172,25 +172,28 @@ function setup(options?: { readonly hidden?: boolean }) {
      question: "Type your answer",
      options: [],
      multiSelect: false,
@@ -97,7 +97,7 @@ index f7f8c39c6e..b8455f17c6 100644
    const input = () => container.querySelector("input")!;
    return {
      changes,
-@@ -206,6 +209,7 @@ function setup(options?: { readonly hidden?: boolean }) {
+@@ -198,6 +201,7 @@ function setup(options?: { readonly hidden?: boolean }) {
      focus,
      input,
      voice: () => harness.voice!,
@@ -105,7 +105,7 @@ index f7f8c39c6e..b8455f17c6 100644
      pressMic: () => {
        const mic = [...container.querySelectorAll("button")].find(
          (button) => button.textContent === "Start voice input",
-@@ -313,3 +317,34 @@ it("blurs the focused input and dismisses the keyboard before starting dictation
+@@ -304,3 +308,34 @@ it("blurs the focused input and dismisses the keyboard before starting dictation
  
    screen.unmount();
  });
@@ -141,10 +141,10 @@ index f7f8c39c6e..b8455f17c6 100644
 +  screen.unmount();
 +});
 diff --git a/apps/mobile/src/state/use-selected-thread-requests.ts b/apps/mobile/src/state/use-selected-thread-requests.ts
-index 2df48db073..d4e4ff145d 100644
+index aba06623d0..c5b08f2a26 100644
 --- a/apps/mobile/src/state/use-selected-thread-requests.ts
 +++ b/apps/mobile/src/state/use-selected-thread-requests.ts
-@@ -41,7 +41,6 @@ import {
+@@ -43,7 +43,6 @@ import {
    userInputDraftKey,
  } from "@t3tools/client-runtime/state/thread-requests";
  import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
@@ -152,7 +152,7 @@ index 2df48db073..d4e4ff145d 100644
  
  import { environmentThreadDetails, threadEnvironment } from "./threads";
  import {
-@@ -55,12 +54,15 @@ import { useSelectedThreadPendingRequests } from "./use-thread-detail";
+@@ -57,12 +56,15 @@ import { useSelectedThreadPendingRequests } from "./use-thread-detail";
  import { useThreadSelection } from "./use-thread-selection";
  import { useAtomCommand } from "./use-atom-command";
  import { readEnvironmentScope } from "./session";
@@ -171,7 +171,7 @@ index 2df48db073..d4e4ff145d 100644
  
  // Writes start from the suggested answer the user was looking at.
  function seededDraft(
-@@ -76,7 +78,7 @@ function setUserInputDraftOption(
+@@ -78,7 +80,7 @@ function setUserInputDraftOption(
    value: string,
  ): void {
    const current = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
@@ -180,7 +180,7 @@ index 2df48db073..d4e4ff145d 100644
      ...current,
      [requestKey]: {
        ...current[requestKey],
-@@ -95,7 +97,7 @@ function setUserInputDraftCustomAnswer(
+@@ -97,7 +99,7 @@ function setUserInputDraftCustomAnswer(
    customAnswer: string,
  ): void {
    const current = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
@@ -189,7 +189,7 @@ index 2df48db073..d4e4ff145d 100644
      ...current,
      [requestKey]: {
        ...current[requestKey],
-@@ -122,7 +124,7 @@ function pruneResolvedRequestDrafts(
+@@ -124,7 +126,7 @@ function pruneResolvedRequestDrafts(
      threadId,
      pendingRequestIds,
    );

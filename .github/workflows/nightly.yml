@@ -419,7 +419,7 @@ jobs:
 
       # Metro strips types and checks none, so a patch that applies but no longer compiles shows here.
       - name: Typecheck the phone app
-        run: pnpm --filter @t3tools/mobile typecheck
+        run: pnpm --filter @t3tools/mobile exec effect-tsgo tsrs --noEmit
 
       - uses: actions/setup-java@v4
         with:

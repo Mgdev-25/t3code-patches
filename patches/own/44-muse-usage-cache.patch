@@ -1,8 +1,8 @@
 diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
-index 30318456..9826626a 100644
+index e4921e4d7d..9e709d2fe0 100644
 --- a/packages/provider-core/src/server/managedProvider.ts
 +++ b/packages/provider-core/src/server/managedProvider.ts
-@@ -32,6 +32,7 @@ interface ProviderSnapshotState {
+@@ -33,6 +33,7 @@ interface ProviderSnapshotState {
    readonly enrichmentGeneration: number;
    // null preserves an explicitly cleared plan across probes and enrichment.
    readonly usageAuthLabel: string | null | undefined;
@@ -10,7 +10,7 @@ index 30318456..9826626a 100644
    readonly checked: boolean;
    // False while an explicit refresh holds publication for its one-shot enrichment.
    readonly published: boolean;
-@@ -146,6 +147,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -147,6 +148,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
      snapshot: initialSnapshot,
      enrichmentGeneration: 0,
      usageAuthLabel: undefined,
@@ -18,7 +18,7 @@ index 30318456..9826626a 100644
      checked: false,
      published: true,
    });
-@@ -351,9 +353,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -352,9 +354,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
            // Some account logins identify the account by display label instead of email.
            const identity = (auth: ServerProvider["auth"]) =>
              auth.email?.toLowerCase() ?? (auth.type === "accountLogin" ? auth.label : undefined);
@@ -42,7 +42,7 @@ index 30318456..9826626a 100644
              (probedSnapshot.auth.workspaceId !== undefined &&
                probedSnapshot.auth.workspaceId !== previous.workspaceId);
            const usageLimits = switchedAccount
-@@ -375,6 +389,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -376,6 +390,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
              usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
                ? state.usageAuthLabel
                : undefined;
@@ -53,7 +53,7 @@ index 30318456..9826626a 100644
            const labeledProbe =
              usageAuthLabel === undefined
                ? probedSnapshot
-@@ -397,6 +415,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -398,6 +416,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                snapshot: next,
                enrichmentGeneration: nextGeneration,
                usageAuthLabel,
@@ -62,7 +62,7 @@ index 30318456..9826626a 100644
                published: !deferPublish,
              },
 diff --git a/packages/provider-muse/src/server/driver.ts b/packages/provider-muse/src/server/driver.ts
-index f3d2423f..9cb3fa74 100644
+index 351e906684..43da8cdcdb 100644
 --- a/packages/provider-muse/src/server/driver.ts
 +++ b/packages/provider-muse/src/server/driver.ts
 @@ -34,7 +34,8 @@ import {
@@ -131,7 +131,7 @@ index f3d2423f..9cb3fa74 100644
        continuationRequests,
 diff --git a/packages/provider-muse/src/server/usageCache.test.ts b/packages/provider-muse/src/server/usageCache.test.ts
 new file mode 100644
-index 00000000..83e66302
+index 0000000000..83e66302ea
 --- /dev/null
 +++ b/packages/provider-muse/src/server/usageCache.test.ts
 @@ -0,0 +1,161 @@
@@ -298,7 +298,7 @@ index 00000000..83e66302
 +});
 diff --git a/packages/provider-muse/src/server/usageCache.ts b/packages/provider-muse/src/server/usageCache.ts
 new file mode 100644
-index 00000000..eba66676
+index 0000000000..eba666766e
 --- /dev/null
 +++ b/packages/provider-muse/src/server/usageCache.ts
 @@ -0,0 +1,143 @@
@@ -446,10 +446,10 @@ index 00000000..eba66676
 +  return { read, write, reconcileAuth, clear } satisfies MuseUsageCache;
 +});
 diff --git a/packages/provider-muse/src/server/usageLimits.test.ts b/packages/provider-muse/src/server/usageLimits.test.ts
-index 2e808d33..e46b66b6 100644
+index 07a8343279..2a543ec9fd 100644
 --- a/packages/provider-muse/src/server/usageLimits.test.ts
 +++ b/packages/provider-muse/src/server/usageLimits.test.ts
-@@ -195,5 +195,24 @@ describe("Muse usage limits", () => {
+@@ -176,5 +176,24 @@ describe("Muse usage limits", () => {
        generation: 3,
        identity: "b@example.com",
      });
@@ -475,7 +475,7 @@ index 2e808d33..e46b66b6 100644
    });
  });
 diff --git a/packages/provider-muse/src/server/usageLimits.ts b/packages/provider-muse/src/server/usageLimits.ts
-index 881c5773..8660e48e 100644
+index 881c577390..8660e48e81 100644
 --- a/packages/provider-muse/src/server/usageLimits.ts
 +++ b/packages/provider-muse/src/server/usageLimits.ts
 @@ -105,9 +105,11 @@ export function museUsageLimits(
@@ -517,7 +517,7 @@ index 881c5773..8660e48e 100644
  }
  
 diff --git a/packages/provider-muse/src/server/usageProbe.test.ts b/packages/provider-muse/src/server/usageProbe.test.ts
-index ec11432b..6ea99431 100644
+index ec11432b3a..6ea99431cc 100644
 --- a/packages/provider-muse/src/server/usageProbe.test.ts
 +++ b/packages/provider-muse/src/server/usageProbe.test.ts
 @@ -1,15 +1,25 @@
@@ -1228,7 +1228,7 @@ index ec11432b..6ea99431 100644
 +  );
  });
 diff --git a/packages/provider-muse/src/server/usageProbe.ts b/packages/provider-muse/src/server/usageProbe.ts
-index d2e8863f..7aaed815 100644
+index d2e8863f2e..7aaed81554 100644
 --- a/packages/provider-muse/src/server/usageProbe.ts
 +++ b/packages/provider-muse/src/server/usageProbe.ts
 @@ -17,6 +17,7 @@ import {
@@ -1295,7 +1295,7 @@ index d2e8863f..7aaed815 100644
 +        if (state.cache) {
 +          yield* state.cache.write(provider.auth, usage);
 +        }
-+      }
+       }
 +      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
 +      // Keep disk-restored usage separate from live observations so each fallback
 +      // re-validates account identity and reset times until live data arrives.
@@ -1318,7 +1318,7 @@ index d2e8863f..7aaed815 100644
 +        if (nextCacheFallback !== undefined || !mayBeDeferredError) {
 +          yield* Ref.set(state.cacheFallbackPublished, nextCacheFallback);
 +        }
-       }
++      }
 +      // If a previous refresh published disk-cached bars and that fallback expired or lost its
 +      // verified identity, publish undefined so ManagedServerProvider clears the stale bars.
 +      const cleared = dropped || cacheDropped || (wasCacheFallback && observation === undefined);

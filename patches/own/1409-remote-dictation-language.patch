@@ -1,41 +1,42 @@
 diff --git a/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
-index c4581bf678..0518a0622b 100644
+index 1e724a42bf..16611dce63 100644
 --- a/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
 +++ b/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
-@@ -1,10 +1,11 @@
+@@ -1,11 +1,12 @@
  import { ReadAloudSection } from "./ReadAloudSection";
--import { msg, useGT, useMessages, type Msg } from "gt-react-native";
-+import { msg, useGT, useLocale, useMessages, type Msg } from "gt-react-native";
+-import { type M, msg, useGT, useMessages, type Msg } from "gt-react-native";
++import { type M, msg, useLocale, useGT, useMessages, type Msg } from "gt-react-native";
  import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
  import { useAtomSet, useAtomValue } from "@effect/atom-react";
  import { AsyncResult } from "effect/reactivity";
  import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
+ import { useNavigation } from "@react-navigation/native";
  import { useState } from "react";
 +import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
  import { Linking, Platform, useWindowDimensions, View } from "react-native";
  import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
  import { useSafeAreaInsets } from "react-native-safe-area-context";
-@@ -24,6 +25,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
- import { useAtomCommand } from "../../state/use-atom-command";
+@@ -25,6 +26,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
  import { ListRowLayout } from "../../components/ui/ListRowLayout";
  import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+ import { ListRow } from "../../components/ui/ListRow";
 +import { Sheet } from "../../components/ui/Sheet";
  import * as Dialog from "../../components/ui/Dialog";
  import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
  import {
-@@ -31,9 +33,10 @@ import {
+@@ -32,9 +34,10 @@ import {
    cloudVoiceConnectionAtom,
    voiceConnectionAtom,
    voiceGrantAtom,
 +  voiceSpeechStatusAtom,
    hasEnvironmentVoiceCapture,
  } from "../voice-input/voiceDestination";
--import { LocalModelChoice } from "./VoiceModelSection";
-+import { languageLabel, LocalModelChoice } from "./VoiceModelSection";
- import { CloudVoiceChoice } from "./CloudVoiceSection";
+-import { EnvironmentVoiceStatus, LocalModelChoice, VoiceStatusRow } from "./VoiceModelSection";
++import { languageLabel, EnvironmentVoiceStatus, LocalModelChoice, VoiceStatusRow } from "./VoiceModelSection";
+ import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
  import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
  import type { EnvironmentId } from "@t3tools/contracts";
-@@ -217,6 +220,69 @@ function EnvironmentMethodSection({
+@@ -222,6 +225,69 @@ function EnvironmentMethodSections({
    );
  }
  
@@ -102,19 +103,17 @@ index c4581bf678..0518a0622b 100644
 +  );
 +}
 +
- export function SettingsVoiceRouteScreen() {
-   const gt = useGT();
-   const m = useMessages();
-@@ -338,6 +404,9 @@ export function SettingsVoiceRouteScreen() {
-             }
-           />
-         ) : null}
-+        {hasEnvironmentVoiceCapture && grant ? (
-+          <TranscriptionLanguageSection grant={grant} />
-+        ) : null}
-         {!grant && transcriber === null ? (
-           <Text className="px-2 text-sm text-foreground-muted">{m(UNAVAILABLE_EXPLANATION)}</Text>
-         ) : null}
+ function useGrantEnvironment() {
+   const grant = useAtomValue(voiceGrantAtom);
+   const { environments, isReady } = useEnvironments();
+@@ -446,6 +512,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
+         contentContainerClassName="gap-3 px-5 pt-4"
+         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+       >
++        {grant ? <TranscriptionLanguageSection grant={grant} /> : null}
+         {!hasEnvironmentVoiceCapture ? null : grantEnvironment ? (
+           <EnvironmentMethodSections environment={grantEnvironment} grant={grant} />
+         ) : environments.length > 0 ? (
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.test.ts b/apps/mobile/src/features/voice-input/voiceDestination.test.ts
 index f755ba8df1..6fa57172e4 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.test.ts
@@ -198,10 +197,10 @@ index f755ba8df1..6fa57172e4 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.ts b/apps/mobile/src/features/voice-input/voiceDestination.ts
-index 1a1c1e9396..787420306a 100644
+index 61e69c5640..44a7f7f0c2 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.ts
 +++ b/apps/mobile/src/features/voice-input/voiceDestination.ts
-@@ -29,6 +29,7 @@ import { requireOptionalNativeModule } from "expo";
+@@ -30,6 +30,7 @@ import { requireOptionalNativeModule } from "expo";
  import { fetch as expoFetch } from "expo/fetch";
  
  import { appAtomRegistry } from "../../state/atom-registry";
@@ -209,7 +208,7 @@ index 1a1c1e9396..787420306a 100644
  import { environmentPresentations } from "../../state/presentation";
  import { environmentSession, sessionHasScope } from "../../state/session";
  import { connectionAtomRuntime } from "../../connection/runtime";
-@@ -141,6 +142,7 @@ export function runSpeech<A, E>(
+@@ -169,6 +170,7 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart:
  function environmentTranscriber(
    prepared: PreparedConnection,
    canSend: () => boolean,
@@ -217,7 +216,7 @@ index 1a1c1e9396..787420306a 100644
    cloud?: CloudDestination,
  ) {
    const provider = cloud?.provider;
-@@ -150,7 +152,7 @@ function environmentTranscriber(
+@@ -178,7 +180,7 @@ function environmentTranscriber(
      prepare: async (signal) => {
        if (provider) {
          await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
@@ -226,7 +225,7 @@ index 1a1c1e9396..787420306a 100644
        }
        const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
        if (!status.supported)
-@@ -170,9 +172,9 @@ function environmentTranscriber(
+@@ -198,9 +200,9 @@ function environmentTranscriber(
                languages: status.languages,
                supportsLanguageDetection: status.supportsLanguageDetection ?? false,
              },
@@ -236,9 +235,9 @@ index 1a1c1e9396..787420306a 100644
 -        : "auto";
 +        : speechLanguage;
      },
-     decode: (uri) => {
-       if (!native?.decodeRecording)
-@@ -190,14 +192,14 @@ function environmentTranscriber(
+     decode: decodeRecording,
+     upload: async (pcm, signal) =>
+@@ -211,14 +213,14 @@ function environmentTranscriber(
                  prepared,
                  provider,
                  pcm,
@@ -255,7 +254,7 @@ index 1a1c1e9396..787420306a 100644
                  canSend,
                ),
            signal,
-@@ -245,6 +247,11 @@ export const voiceSpeechBenchmarksAtom = Atom.family((id: EnvironmentId) =>
+@@ -266,6 +268,11 @@ export const voiceSpeechBenchmarksAtom = Atom.family((id: EnvironmentId) =>
    speechAtom(id, (prepared) => getEnvironmentSpeechModels(prepared, true)),
  );
  
@@ -267,7 +266,7 @@ index 1a1c1e9396..787420306a 100644
  // null selects on-device; a grant with no usable transcriber must never fall back.
  export const voiceRouteAtom = Atom.make((get) => {
    const grant = get(voiceGrantAtom);
-@@ -254,6 +261,7 @@ export const voiceRouteAtom = Atom.make((get) => {
+@@ -275,6 +282,7 @@ export const voiceRouteAtom = Atom.make((get) => {
      grant.destination.environmentId,
    );
    const connection = get(connectionAtom);
@@ -275,7 +274,7 @@ index 1a1c1e9396..787420306a 100644
    const registry = get.registry;
    return {
      transcriber:
-@@ -261,6 +269,7 @@ export const voiceRouteAtom = Atom.make((get) => {
+@@ -282,6 +290,7 @@ export const voiceRouteAtom = Atom.make((get) => {
        environmentTranscriber(
          connection,
          () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
@@ -284,7 +283,7 @@ index 1a1c1e9396..787420306a 100644
        ),
    };
 diff --git a/apps/mobile/src/lib/storage.test.ts b/apps/mobile/src/lib/storage.test.ts
-index 94b40e3609..025bb3f439 100644
+index b1629e5bc6..396121cfbe 100644
 --- a/apps/mobile/src/lib/storage.test.ts
 +++ b/apps/mobile/src/lib/storage.test.ts
 @@ -121,6 +121,14 @@ describe("mobile connection storage", () => {
@@ -303,10 +302,10 @@ index 94b40e3609..025bb3f439 100644
      mocks.setDatabaseFailures(true, true);
      await expect(savePreferencesPatch({ baseFontSize: 19 })).resolves.toEqual({ baseFontSize: 19 });
 diff --git a/apps/mobile/src/persistence/mobile-preferences.ts b/apps/mobile/src/persistence/mobile-preferences.ts
-index a98c575759..18108df44a 100644
+index 81e71d69b8..6196f4c685 100644
 --- a/apps/mobile/src/persistence/mobile-preferences.ts
 +++ b/apps/mobile/src/persistence/mobile-preferences.ts
-@@ -24,6 +24,7 @@ import {
+@@ -26,6 +26,7 @@ import {
    type ProviderInstanceId,
    PullRequestMergeMethod,
    type SidebarProjectGroupingMode,
@@ -314,34 +313,34 @@ index a98c575759..18108df44a 100644
  } from "@t3tools/contracts";
  import { ToolCallVisibility } from "@t3tools/contracts/settings";
  import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
-@@ -39,6 +40,7 @@ import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-sto
+@@ -42,6 +43,7 @@ import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-sto
  const PREFERENCES_KEY = "t3code.preferences";
  const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
  const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 +const isSpeechLanguage = Schema.is(SpeechLanguage);
  
  export { PullRequestListControls, PullRequestSavedView };
- const isPullRequestSavedView = Schema.is(PullRequestSavedView);
-@@ -168,6 +170,7 @@ export interface Preferences {
-   readonly streamingHapticsEnabled?: boolean;
+ const isThreadSwipePreferences = Schema.is(ThreadSwipePreferences);
+@@ -180,6 +182,7 @@ export interface Preferences {
+   readonly resizeImageAttachments?: boolean;
    /** The client `language` setting: a locale code or "system". Unset means English. */
    readonly language?: string;
 +  readonly speechLanguage?: string;
    readonly microphones?: ReadonlyArray<MicrophoneEntry>;
-   readonly projectGroupingEnabled?: boolean;
-   readonly projectGroupingMode?: SidebarProjectGroupingMode;
-@@ -274,6 +277,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
-     followUpBehavior?: FollowUpBehavior;
+   readonly dictationEnabled?: boolean;
+   readonly rawAudioEnabled?: boolean;
+@@ -301,6 +304,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
      streamingHapticsEnabled?: boolean;
+     resizeImageAttachments?: boolean;
      language?: string;
 +    speechLanguage?: string;
      microphones?: ReadonlyArray<MicrophoneEntry>;
-     projectGroupingEnabled?: boolean;
-     projectGroupingMode?: SidebarProjectGroupingMode;
-@@ -424,6 +428,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
-     preferences.streamingHapticsEnabled = parsed.streamingHapticsEnabled;
+     dictationEnabled?: boolean;
+     rawAudioEnabled?: boolean;
+@@ -479,6 +483,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+   if (typeof parsed.rawAudioEnabled === "boolean") {
+     preferences.rawAudioEnabled = parsed.rawAudioEnabled;
    }
-   if (typeof parsed.language === "string") preferences.language = parsed.language;
 +  if (isSpeechLanguage(parsed.speechLanguage)) {
 +    preferences.speechLanguage = parsed.speechLanguage;
 +  }
@@ -349,15 +348,15 @@ index a98c575759..18108df44a 100644
      preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {
        if (typeof entry !== "object" || entry === null || !isMicrophoneKind(entry.kind)) return [];
 diff --git a/docs/user/voice-input.md b/docs/user/voice-input.md
-index 9a124bd4f0..19922aca9f 100644
+index 1ee22f2808..e2484cbf7b 100644
 --- a/docs/user/voice-input.md
 +++ b/docs/user/voice-input.md
-@@ -8,7 +8,7 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
+@@ -20,7 +20,7 @@ These destinations apply to dictation. With **Raw audio**, the WAV can upload to
    - **On this Mac (Apple Speech)** (macOS 26+ desktop): Transcribes locally on your Mac (silence filtering and filler removal unavailable; dictionary applies only with cleanup enabled).
    - **A connected environment**: Sends audio over your authenticated connection to transcribe locally on that host and discards the audio. Never silently fails over to another host.
    - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. For OpenRouter you can choose **Sign in with OpenRouter** instead of pasting a key. Dictation starts on a default OpenRouter model; each user can pick another from its live STT catalog in **Settings → Voice**, and T3 Code requests zero data retention.
 -- **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep T3 Code open while dictating on Android.
 +- **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on** (and choose **Transcription language**; defaults to auto-detect, does not affect on-device dictation). Keep T3 Code open while dictating on Android.
  
- ## Set up a local transcription model
+ ## Where settings live
  

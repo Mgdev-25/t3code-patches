@@ -65,6 +65,23 @@ decisions.
   with a new head keeps its pin. A closed PR stays until Morgan decides.
 - Releases older than 10 days are deleted. The newest one stays.
 
+### Antigravity on nightly 6316
+
+[Upstream #55295](https://github.com/pingdotgg/t3code/pull/55295) defers a
+steer when a question is already open. If a question arrives during dispatch,
+the agent can still reject the steer and leave the earlier prompt open.
+[Closed PR #45318](https://github.com/pingdotgg/t3code/pull/45318) stays
+pinned for that case pending Morgan's decision. The store reports
+`needsRepair` while the closed pin remains. To check both orderings, run
+`vp test run src/orchestration-v2/Adapters/AntigravityAdapter.test.ts` in
+`apps/server`. Drop the remaining diff when both regression tests pass without the adapter change.
+
+The store retired [#49346](https://github.com/pingdotgg/t3code/pull/49346)
+after [#53053](https://github.com/pingdotgg/t3code/pull/53053) and
+[#55404](https://github.com/pingdotgg/t3code/pull/55404) added account
+matching and token checks. Patch 79 still labels separate accounts that
+share a display name.
+
 ## Use
 
 - Server: the systemd drop-in sets

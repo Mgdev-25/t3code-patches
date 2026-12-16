@@ -55,7 +55,7 @@ index 37d0c102dc..215d1efa1d 100644
      expect(
        codexRateLimitsToLimits({
 diff --git a/apps/server/src/provider/codexUsageLimits.ts b/apps/server/src/provider/codexUsageLimits.ts
-index 5268523320..669e1d6703 100644
+index 42419c1d5c..b4ff0caaff 100644
 --- a/apps/server/src/provider/codexUsageLimits.ts
 +++ b/apps/server/src/provider/codexUsageLimits.ts
 @@ -26,6 +26,10 @@ export interface CodexRateLimitSnapshot {
@@ -137,7 +137,7 @@ index aabfafea34..345a2f0af8 100644
  
  describe("resolveUsageLimitsAfterProbe", () => {
 diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
-index c3cecbc603..dcc8dcfacd 100644
+index a641887b69..68613e91b8 100644
 --- a/packages/provider-core/src/server/usageLimits.ts
 +++ b/packages/provider-core/src/server/usageLimits.ts
 @@ -74,7 +74,11 @@ export function applyUsageLimitsUpdate(input: {
@@ -162,10 +162,10 @@ index c3cecbc603..dcc8dcfacd 100644
      ...(unavailable !== undefined ? { unavailable } : {}),
    };
 diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
-index 79473f6771..51dbf615d8 100644
+index a217341879..9c52302e2e 100644
 --- a/packages/shared/src/usageLimits.ts
 +++ b/packages/shared/src/usageLimits.ts
-@@ -62,10 +62,15 @@ export function exhaustedUsageWindow(
+@@ -64,10 +64,15 @@ export function exhaustedUsageWindow(
      }
      case "codex": {
        // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.

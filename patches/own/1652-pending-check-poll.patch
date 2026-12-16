@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-index a4f4132c5c..5051b7ff76 100644
+index 0ddd59a191..72855e37d4 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-@@ -50,12 +50,12 @@ import {
+@@ -53,8 +53,10 @@ import {
    combinePullRequestWatchWakes,
    evaluatePullRequestWatch,
    PULL_REQUEST_WATCH_NO_CHECKS_MS,
@@ -12,12 +12,17 @@ index a4f4132c5c..5051b7ff76 100644
 +  pullRequestWatchSweepDue,
  } from "./pullRequestWatch.ts";
  
+ /**
+@@ -78,8 +80,6 @@ const changeRequestsMergedByTool = (
+     : "any";
+ };
+ 
 -/** Checks take minutes; faster sweeps waste the account's shared host quota. */
 -const SWEEP_MINUTES = 2;
  const READ_FAILURE_LIMIT = 8;
+ const CURSOR_FAILURE_LIMIT = 3;
  /** Group reads in flight at once, inside the host's own request limit. */
- const GROUP_READS = 4;
-@@ -98,6 +98,8 @@ interface LastRead {
+@@ -135,6 +135,8 @@ interface LastRead {
    readonly at: number;
    readonly fingerprint: string;
    readonly inFlight: boolean;
@@ -26,14 +31,15 @@ index a4f4132c5c..5051b7ff76 100644
    readonly remarksComplete: boolean;
    readonly watches: ReadonlySet<string>;
    readonly status: string | null;
-@@ -735,15 +737,15 @@ export const make = Effect.gen(function* () {
-           fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
-         )
-       : null;
+@@ -833,6 +835,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+         }
+       }
+     }
 +    const checksRunning = detail.checks.some((check) => check.status === "pending");
      lastReads.set(group.key, {
-       at:
-         plan.activity || last === undefined
+       ...(pending && { pending }),
+       ...(deferredThrough !== undefined && { deferredThrough }),
+@@ -841,9 +844,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
            ? (threadTails.get(group.key)?.fetchedAt ?? now)
            : last.at,
        fingerprint: group.fingerprint,
@@ -42,10 +48,10 @@ index a4f4132c5c..5051b7ff76 100644
 -        detail.checks.some((check) => check.status === "pending"),
 +      inFlight: detail.mergeability === "unknown" || checksRunning,
 +      checksRunning,
-       remarksComplete: plan.activity ? remarks !== null : (last?.remarksComplete ?? false),
-       watches: new Set(group.targets.map(watchKey)),
-       status: fingerprint?.status ?? null,
-@@ -998,10 +1000,19 @@ export const make = Effect.gen(function* () {
+       remarksComplete: plan.activity
+         ? remarks !== null && !reread
+         : (last?.remarksComplete ?? false),
+@@ -1119,10 +1121,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
          return Effect.forEach(new Set(unread), readOnChange, { discard: true });
        }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
      );
@@ -69,7 +75,7 @@ index a4f4132c5c..5051b7ff76 100644
        ),
      );
 diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
-index 58952a8dbe..797fd78af4 100644
+index c11ed15bdd..1ec0b00e8a 100644
 --- a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
 +++ b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
 @@ -6,9 +6,12 @@ import {
@@ -85,7 +91,7 @@ index 58952a8dbe..797fd78af4 100644
  } from "./pullRequestWatch.ts";
  
  // These cases read the head once or at one moment, so the no-checks notice never comes due.
-@@ -861,3 +864,26 @@ describe("evaluatePullRequestWatch", () => {
+@@ -875,3 +878,26 @@ describe("evaluatePullRequestWatch", () => {
      );
    });
  });
@@ -113,7 +119,7 @@ index 58952a8dbe..797fd78af4 100644
 +  });
 +});
 diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.ts b/apps/server/src/orchestration-v2/pullRequestWatch.ts
-index 2cfd079f47..1761e140d0 100644
+index bbb467e822..42b6bb9d3e 100644
 --- a/apps/server/src/orchestration-v2/pullRequestWatch.ts
 +++ b/apps/server/src/orchestration-v2/pullRequestWatch.ts
 @@ -11,6 +11,27 @@ import * as DateTime from "effect/DateTime";

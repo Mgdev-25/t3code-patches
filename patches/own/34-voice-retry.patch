@@ -1,25 +1,25 @@
 diff --git a/apps/mobile/src/features/issues/IssueCommentComposer.tsx b/apps/mobile/src/features/issues/IssueCommentComposer.tsx
-index 9b979cff66..b2361620bc 100644
+index df6afb9303..a64d8efc9b 100644
 --- a/apps/mobile/src/features/issues/IssueCommentComposer.tsx
 +++ b/apps/mobile/src/features/issues/IssueCommentComposer.tsx
 @@ -7,7 +7,7 @@ import {
  } from "@t3tools/client-runtime/state/issues";
  import type { EnvironmentId, IssueCommentAudience } from "@t3tools/contracts";
- import { useGT } from "gt-react-native";
+ import { useMessages, useGT } from "gt-react-native";
 -import { useContext, useRef, useState } from "react";
 +import { useContext, useEffect, useRef, useState } from "react";
  import { Platform, View } from "react-native";
  import Animated from "react-native-reanimated";
  
-@@ -80,6 +80,7 @@ export function IssueCommentComposer(props: {
+@@ -73,6 +73,7 @@ export function IssueCommentComposer(props: {
    const textStyle = useComposerTextStyle(bodyText);
    const chrome = useComposerChrome();
    const [focused, setFocused] = useState(false);
 +  const mounted = useRef(true);
    // Animate only while typing, as the thread composer does; a restored draft lands in place.
-   const compactEditor = useCompactComposerEditor(bodyText, draft, Platform.OS === "ios" && focused);
-   const [contentHeight, setContentHeight] = useState(0);
-@@ -90,13 +91,26 @@ export function IssueCommentComposer(props: {
+   const compactEditor = useCompactComposerEditor(
+     bodyText,
+@@ -87,11 +88,13 @@ export function IssueCommentComposer(props: {
    const voiceInput = useVoiceInputController({
      ownerKey: props.ownerKey,
      label: props.label,
@@ -34,9 +34,14 @@ index 9b979cff66..b2361620bc 100644
 +    },
      onChangeSelection: setSelection,
    });
-+  const cancelVoiceOnUnmount = useRef(voiceInput.cancel);
+   const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, m);
+@@ -106,6 +109,17 @@ export function IssueCommentComposer(props: {
+     voiceInput.draftHadText &&
+     (voiceInput.state.phase === "recording" || voiceInput.state.phase === "transcribing");
+   const firstLineHeight = Math.ceil(bodyText.lineHeight);
++  const cancelVoiceOnUnmount = useRef(voiceInput.discard);
 +  // oxlint-disable-next-line react/refs -- Unmount must cancel any in-flight or saved recording for this comment composer.
-+  cancelVoiceOnUnmount.current = voiceInput.cancel;
++  cancelVoiceOnUnmount.current = voiceInput.discard;
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount and cancels any active or saved recording when this comment box unmounts
 +  useEffect(() => {
 +    mounted.current = true;
@@ -45,10 +50,10 @@ index 9b979cff66..b2361620bc 100644
 +      cancelVoiceOnUnmount.current();
 +    };
 +  }, []);
-   const voicePresentation = resolveVoiceComposerPresentation(
-     voiceInput.state,
-     voiceInput.elapsedSeconds,
-@@ -117,7 +131,9 @@ export function IssueCommentComposer(props: {
+   const locked = posting || voiceInput.blocksSubmission;
+   const canSend = props.blocked === null && !locked && draft.trim().length > 0;
+ 
+@@ -115,7 +129,9 @@ export function IssueCommentComposer(props: {
      const pending = beginIssueCommentPost(registry, draftAtom);
      if (pending === null) return;
      const sent = await props.onSubmit(pending.body, props.audiences ? pending.audience : undefined);
@@ -58,10 +63,10 @@ index 9b979cff66..b2361620bc 100644
    };
    const send = () => {
      if (!canSend || sending.current) return Promise.resolve();
-@@ -256,6 +272,9 @@ export function IssueCommentComposer(props: {
-             <>
+@@ -296,6 +312,9 @@ export function IssueCommentComposer(props: {
                <ComposerDictationError
                  error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
+                 code={voiceInput.state.errorCode}
 +                hasSavedRecording={voiceInput.hasSavedRecording}
 +                disabled={locked}
 +                onRetry={voiceInput.retry}
@@ -69,10 +74,10 @@ index 9b979cff66..b2361620bc 100644
                />
                {props.audiences ? (
 diff --git a/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
-index db230d682a..a1f15e20d7 100644
+index 9fa203aa25..9b68d80460 100644
 --- a/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
 +++ b/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
-@@ -559,7 +559,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
+@@ -560,7 +560,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
    const insets = useSafeAreaInsets();
    // Set once the save lands, so the removal guard lets the editor close.
    const saved = useRef(false);
@@ -81,7 +86,7 @@ index db230d682a..a1f15e20d7 100644
    const prompt = editor?.draft.prompt ?? "";
    const [selectionState, setSelectionState] = useState<{
      readonly ownerKey: string | null;
-@@ -584,14 +584,10 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
+@@ -585,14 +585,10 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
      ownerKey,
      label: editor?.draft.title.trim() || title,
      selection,
@@ -98,29 +103,20 @@ index db230d682a..a1f15e20d7 100644
      },
      disabled: saving,
    });
-@@ -611,7 +607,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
-         text: gt`Discard changes`,
-         style: "destructive",
-         onPress: () => {
--          if (voiceInput.isBusy) voiceInput.cancel();
-+          if (voiceInput.isBusy || voiceInput.hasSavedRecording) voiceInput.cancel();
-           discardScheduledTaskEditor();
-           navigation.dispatch(data.action);
-         },
 diff --git a/apps/mobile/src/features/settings/components/ScheduledTaskPromptField.tsx b/apps/mobile/src/features/settings/components/ScheduledTaskPromptField.tsx
-index d5c96acaae..cd07ac65d1 100644
+index 66b4c1c709..f0decab0a7 100644
 --- a/apps/mobile/src/features/settings/components/ScheduledTaskPromptField.tsx
 +++ b/apps/mobile/src/features/settings/components/ScheduledTaskPromptField.tsx
-@@ -69,6 +69,9 @@ export function ScheduledTaskPromptField(props: {
-       </View>
+@@ -90,6 +90,9 @@ export function ScheduledTaskPromptField(props: {
        <ComposerDictationError
-         error={voice.state.phase === "error" ? voice.state.error : null}
+         error={phase === "error" ? voice.state.error : null}
+         code={voice.state.errorCode}
 +        hasSavedRecording={voice.hasSavedRecording}
 +        disabled={props.disabled}
 +        onRetry={voice.retry}
          onDismiss={voice.cancel}
        />
-       {showsDictation ? (
+     </View>
 diff --git a/apps/mobile/src/features/settings/scheduled-task-editor-state.test.ts b/apps/mobile/src/features/settings/scheduled-task-editor-state.test.ts
 index 15cc774e63..c795559fa6 100644
 --- a/apps/mobile/src/features/settings/scheduled-task-editor-state.test.ts
@@ -232,11 +228,11 @@ index d4a7ba7912..d25f3e1b02 100644
    }
    startScheduledTaskEditor(null);
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.tsx b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-index d0ae83072d..55c7b6be9a 100644
+index f5713888a8..49f45d3b82 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-@@ -39,7 +39,13 @@ import {
-   ComposerDictationStatus,
+@@ -41,7 +41,13 @@ import {
+   VoiceWaveform,
  } from "../voice-input/ComposerDictationControl";
  import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 +import { voiceGrantAtom } from "../voice-input/voiceDestination";
@@ -249,7 +245,7 @@ index d0ae83072d..55c7b6be9a 100644
  
  export function QuestionAttachments(props: {
    requestId: string;
-@@ -102,10 +108,41 @@ export function QuestionAttachments(props: {
+@@ -105,10 +111,41 @@ export function QuestionAttachments(props: {
          : null,
      label: props.question.header,
      selection,
@@ -294,7 +290,7 @@ index d0ae83072d..55c7b6be9a 100644
        // The remount drops the old input with no blur event, so release keyboard ownership here.
        if (focusedRef.current) {
          focusedRef.current = false;
-@@ -119,6 +156,10 @@ export function QuestionAttachments(props: {
+@@ -122,6 +159,10 @@ export function QuestionAttachments(props: {
      onChangeSelection: setSelection,
      disabled: props.disabled,
      hidden: props.hidden,
@@ -303,9 +299,9 @@ index d0ae83072d..55c7b6be9a 100644
 +        ? retainPendingUserInputRequests(selectedThread.environmentId, selectedThread.id)
 +        : () => {},
    });
-   const voicePresentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds);
-   const showsDictation = voicePresentation.statusKind === "active";
-@@ -144,6 +185,10 @@ export function QuestionAttachments(props: {
+   const voicePresentation = resolveVoiceComposerPresentation(voice.state, m);
+   const showsDictation = voice.isBusy;
+@@ -147,6 +188,10 @@ export function QuestionAttachments(props: {
      releaseKeyboardFocus();
      voice.cancel();
    };
@@ -316,7 +312,7 @@ index d0ae83072d..55c7b6be9a 100644
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes an option selection's cleared draft into the uncontrolled native input
    useEffect(() => {
      if (props.value !== "" || nativeText.current === "") return;
-@@ -342,6 +387,9 @@ export function QuestionAttachments(props: {
+@@ -321,6 +366,9 @@ export function QuestionAttachments(props: {
        </View>
        <ComposerDictationError
          error={voice.state.phase === "error" ? voice.state.error : null}
@@ -327,7 +323,7 @@ index d0ae83072d..55c7b6be9a 100644
        />
      </View>
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
-index b8455f17c6..50dd1c2b14 100644
+index 4e313f8d75..f760abf6d6 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 @@ -10,6 +10,7 @@ type VoiceInput = {
@@ -338,7 +334,7 @@ index b8455f17c6..50dd1c2b14 100644
  };
  
  const harness = vi.hoisted(() => ({
-@@ -17,10 +18,17 @@ const harness = vi.hoisted(() => ({
+@@ -17,9 +18,16 @@ const harness = vi.hoisted(() => ({
    phase: "idle" as "idle" | "recording",
    started: 0,
    stopped: 0,
@@ -346,7 +342,6 @@ index b8455f17c6..50dd1c2b14 100644
    cancelled: 0,
    keyboardDismissed: 0,
    events: [] as string[],
-   toolbarMounted: 0,
 +  hasSavedRecording: false,
 +  error: null as string | null,
 +  grant: null as { readonly destination: { readonly kind: "environment" | "cloud" } } | null,
@@ -400,9 +395,9 @@ index b8455f17c6..50dd1c2b14 100644
  vi.mock("../../state/question-attachment-preparation", () => ({
    pickQuestionAttachments: async () => ({ rejected: 0 }),
    startQuestionImagePreparation: () => ({
-@@ -116,7 +152,23 @@ vi.mock("../voice-input/ComposerDictationControl", () => ({
-       Start voice input
-     </button>
+@@ -125,7 +161,23 @@ vi.mock("../voice-input/ComposerDictationControl", () => ({
+   ) : (
+     <button type="button" onClick={props.onStart}>Start voice input</button>
    ),
 -  ComposerDictationError: () => null,
 +  ComposerDictationError: (props: {
@@ -422,13 +417,13 @@ index b8455f17c6..50dd1c2b14 100644
 +        </button>
 +      </div>
 +    ) : null,
-   ComposerDictationToolbar: ({ children }: Children) => {
-     harness.toolbarMounted += 1;
-     return <div>{children}</div>;
-@@ -140,10 +192,17 @@ vi.mock("../voice-input/useVoiceInputController", () => ({
-     harness.voice = input;
+ }));
+ vi.mock("../voice-input/useVoiceInputController", () => ({
+   useVoiceInputController: (input: VoiceInput) => {
+@@ -133,10 +185,17 @@ vi.mock("../voice-input/useVoiceInputController", () => ({
      return {
        isAvailable: true,
+       isBusy: harness.phase === "recording",
 -      state:
 -        harness.phase === "recording"
 +      state: harness.error
@@ -445,7 +440,7 @@ index b8455f17c6..50dd1c2b14 100644
        audioLevels: { value: [] },
        elapsedSeconds: harness.phase === "recording" ? 2 : 0,
        freezesEditor: harness.phase === "recording",
-@@ -151,6 +210,10 @@ vi.mock("../voice-input/useVoiceInputController", () => ({
+@@ -144,6 +203,10 @@ vi.mock("../voice-input/useVoiceInputController", () => ({
          harness.started++;
          harness.events.push("voice.start");
        },
@@ -456,7 +451,7 @@ index b8455f17c6..50dd1c2b14 100644
        stop: () => {
          harness.stopped++;
          harness.events.push("voice.stop");
-@@ -348,3 +411,63 @@ it("keeps typed text when a saved answer loads later", () => {
+@@ -339,3 +402,63 @@ it("keeps typed text when a saved answer loads later", () => {
  
    screen.unmount();
  });
@@ -521,33 +516,35 @@ index b8455f17c6..50dd1c2b14 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/threads/ThreadComposer.tsx b/apps/mobile/src/features/threads/ThreadComposer.tsx
-index 6f2bc47a16..bafab9e8b6 100644
+index 04f9be6e80..7646de65f2 100644
 --- a/apps/mobile/src/features/threads/ThreadComposer.tsx
 +++ b/apps/mobile/src/features/threads/ThreadComposer.tsx
-@@ -835,6 +835,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
-         >
-           <ComposerDictationError
-             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
-+            hasSavedRecording={voiceInput.hasSavedRecording}
-+            disabled={isSubmissionLocked}
-+            onRetry={voiceInput.retry}
-             onDismiss={voiceInput.cancel}
-           />
-           {isExpanded ? editingAttachments : null}
+@@ -591,6 +591,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+         floating={!showsCommandMenu}
+         error={voiceInput.state.error}
+         code={voiceInput.state.errorCode}
++        hasSavedRecording={voiceInput.hasSavedRecording}
++        onRetry={voiceInput.retry}
+         onDismiss={voiceInput.cancel}
+       />
+     ) : null;
 diff --git a/apps/mobile/src/features/voice-input/ComposerDictationControl.tsx b/apps/mobile/src/features/voice-input/ComposerDictationControl.tsx
-index 90e3d58314..df1de0b50b 100644
+index 0466e4747d..f29f5b7beb 100644
 --- a/apps/mobile/src/features/voice-input/ComposerDictationControl.tsx
 +++ b/apps/mobile/src/features/voice-input/ComposerDictationControl.tsx
-@@ -408,10 +408,50 @@ function VoiceActionButton({
- 
- export function ComposerDictationError(props: {
+@@ -224,6 +224,9 @@ export function ComposerDictationError(props: {
    readonly error: string | null;
+   readonly code?: VoiceInputErrorCode | undefined;
+   readonly floating?: boolean;
 +  readonly hasSavedRecording?: boolean;
 +  readonly disabled?: boolean;
 +  readonly onRetry?: () => void;
    readonly onDismiss: () => void;
  }) {
    const gt = useGT();
+@@ -237,6 +240,43 @@ export function ComposerDictationError(props: {
+     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(note);
+   }, [note, session]);
    if (!props.error) return null;
 +  if (props.hasSavedRecording && props.onRetry) {
 +    const savedLabel = gt`Recording saved`;
@@ -587,21 +584,21 @@ index 90e3d58314..df1de0b50b 100644
 +    );
 +  }
    return (
-     <View className="min-w-0 flex-row items-center gap-2 px-4 py-3">
-       <Text accessibilityRole="alert" className="min-w-0 flex-1 text-sm text-danger-foreground">
-@@ -543,6 +583,7 @@ export function ComposerDictationStartAction({
- }) {
+     <View
+       className={cn(
+@@ -292,6 +332,7 @@ export function ComposerDictationButton(props: {
    const gt = useGT();
-   if (!props.isAvailable) return null;
-+  if (props.state.phase === "error" && props.state.hasRetryRecording) return null;
-   const openSettings = props.state.phase === "error" && props.state.errorAction === "settings";
-   return (
-     <VoiceActionButton
+   const navigation = useNavigation();
+   const phase = props.state.phase;
++  if (phase === "error" && props.state.hasRetryRecording) return null;
+   if (!props.isAvailable) {
+     if (phase !== "error" || props.state.errorCode === "no-speech") return null;
+     const closeInspectorSheet = use(InspectorSheetContext);
 diff --git a/apps/mobile/src/features/voice-input/GlobalVoiceInputControl.tsx b/apps/mobile/src/features/voice-input/GlobalVoiceInputControl.tsx
-index 1d89a11a17..a3c06a85e9 100644
+index 8357645ed4..3c43f39cd0 100644
 --- a/apps/mobile/src/features/voice-input/GlobalVoiceInputControl.tsx
 +++ b/apps/mobile/src/features/voice-input/GlobalVoiceInputControl.tsx
-@@ -103,6 +103,7 @@ function EdgeDictationPill(props: {
+@@ -52,6 +52,7 @@ function EdgeDictationPill() {
    );
    const phase = voice.state.phase;
    const isError = phase === "error";
@@ -609,94 +606,49 @@ index 1d89a11a17..a3c06a85e9 100644
    const openSettings = isError && voice.state.errorAction === "settings";
    const label = voice.label ?? gt({ context: "noun, the draft being dictated into" })`Draft`;
  
-@@ -158,7 +159,13 @@ function EdgeDictationPill(props: {
-             style={[{ width: expandedWidth }, expandedStyle]}
-           >
-             <Pressable
--              accessibilityLabel={isError ? gt`Dismiss voice input error` : gt`Cancel dictation`}
-+              accessibilityLabel={
-+                hasSavedRecording
-+                  ? gt`Discard`
-+                  : isError
-+                    ? gt`Dismiss voice input error`
-+                    : gt`Cancel dictation`
-+              }
-               accessibilityRole="button"
-               className="size-[30px] items-center justify-center active:opacity-70"
-               onPress={voice.cancel}
-@@ -171,7 +178,13 @@ function EdgeDictationPill(props: {
-               />
-             </Pressable>
-             <Pressable
--              accessibilityLabel={isError ? (presentation.statusLabel ?? label) : label}
-+              accessibilityLabel={
-+                hasSavedRecording
-+                  ? gt`Recording saved`
-+                  : isError
-+                    ? (presentation.statusLabel ?? label)
-+                    : label
-+              }
-               accessibilityHint={gt`Hides dictation controls`}
-               accessibilityRole="button"
-               className="min-w-0 flex-1 justify-center self-stretch active:opacity-70"
-@@ -180,11 +193,19 @@ function EdgeDictationPill(props: {
-               <Text
-                 className={cn(
-                   "text-xs",
--                  isError ? "text-danger-foreground" : "font-t3-medium text-foreground",
-+                  hasSavedRecording
-+                    ? "font-t3-medium text-foreground"
-+                    : isError
-+                      ? "text-danger-foreground"
-+                      : "font-t3-medium text-foreground",
-                 )}
-                 numberOfLines={1}
-               >
--                {isError ? presentation.statusLabel : label}
-+                {hasSavedRecording
-+                  ? gt`Recording saved`
-+                  : isError
-+                    ? presentation.statusLabel
-+                    : label}
+@@ -88,7 +89,7 @@ function EdgeDictationPill() {
+         }}
+       >
+         <Pressable
+-          accessibilityLabel={isError ? gt`Dismiss voice input error` : gt`Cancel dictation`}
++          accessibilityLabel={hasSavedRecording ? gt`Discard` : isError ? gt`Dismiss voice input error` : gt`Cancel dictation`}
+           accessibilityRole="button"
+           className="size-[30px] items-center justify-center active:opacity-70"
+           onPress={voice.cancel}
+@@ -109,15 +110,15 @@ function EdgeDictationPill() {
+               onPress={() => voice.session.openDraft()}
+             >
+               <Text className="text-xs text-danger-foreground" numberOfLines={1}>
+-                {presentation.statusLabel}
++                {hasSavedRecording ? gt`Recording saved` : presentation.statusLabel}
                </Text>
              </Pressable>
-             {phase === "recording" ? (
-@@ -212,10 +233,14 @@ function EdgeDictationPill(props: {
-                 </Pressable>
-               </>
-             ) : isError ? (
--              voice.isAvailable ? (
-+              voice.isAvailable || hasSavedRecording ? (
-                 <Pressable
-                   accessibilityLabel={
--                    openSettings ? gt`Open microphone settings` : gt`Retry dictation`
-+                    openSettings
-+                      ? gt`Open microphone settings`
-+                      : hasSavedRecording
-+                        ? gt`Send again`
-+                        : gt`Retry dictation`
-                   }
-                   accessibilityRole="button"
-                   className="size-[30px] items-center justify-center active:opacity-70"
-@@ -228,7 +253,11 @@ function EdgeDictationPill(props: {
-                     void Linking.openSettings();
-                   }}
-                 >
--                  <SymbolView name="mic" size={16} tintColorClassName="accent-icon" />
-+                  <SymbolView
-+                    name={hasSavedRecording ? "arrow.clockwise" : "mic"}
-+                    size={16}
-+                    tintColorClassName="accent-icon"
-+                  />
-                 </Pressable>
-               ) : null
-             ) : (
+-            {voice.canRetry || openSettings ? (
++            {voice.canRetry || hasSavedRecording || openSettings ? (
+               <Pressable
+                 accessibilityLabel={
+                   openSettings
+                     ? gt`Open microphone settings`
+-                    : voice.rawAudio
++                    : hasSavedRecording ? gt`Send again` : voice.rawAudio
+                       ? gt`Retry`
+                       : gt`Retry dictation`
+                 }
+@@ -132,7 +133,7 @@ function EdgeDictationPill() {
+                   void Linking.openSettings();
+                 }}
+               >
+-                <SymbolView name="mic" size={16} tintColorClassName="accent-icon" />
++                <SymbolView name={hasSavedRecording ? "arrow.clockwise" : "mic"} size={16} tintColorClassName="accent-icon" />
+               </Pressable>
+             ) : null}
+           </>
 diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
 new file mode 100644
-index 0000000000..13198e0961
+index 0000000000..63d26ca198
 --- /dev/null
 +++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,184 @@
 +import { AsyncResult, Atom } from "effect/reactivity";
 +import { expect, it, vi } from "vite-plus/test";
 +
@@ -739,6 +691,8 @@ index 0000000000..13198e0961
 +  const { Atom } = await import("effect/reactivity");
 +  return {
 +    voiceGrantAtom: Atom.make(null),
++    voiceSpeechStatusAtom: Atom.family(() => Atom.make(AsyncResult.initial())),
++    cloudVoiceKeysAtom: Atom.family(() => Atom.make(AsyncResult.initial())),
 +    voiceRouteAtom: Atom.make(null),
 +    postProcessVoiceTranscript: () => null,
 +  };
@@ -880,40 +834,47 @@ index 0000000000..13198e0961
 +  }
 +});
 diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
-index b92aa0d28d..f8f6e5fea8 100644
+index 2e4c9e0dd1..c245909e55 100644
 --- a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
 +++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
-@@ -27,7 +27,8 @@ import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
- import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
- import { VoiceInputSession } from "./voiceInputSession";
- import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
--import { postProcessVoiceTranscript, voiceRouteAtom } from "./voiceDestination";
-+import { postProcessVoiceTranscript, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
+@@ -37,6 +37,7 @@ import {
+   voiceSpeechStatusAtom,
+ } from "./voiceDestination";
+ import { subscribeAppActive } from "../../lib/appState";
 +import { composerDraftResetEventAtom } from "../../state/composer-draft-reset-signal";
  import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
  import {
    acquireAudioSession,
-@@ -119,6 +120,7 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -161,6 +162,7 @@ export const voiceInputAtom = Atom.make((get) => {
      },
    });
    const session: VoiceInputSession = new VoiceInputSession({
 +    retryFailedRecording: () => registry.get(voiceGrantAtom)?.destination.kind === "environment",
      recorder,
-     postProcess: postProcessVoiceTranscript,
-     getTranscriber: () => {
-@@ -165,7 +167,19 @@ export const voiceInputAtom = Atom.make((get) => {
+     canStart: (rawAudio) =>
+       rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
+@@ -213,9 +215,6 @@ export const voiceInputAtom = Atom.make((get) => {
      publishAudioLevels: (levels) => audioLevels.set(levels),
      keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
    });
--  get.subscribe(voiceRouteAtom, () => session.controller.cancel());
+-  get.subscribe(voiceRouteAtom, () => {
+-    if (!session.getSnapshot().rawAudio) session.controller.cancel();
+-  });
+   get.subscribe(rawAudioChoiceAtom, (enabled) => {
+     const { rawAudio, state } = session.getSnapshot();
+     if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
+@@ -231,6 +230,19 @@ export const voiceInputAtom = Atom.make((get) => {
+       session.controller.cancel();
+     }
+   });
 +  // Environment routes also change on reconnect, which must not discard an environment dictation.
 +  // Cloud providers keep their existing behavior and cancel on route changes.
 +  get.subscribe(voiceRouteAtom, () => {
-+    if (registry.get(voiceGrantAtom)?.destination.kind === "cloud") {
++    if (!session.getSnapshot().rawAudio && registry.get(voiceGrantAtom)?.destination.kind === "cloud") {
 +      session.controller.cancel();
 +    }
 +  });
-+  get.subscribe(voiceGrantAtom, () => session.controller.cancel());
++  get.subscribe(voiceGrantAtom, () => { if (!session.getSnapshot().rawAudio) session.controller.cancel(); });
 +  get.subscribe(composerDraftResetEventAtom, (event) => {
 +    if (event && session.ownerKey !== null && event.matches(session.ownerKey)) {
 +      session.controller.cancel();
@@ -923,10 +884,10 @@ index b92aa0d28d..f8f6e5fea8 100644
      permission.dispose();
      session.dispose();
 diff --git a/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts b/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts
-index ff4656df0f..4cbb53493f 100644
+index aa26c0a2de..bd564c0ac4 100644
 --- a/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts
 +++ b/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts
-@@ -47,3 +47,33 @@ it("uploads normalized mono samples only after the recording is finished", async
+@@ -48,3 +48,33 @@ it("uploads the decoded 16-bit samples only after the recording is finished", as
    expect(upload).not.toHaveBeenCalled();
    await expect(recording.transcribe("file:///draft.m4a", options)).resolves.toBe("hello");
  });
@@ -961,18 +922,18 @@ index ff4656df0f..4cbb53493f 100644
 +  expect(upload).toHaveBeenCalledOnce();
 +});
 diff --git a/apps/mobile/src/features/voice-input/environmentTranscriber.ts b/apps/mobile/src/features/voice-input/environmentTranscriber.ts
-index 3f51516d09..da6dace4f5 100644
+index 4c7f34a33e..6ef389b8bc 100644
 --- a/apps/mobile/src/features/voice-input/environmentTranscriber.ts
 +++ b/apps/mobile/src/features/voice-input/environmentTranscriber.ts
-@@ -13,6 +13,7 @@ const maxPcmBytes = pcmBytesPerSecond * VOICE_RECORDING_LIMIT_SECONDS;
+@@ -10,6 +10,7 @@ import type { SpeechPcm } from "@t3tools/shared/speech";
  
  export function createEnvironmentTranscriber(input: {
    readonly canSend: () => boolean;
 +  readonly preflightOnly?: boolean;
    readonly prepare: (signal: AbortSignal) => Promise<string>;
    readonly decode: (uri: string) => Promise<Uint8Array>;
-   readonly upload: (pcm: Uint8Array, signal: AbortSignal) => Promise<string>;
-@@ -30,25 +31,47 @@ export function createEnvironmentTranscriber(input: {
+   readonly upload: (pcm: SpeechPcm, signal: AbortSignal) => Promise<string>;
+@@ -27,33 +28,55 @@ export function createEnvironmentTranscriber(input: {
      async prepare({ signal }) {
        check(signal);
        let locale = "auto";
@@ -1027,79 +988,68 @@ index 3f51516d09..da6dace4f5 100644
            const decoded = await input.decode(uri);
 -          check(signal);
 +          check(transcribeSignal);
-           if (
-             !decoded.length ||
-             decoded.length % 2 ||
-@@ -67,8 +90,8 @@ export function createEnvironmentTranscriber(input: {
-               : new Int16Array(Uint8Array.from(bytes).buffer);
-           const pcm = new Float32Array(samples.length);
-           for (let i = 0; i < samples.length; i++) pcm[i] = samples[i]! / 32768;
--          const text = await input.upload(new Uint8Array(pcm.buffer), signal);
+           if (!decoded.length || decoded.length % 2) {
+             throw new VoiceTranscriptionError({
+               code: "transcription-failed",
+               ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
+             });
+           }
+-          const text = await input.upload({ s16le: decoded }, signal);
 -          check(signal);
-+          const text = await input.upload(new Uint8Array(pcm.buffer), transcribeSignal);
++          const text = await input.upload({ s16le: decoded }, transcribeSignal);
 +          check(transcribeSignal);
            return text;
          },
        };
-diff --git a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
-index 48ef107506..701a70b210 100644
---- a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
-+++ b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
-@@ -19,7 +19,7 @@ export interface NativeVoiceRecorder<TStatus, TRecorderState> {
-   readonly uri: string | null;
-   prepareToRecordAsync(): Promise<void>;
-   record(options: { readonly forDuration: number }): void;
--  stop(): Promise<void>;
-+  stop(): Promise<unknown>;
-   getStatus(): TRecorderState;
-   addListener(
-     eventName: "recordingStatusUpdate",
 diff --git a/apps/mobile/src/features/voice-input/useVoiceInputController.ts b/apps/mobile/src/features/voice-input/useVoiceInputController.ts
-index 98188b0bec..1ab652ac1f 100644
+index a54b46d40d..85bf9b1c29 100644
 --- a/apps/mobile/src/features/voice-input/useVoiceInputController.ts
 +++ b/apps/mobile/src/features/voice-input/useVoiceInputController.ts
-@@ -20,6 +20,7 @@ export function useVoiceInputController(input: {
-   readonly hidden?: boolean;
-   readonly onChangeDraftMessage: (value: string) => void;
+@@ -30,6 +30,7 @@ export function useVoiceInputController(input: {
+   readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
+   readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
    readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 +  readonly retainWhileActive?: () => () => void;
  }) {
    const global = useGlobalVoiceInput();
    const { session } = global;
-@@ -60,20 +61,31 @@ export function useVoiceInputController(input: {
-         captured.selection,
-       ),
+@@ -84,6 +85,7 @@ export function useVoiceInputController(input: {
+       readResetGeneration: captured.readResetGeneration,
+       waitForDraft: captured.waitForDraft,
        label: captured.label,
 +      ...(captured.retainWhileActive ? { retainWhileActive: captured.retainWhileActive } : {}),
-     });
-   }, [session]);
-+  const cancel = useCallback(() => {
-+    session.cancel(latestInput.current.ownerKey);
-+  }, [session]);
-   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
+       recordingHandler: captured.recordingHandler ?? null,
+       open: () => {
+         // The inspector's private stack can still report its thread after the pane closes.
+@@ -126,10 +128,11 @@ export function useVoiceInputController(input: {
+   const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
+   const state = owns && !globalNote ? global.state : IDLE_STATE;
    const isBusy = voiceInputBlocksSubmission(state);
 +  const hasSavedRecording = state.phase === "error" && state.hasRetryRecording === true;
-+  const hasGlobalSavedRecording =
-+    global.state.phase === "error" && global.state.hasRetryRecording === true;
-   return {
--    isAvailable: global.isAvailable && (!global.isBusy || global.ownerKey === input.ownerKey),
-+    isAvailable:
-+      global.isAvailable &&
-+      ((!global.isBusy && !hasGlobalSavedRecording) || global.ownerKey === input.ownerKey),
+   const sendPending =
+     global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;
+   const isAvailable =
+-    isBusy || ((global.isAvailable || !!input.recordingHandler) && !global.isBusy);
++    isBusy || ((global.isAvailable || !!input.recordingHandler) && !global.isBusy && !global.state.hasRetryRecording);
+   const micVisible =
+     isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
+   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
+@@ -146,6 +149,7 @@ export function useVoiceInputController(input: {
+     dictationEdit: session.dictationEditFor(input.ownerKey),
+     isAvailable,
      state,
 +    hasSavedRecording,
      audioLevels: global.audioLevels,
      elapsedSeconds: global.elapsedSeconds,
-     isBusy,
-     freezesEditor: isBusy,
+     draftHadText: owns && global.draftHadText,
+@@ -158,6 +162,7 @@ export function useVoiceInputController(input: {
+       session.getSnapshot().pendingSendOwnerKey !== input.ownerKey,
      blocksSubmission: isBusy,
      start,
-+    retry: start,
++    retry: () => { if (owns) void session.retry(); },
      stop: global.stop,
--    cancel: global.cancel,
-+    cancel,
-   };
- }
+     cancel: global.cancel,
+     discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.test.ts b/apps/mobile/src/features/voice-input/voiceDestination.test.ts
 index 6fa57172e4..aafa03b90b 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.test.ts
@@ -1216,19 +1166,19 @@ index 6fa57172e4..aafa03b90b 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.ts b/apps/mobile/src/features/voice-input/voiceDestination.ts
-index 1d66bfbf41..588bd09cad 100644
+index 4238665080..47694b1fac 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.ts
 +++ b/apps/mobile/src/features/voice-input/voiceDestination.ts
-@@ -142,7 +142,7 @@ export function runSpeech<A, E>(
-   );
+@@ -170,7 +170,7 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart:
  }
+ 
  function environmentTranscriber(
 -  prepared: PreparedConnection,
 +  currentConnection: () => PreparedConnection | null,
    canSend: () => boolean,
    speechLanguage: string,
    readSpeechCustomWords: () => SpeechCustomWords,
-@@ -150,9 +150,18 @@ function environmentTranscriber(
+@@ -178,9 +178,18 @@ function environmentTranscriber(
  ) {
    const provider = cloud?.provider;
    const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
@@ -1236,32 +1186,32 @@ index 1d66bfbf41..588bd09cad 100644
 +  // made across it still belongs to the same chosen environment.
 +  const connection = (message: string) => {
 +    const prepared = currentConnection();
-+    if (!prepared) throw new VoiceTranscriptionError({ code: "transcription-failed", message });
++    if (!prepared) throw new VoiceTranscriptionError({ code: "transcription-failed", ...translatableMessage(message) });
 +    return prepared;
 +  };
    return createEnvironmentTranscriber({
      canSend,
 +    preflightOnly: provider === undefined,
      prepare: async (signal) => {
-+      const prepared = connection(m(msg("Connection lost. Try again once reconnected.")));
++      const prepared = connection(msg("Connection lost. Try again once reconnected."));
        if (provider) {
          await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
          return speechLanguage;
-@@ -187,8 +196,11 @@ function environmentTranscriber(
-         });
-       return native.decodeRecording(uri);
+@@ -208,8 +217,11 @@ function environmentTranscriber(
+         : speechLanguage;
      },
+     decode: decodeRecording,
 -    upload: async (pcm, signal) =>
 -      (
 +    upload: async (pcm, signal) => {
 +      const prepared = connection(
-+        m(msg("Connection lost. Your recording is saved; retry once reconnected.")),
++        msg("Connection lost. Your recording is saved. Retry once reconnected."),
 +      );
 +      return (
          await runSpeech(
            provider
              ? transcribeCloudPcm(
-@@ -212,7 +224,8 @@ function environmentTranscriber(
+@@ -233,7 +245,8 @@ function environmentTranscriber(
            signal,
            canSend,
          )
@@ -1271,7 +1221,7 @@ index 1d66bfbf41..588bd09cad 100644
    });
  }
  
-@@ -312,8 +325,11 @@ export const voiceRouteAtom = Atom.make((get) => {
+@@ -333,8 +346,11 @@ export const voiceRouteAtom = Atom.make((get) => {
      transcriber:
        connection &&
        environmentTranscriber(
@@ -1286,7 +1236,7 @@ index 1d66bfbf41..588bd09cad 100644
          readSpeechCustomWords,
          cloud,
 diff --git a/apps/mobile/src/features/voice-input/voiceInputSession.test.ts b/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
-index 346488a785..8e0cc2ac21 100644
+index 2967c536d2..eca27bb792 100644
 --- a/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
 +++ b/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
 @@ -1,4 +1,5 @@
@@ -1295,11 +1245,12 @@ index 346488a785..8e0cc2ac21 100644
  import type { PreparedVoiceTranscription } from "@t3tools/client-runtime/voice-input";
  import { resetVoiceInputGlobalsForTests } from "../../../../../packages/client-runtime/src/voice-input/controller";
  import {
-@@ -29,7 +30,12 @@ function createSession(
+@@ -30,7 +31,13 @@ function createSession(
    overrides?: Partial<
      Pick<
        VoiceInputSessionDependencies,
--      "configureRecording" | "releaseRecording" | "sampleRecording"
+-      "canStart" | "configureRecording" | "releaseRecording" | "sampleRecording"
++    | "canStart"
 +      | "configureRecording"
 +      | "releaseRecording"
 +      | "deleteRecording"
@@ -1309,7 +1260,7 @@ index 346488a785..8e0cc2ac21 100644
      >
    >,
  ) {
-@@ -42,10 +48,12 @@ function createSession(
+@@ -43,10 +50,12 @@ function createSession(
      record: vi.fn(),
      stop: vi.fn(async () => {}),
    };
@@ -1325,8 +1276,8 @@ index 346488a785..8e0cc2ac21 100644
 +  );
    const session = new VoiceInputSession({
      recorder,
-     getTranscriber: () => ({ prepare }),
-@@ -243,4 +251,199 @@ describe("global voice input", () => {
+     canStart: () => true,
+@@ -483,4 +492,199 @@ describe("global voice input", () => {
        vi.useRealTimers();
      }
    });
@@ -1387,7 +1338,7 @@ index 346488a785..8e0cc2ac21 100644
 +
 +      // Floating pill retry still reads the mounted atom without dropping to 0.
 +      await session.retry();
-+      expect(commit).toHaveBeenCalledWith("Draft retried answer", { start: 20, end: 20 });
++      expect(commit).toHaveBeenCalledWith("Draft retried answer", { start: 20, end: 20 }, expect.any(Function));
 +      expect(session.controller.currentState.phase).toBe("idle");
 +      expect(releaseCount).toBe(1);
 +      await flushIdle();
@@ -1427,7 +1378,7 @@ index 346488a785..8e0cc2ac21 100644
 +
 +      draft = "NEW one two three";
 +      await session.retry();
-+      expect(commit).toHaveBeenCalledWith("NEW one two three dictated", { start: 26, end: 26 });
++      expect(commit).toHaveBeenCalledWith("NEW one two three dictated", { start: 26, end: 26 }, expect.any(Function));
 +    } finally {
 +      session.dispose();
 +    }
@@ -1473,7 +1424,7 @@ index 346488a785..8e0cc2ac21 100644
 +      await session.retry();
 +      expect(recorder.record).toHaveBeenCalledTimes(1);
 +      expect(transcribe).toHaveBeenCalledTimes(2);
-+      expect(commit).toHaveBeenCalledWith("LINK one two three dictated", { start: 27, end: 27 });
++      expect(commit).toHaveBeenCalledWith("LINK one two three dictated", { start: 27, end: 27 }, expect.any(Function));
 +    } finally {
 +      session.dispose();
 +    }
@@ -1518,7 +1469,7 @@ index 346488a785..8e0cc2ac21 100644
 +
 +      // Draft A can still be retried and commits once, then deletes the file.
 +      await session.retry();
-+      expect(commitA).toHaveBeenCalledWith("A saved words", { start: 13, end: 13 });
++      expect(commitA).toHaveBeenCalledWith("A saved words", { start: 13, end: 13 }, expect.any(Function));
 +      expect(commitB).not.toHaveBeenCalled();
 +      expect(deleted).toEqual(["file:///voice.m4a"]);
 +    } finally {
@@ -1527,52 +1478,47 @@ index 346488a785..8e0cc2ac21 100644
 +  });
  });
 diff --git a/apps/mobile/src/features/voice-input/voiceInputSession.ts b/apps/mobile/src/features/voice-input/voiceInputSession.ts
-index 40e233d1e0..f7b135333c 100644
+index ecaff19f32..5943fb1f71 100644
 --- a/apps/mobile/src/features/voice-input/voiceInputSession.ts
 +++ b/apps/mobile/src/features/voice-input/voiceInputSession.ts
-@@ -20,6 +20,8 @@ export type VoiceInputTarget = {
-   readonly label?: string;
-   readonly readDraft: () => VoiceDraftSnapshot | null;
+@@ -27,6 +27,8 @@ export type VoiceInputTarget = {
+   readonly readResetGeneration?: (() => number) | undefined;
    readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
+   readonly recordingHandler?: VoiceRecordingHandler | null;
 +  /** Optional resource hold kept alive while this target is active or holds a saved recording. */
 +  readonly retainWhileActive?: () => () => void;
  };
  
  export type VoiceInputSnapshot = {
-@@ -57,7 +59,10 @@ export function createVoiceInputTarget(
-     ownerKey,
-     readDraft: () => {
-       const text = readText();
--      return text === null ? null : { ownerKey, text, selection };
-+      if (text === null) return null;
-+      const end = Math.min(selection.end, text.length);
-+      const start = Math.min(selection.start, end);
-+      return { ownerKey, text, selection: { start, end } };
-     },
-     commitDraft,
-   };
-@@ -82,6 +87,7 @@ export class VoiceInputSession {
+@@ -101,6 +103,7 @@ export class VoiceInputSession {
+     text: string;
+     rebase: NonNullable<Parameters<VoiceInputTarget["commitDraft"]>[2]>;
+   } | null = null;
++  private startText = "";
+   private startRevision: string | number | null = null;
+   private pendingSend: {
+     readonly ownerKey: string;
+@@ -120,6 +123,7 @@ export class VoiceInputSession {
    private readonly listeners = new Set<() => void>();
    private audioLevels = SILENT_LEVELS;
    private releaseKeepAwake: (() => void) | null = null;
 +  private releaseTargetRetention: (() => void) | null = null;
    private meteringInterval: ReturnType<typeof setInterval> | null = null;
+   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
  
-   constructor(dependencies: VoiceInputSessionDependencies) {
-@@ -95,6 +101,7 @@ export class VoiceInputSession {
-         const draft = this.target?.readDraft() ?? null;
-         return draft?.text === this.startText ? draft : null;
+@@ -146,6 +150,7 @@ export class VoiceInputSession {
+       onDraftCommitted: () => {
+         if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
        },
 +      hasDraft: () => (this.target?.readDraft() ?? null) !== null,
-       commitDraft: (text, selection) => this.target?.commitDraft(text, selection),
      });
    }
-@@ -127,11 +134,50 @@ export class VoiceInputSession {
-   }
  
-   retry(): Promise<void> {
--    return this.target ? this.start(this.target) : Promise.resolve();
-+    if (!this.target) return Promise.resolve();
+@@ -240,7 +245,25 @@ export class VoiceInputSession {
+     // A fresh recording needs the composer's current model and attachment limits.
+     if (!this.target || this.target.recordingHandler || this.snapshot.state.phase !== "error")
+       return Promise.resolve();
+-    return this.start(this.target);
 +    const target = this.target;
 +    const current = target.readDraft();
 +    const retryTarget: VoiceInputTarget =
@@ -1594,11 +1540,17 @@ index 40e233d1e0..f7b135333c 100644
 +    return this.startTarget(retryTarget, true);
    }
  
+   /** Finish recording and send once the audio or transcript is in the owner's draft. */
+@@ -260,13 +283,34 @@ export class VoiceInputSession {
+   }
+ 
    start(target: VoiceInputTarget): Promise<void> {
 +    return this.startTarget(target, target === this.target);
 +  }
 +
 +  private startTarget(target: VoiceInputTarget, reuseRetention: boolean): Promise<void> {
+     const rawAudio = Boolean(target.recordingHandler);
+     if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
      if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
 +    if (
 +      this.controller.currentState.phase === "error" &&
@@ -1616,22 +1568,27 @@ index 40e233d1e0..f7b135333c 100644
 +      this.releaseTargetRetention?.();
 +      this.releaseTargetRetention = nextRetention;
 +    }
+     this.pendingSend = null;
+     this.transcript = null;
      this.target = target;
-     this.startText = target.readDraft()?.text ?? null;
-     return this.controller.start();
-@@ -139,6 +185,8 @@ export class VoiceInputSession {
- 
-   dispose(): void {
+     const draft = target.readDraft();
++    this.startText = draft?.text ?? "";
+     this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;
+     this.publish({
+       ...this.snapshot,
+@@ -280,6 +324,8 @@ export class VoiceInputSession {
+     clearTimeout(this.silenceTimer);
+     this.pendingSend = null;
      this.controller.dispose();
 +    this.releaseTargetRetention?.();
 +    this.releaseTargetRetention = null;
      this.stopRecordingActivity();
      this.listeners.clear();
    }
-@@ -153,6 +201,10 @@ export class VoiceInputSession {
-         elapsedSeconds = 0;
-       }
-     }
+@@ -308,6 +354,10 @@ export class VoiceInputSession {
+       : null;
+     if (sendStep === "send" || sendStep === "clear") this.pendingSend = null;
+     if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
 +    if (state.phase === "idle" || (state.phase === "error" && !state.hasRetryRecording)) {
 +      this.releaseTargetRetention?.();
 +      this.releaseTargetRetention = null;
@@ -1669,10 +1626,10 @@ index 0000000000..fa1c525485
 +  });
 +}
 diff --git a/apps/mobile/src/state/use-composer-drafts.ts b/apps/mobile/src/state/use-composer-drafts.ts
-index c4c38c84cd..d59a07efdf 100644
+index dc72dc24ca..d64a7f656e 100644
 --- a/apps/mobile/src/state/use-composer-drafts.ts
 +++ b/apps/mobile/src/state/use-composer-drafts.ts
-@@ -57,6 +57,7 @@ import {
+@@ -59,6 +59,7 @@ import {
  import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
  import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
  import { appAtomRegistry } from "./atom-registry";
@@ -1680,7 +1637,7 @@ index c4c38c84cd..d59a07efdf 100644
  import {
    abortComposerDraftOperations,
    abortComposerDraftOperationsWhere,
-@@ -122,6 +123,7 @@ function nextComposerDraftReset(): number {
+@@ -144,6 +145,7 @@ function nextComposerDraftReset(): number {
  
  function markComposerDraftReset(draftKey: string): void {
    appAtomRegistry.set(composerDraftResetAtom(draftKey), nextComposerDraftReset());
@@ -1688,7 +1645,7 @@ index c4c38c84cd..d59a07efdf 100644
  }
  
  /**
-@@ -2173,10 +2175,14 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
+@@ -2251,10 +2253,14 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
      .flatMap(([, draft]) => draft.attachments);
    // Keys with no stored draft yet (an empty thread composer) can still have a pick running.
    const environmentPrefix = `${environmentId}:`;
@@ -1707,10 +1664,10 @@ index c4c38c84cd..d59a07efdf 100644
  
    if (persistTimer !== null) {
 diff --git a/apps/mobile/src/state/use-selected-thread-requests.ts b/apps/mobile/src/state/use-selected-thread-requests.ts
-index 19eec7e3a9..3c715af6e0 100644
+index c5b08f2a26..caa3784469 100644
 --- a/apps/mobile/src/state/use-selected-thread-requests.ts
 +++ b/apps/mobile/src/state/use-selected-thread-requests.ts
-@@ -51,6 +51,7 @@ import {
+@@ -52,6 +52,7 @@ import {
    type PendingUserInputDraftAnswer,
  } from "@t3tools/client-runtime/state/pending-user-input";
  import { appAtomRegistry } from "./atom-registry";
@@ -1718,7 +1675,7 @@ index 19eec7e3a9..3c715af6e0 100644
  import { useSelectedThreadPendingRequests } from "./use-thread-detail";
  import { useThreadSelection } from "./use-thread-selection";
  import { useAtomCommand } from "./use-atom-command";
-@@ -111,6 +112,53 @@ function setUserInputDraftCustomAnswer(
+@@ -112,6 +113,53 @@ function setUserInputDraftCustomAnswer(
    });
  }
  
@@ -1772,7 +1729,7 @@ index 19eec7e3a9..3c715af6e0 100644
  /** Drops a thread's answer and attachment drafts for every request outside `pendingRequestIds`. */
  function pruneResolvedRequestDrafts(
    environmentId: EnvironmentId,
-@@ -146,6 +194,9 @@ function pruneResolvedRequestDrafts(
+@@ -147,6 +195,9 @@ function pruneResolvedRequestDrafts(
        changed = true;
      }
    }
@@ -1782,7 +1739,7 @@ index 19eec7e3a9..3c715af6e0 100644
    if (changed) appAtomRegistry.set(questionAttachmentPreparationAtom, counts);
  }
  
-@@ -327,6 +378,14 @@ export function useSelectedThreadRequests() {
+@@ -333,6 +384,14 @@ export function useSelectedThreadRequests() {
        }
      }
      setUserInputDraftOption(requestKey, question, value);
@@ -1798,10 +1755,10 @@ index 19eec7e3a9..3c715af6e0 100644
  
    const onChangeUserInputCustomAnswer = (
 diff --git a/packages/client-runtime/src/voice-input/controller.test.ts b/packages/client-runtime/src/voice-input/controller.test.ts
-index 404860bca8..3b9185dabe 100644
+index e0b0a2f8bd..1d48f3990e 100644
 --- a/packages/client-runtime/src/voice-input/controller.test.ts
 +++ b/packages/client-runtime/src/voice-input/controller.test.ts
-@@ -468,4 +468,339 @@ describe("VoiceInputController", () => {
+@@ -552,4 +552,339 @@ describe("VoiceInputController", () => {
      expect(harness.controller.currentState.error).toBe("Audio route changed");
      expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///reset-empty.m4a"]);
    });
@@ -2142,27 +2099,18 @@ index 404860bca8..3b9185dabe 100644
 +  });
  });
 diff --git a/packages/client-runtime/src/voice-input/controller.ts b/packages/client-runtime/src/voice-input/controller.ts
-index b9125628d1..dd99cb91d4 100644
+index 99111d17ff..11d93f5af6 100644
 --- a/packages/client-runtime/src/voice-input/controller.ts
 +++ b/packages/client-runtime/src/voice-input/controller.ts
-@@ -57,6 +57,7 @@ export type VoiceInputState = {
-   readonly error: string | null;
+@@ -67,6 +67,7 @@ export type VoiceInputState = {
+   readonly i18nMessage?: MarkedText;
    readonly errorAction: "retry" | "settings" | null;
    readonly errorCode?: VoiceInputErrorCode;
 +  readonly hasRetryRecording?: boolean;
  };
  
- type VoiceInputFailure = { readonly message: string; readonly code?: VoiceInputErrorCode };
-@@ -87,7 +88,7 @@ export interface VoiceRecorder {
-   readonly uri: string | null;
-   prepareToRecordAsync(signal?: AbortSignal): Promise<void>;
-   record(options: { readonly forDuration: number }): void;
--  stop(): Promise<void>;
-+  stop(): Promise<unknown>;
- }
- 
- export type VoiceInputControllerDependencies = {
-@@ -101,7 +102,7 @@ export type VoiceInputControllerDependencies = {
+ export type VoiceInputFailure = ReturnType<typeof messageFromError> & {
+@@ -127,7 +128,7 @@ export type VoiceInputControllerDependencies = {
    readonly releaseRecording: () => Promise<void>;
    readonly deleteRecording: (uri: string) => void;
    /** Keep a recording whose transcription failed so the next start retries it without recording again. */
@@ -2171,16 +2119,16 @@ index b9125628d1..dd99cb91d4 100644
    /**
     * Optional cleanup of the transcript before insertion. Returning null skips it for this
     * recording; a failure falls back to the raw transcript.
-@@ -114,6 +115,8 @@ export type VoiceInputControllerDependencies = {
-     | undefined;
-   readonly onPostProcessingError?: (error: unknown) => void;
+@@ -142,6 +143,8 @@ export type VoiceInputControllerDependencies = {
+   /** An editor with uncommitted input can defer the final draft read until that input settles. */
+   readonly waitForDraft?: (signal: AbortSignal) => Promise<void> | undefined;
    readonly readDraft: () => VoiceDraftSnapshot | null;
 +  /** Checks whether the draft owner still exists when deciding to keep a failed recording. */
 +  readonly hasDraft?: () => boolean;
    readonly commitDraft: (
      text: string,
-     selection: { readonly start: number; readonly end: number },
-@@ -299,6 +302,18 @@ function transcriptionFailure(error: unknown, resolve: M): VoiceInputFailure {
+     selection: VoiceDraftSnapshot["selection"],
+@@ -373,6 +376,18 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
    };
  }
  
@@ -2199,15 +2147,15 @@ index b9125628d1..dd99cb91d4 100644
  const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
  
  export class VoiceInputController {
-@@ -307,6 +322,7 @@ export class VoiceInputController {
-   private operationToken = 0;
+@@ -382,6 +397,7 @@ export class VoiceInputController {
    private sessionToken: VoiceInputSession | null = null;
    private transcription: PreparedVoiceTranscription | null = null;
+   private recordingHandler: VoiceRecordingHandler | null = null;
 +  private preflight: Promise<{ ok: true } | { error: unknown }> | null = null;
    private liveTranscription: Promise<{ text: string | null } | { error: unknown }> | null = null;
    private transcriptionAbortController: AbortController | null = null;
    private postProcessingAbortController: AbortController | null = null;
-@@ -316,6 +332,7 @@ export class VoiceInputController {
+@@ -391,6 +407,7 @@ export class VoiceInputController {
    private readonly ownedRecordingUris = new Set<string>();
    private recordingConfigured = false;
    private finishing = false;
@@ -2215,8 +2163,8 @@ index b9125628d1..dd99cb91d4 100644
    private retryRecording: {
      uri: string;
      ownerKey: string;
-@@ -330,6 +347,12 @@ export class VoiceInputController {
-     return this.dependencies.resolve ?? mFallback;
+@@ -401,6 +418,12 @@ export class VoiceInputController {
+     this.dependencies = dependencies;
    }
  
 +  private get retryFailedRecording(): boolean {
@@ -2225,11 +2173,11 @@ index b9125628d1..dd99cb91d4 100644
 +      : Boolean(this.dependencies.retryFailedRecording);
 +  }
 +
-   private text(message: string): string {
-     return this.resolve(message);
+   get currentState(): VoiceInputState {
+     return this.state;
    }
-@@ -436,18 +459,42 @@ export class VoiceInputController {
-       if (this.transcription.start && this.recordingUri) {
+@@ -501,17 +524,42 @@ export class VoiceInputController {
+       if (this.transcription?.start && this.recordingUri) {
          const start = this.transcription.start;
          const uri = this.recordingUri;
 -        this.liveTranscription = runTranscriptionOperation(() =>
@@ -2238,8 +2186,7 @@ index b9125628d1..dd99cb91d4 100644
 -          (text) => ({ text }),
 -          (error: unknown) => {
 -            if (this.isCurrent(operationToken) && this.state.phase === "recording") {
--              const failure = transcriptionFailure(error, this.resolve);
--              void this.discardRecording(failure.message, failure.code);
+-              void this.discardRecording(transcriptionFailure(error));
 -            }
 -            return { error };
 -          },
@@ -2260,8 +2207,8 @@ index b9125628d1..dd99cb91d4 100644
 +                return { ok: true as const };
 +              }
 +              if (this.isCurrent(operationToken) && this.state.phase === "recording") {
-+                const failure = transcriptionFailure(error, this.resolve);
-+                void this.discardRecording(failure.message, failure.code);
++                const failure = transcriptionFailure(error);
++                void this.discardRecording(failure);
 +              }
 +              return { error };
 +            },
@@ -2273,17 +2220,17 @@ index b9125628d1..dd99cb91d4 100644
 +            (text) => ({ text }),
 +            (error: unknown) => {
 +              if (this.isCurrent(operationToken) && this.state.phase === "recording") {
-+                const failure = transcriptionFailure(error, this.resolve);
-+                void this.discardRecording(failure.message, failure.code);
++                const failure = transcriptionFailure(error);
++                void this.discardRecording(failure);
 +              }
 +              return { error };
 +            },
 +          );
 +        }
        }
-       this.dependencies.recorder.record({ forDuration: VOICE_RECORDING_LIMIT_SECONDS });
+       this.dependencies.recorder.record();
        this.setState({ phase: "recording", error: null, errorAction: null });
-@@ -486,14 +533,22 @@ export class VoiceInputController {
+@@ -552,14 +600,22 @@ export class VoiceInputController {
          this.setState(IDLE_STATE);
          return;
        case "preparing":
@@ -2306,7 +2253,7 @@ index b9125628d1..dd99cb91d4 100644
          this.invalidateOperation();
          this.setState(IDLE_STATE);
          return;
-@@ -522,22 +577,39 @@ export class VoiceInputController {
+@@ -584,22 +640,39 @@ export class VoiceInputController {
        this.setFailure(failure, "retry");
        return;
      }
@@ -2314,18 +2261,18 @@ index b9125628d1..dd99cb91d4 100644
 +    if (this.finishing || this.state.phase !== "recording") return;
      this.rememberRecordingUri(completedUri);
      this.recordingUri = completedUri ?? this.recordingUri;
-     return this.discardRecording(failure.message, failure.code);
+     return this.discardRecording(failure);
    }
  
    appMovedToBackground(): Promise<void> | void {
 -    return this.interruptRecording(
 -      this.state.phase === "preparing"
--        ? this.text(msg("Voice input stopped when the app moved to the background."))
+-        ? translatableMessage(msg("Voice input stopped when the app moved to the background."))
 -        : undefined,
 -    );
 +    if (this.state.phase === "preparing") {
 +      return this.interruptRecording(
-+        this.text(msg("Voice input stopped when the app moved to the background.")),
++        translatableMessage(msg("Voice input stopped when the app moved to the background.")),
 +      );
 +    }
 +    if (this.preserving) return this.preserving;
@@ -2339,7 +2286,7 @@ index b9125628d1..dd99cb91d4 100644
 +      !this.transcription.streaming
 +    ) {
 +      return this.preserveRecording(
-+        this.text(msg("Voice input stopped when the app moved to the background.")),
++        msg("Voice input stopped when the app moved to the background."),
 +        "interrupted",
 +      );
 +    }
@@ -2352,8 +2299,8 @@ index b9125628d1..dd99cb91d4 100644
 +    if (this.finishing || this.state.phase !== "recording") return;
      if (status.url && this.recordingUri && status.url !== this.recordingUri) return;
      if (status.hasError) {
-       return this.interruptRecording(status.error ?? undefined, status.url);
-@@ -563,9 +635,16 @@ export class VoiceInputController {
+       return this.interruptRecording(
+@@ -628,9 +701,16 @@ export class VoiceInputController {
          this.cancel();
          return;
        case "recording":
@@ -2370,7 +2317,7 @@ index b9125628d1..dd99cb91d4 100644
          this.invalidateOperation();
          this.setState(IDLE_STATE);
      }
-@@ -582,16 +661,23 @@ export class VoiceInputController {
+@@ -647,9 +727,16 @@ export class VoiceInputController {
      this.setState({ phase: "transcribing", error: null, errorAction: null });
  
      try {
@@ -2389,7 +2336,8 @@ index b9125628d1..dd99cb91d4 100644
        this.rememberRecordingUri(this.recordingUri);
        if (!this.isCurrent(operationToken)) return;
        const transcription = this.transcription;
-       const recordingUri = this.recordingUri;
+@@ -669,7 +756,7 @@ export class VoiceInputController {
+       }
        if (
          !transcription ||
 -        (!transcription.streaming && !recordingUri) ||
@@ -2397,7 +2345,7 @@ index b9125628d1..dd99cb91d4 100644
          !this.transcriptionAbortController ||
          !this.capturedDraft
        ) {
-@@ -607,6 +693,8 @@ export class VoiceInputController {
+@@ -681,6 +768,8 @@ export class VoiceInputController {
        const capturedDraft = this.capturedDraft;
        let transcript: string;
        try {
@@ -2406,7 +2354,7 @@ index b9125628d1..dd99cb91d4 100644
          const live = this.liveTranscription ? await this.liveTranscription : null;
          if (live && "error" in live) throw live.error;
          transcript =
-@@ -618,12 +706,17 @@ export class VoiceInputController {
+@@ -692,12 +781,17 @@ export class VoiceInputController {
            ));
        } catch (error) {
          if (this.isCurrent(operationToken)) {
@@ -2426,7 +2374,7 @@ index b9125628d1..dd99cb91d4 100644
            ) {
              this.retryRecording = {
                uri: recordingUri,
-@@ -708,6 +801,53 @@ export class VoiceInputController {
+@@ -789,6 +883,53 @@ export class VoiceInputController {
      }
    }
  
@@ -2436,7 +2384,7 @@ index b9125628d1..dd99cb91d4 100644
 +    const transcription = this.transcription;
 +    const capturedDraft = this.capturedDraft;
 +    if (!transcription || !capturedDraft) {
-+      return this.discardRecording(message, code);
++      return this.discardRecording({ ...translatableMessage(message), code });
 +    }
 +    const task = (async () => {
 +      this.finishing = true;
@@ -2477,10 +2425,10 @@ index b9125628d1..dd99cb91d4 100644
 +    return task;
 +  }
 +
-   private async discardRecording(
-     error: string | null,
-     errorCode?: VoiceInputErrorCode,
-@@ -735,6 +875,8 @@ export class VoiceInputController {
+   private async discardRecording(failure: VoiceInputFailure | null): Promise<void> {
+     this.invalidateOperation();
+     if (failure?.message) this.setFailure(failure, "retry");
+@@ -809,6 +950,8 @@ export class VoiceInputController {
          await this.dependencies.recorder.stop();
        } catch {}
      }
@@ -2489,26 +2437,14 @@ index b9125628d1..dd99cb91d4 100644
      await this.liveTranscription;
      this.liveTranscription = null;
      this.recordingUri = null;
-@@ -788,11 +930,14 @@ export class VoiceInputController {
-     errorAction: VoiceInputState["errorAction"],
-     errorCode?: VoiceInputErrorCode,
-   ): void {
--    this.setState(
--      errorCode === undefined
--        ? { phase: "error", error, errorAction }
--        : { phase: "error", error, errorAction, errorCode },
--    );
-+    const hasRetryRecording = this.retryRecording !== null;
-+    this.setState({
-+      phase: "error",
-+      error,
-+      errorAction,
-+      ...(errorCode === undefined ? {} : { errorCode }),
-+      ...(hasRetryRecording ? { hasRetryRecording: true } : {}),
-+    });
-   }
- 
-   private setFailure(failure: VoiceInputFailure, errorAction: VoiceInputState["errorAction"]) {
+@@ -870,6 +1013,7 @@ export class VoiceInputController {
+     this.setState({
+       phase: "error",
+       error: failure.message,
++      ...(this.retryRecording ? { hasRetryRecording: true } : {}),
+       errorAction,
+       ...(failure.code === undefined ? {} : { errorCode: failure.code }),
+       ...(failure.i18nMessage === undefined ? {} : { i18nMessage: failure.i18nMessage }),
 diff --git a/packages/client-runtime/src/voice-input/transcription.ts b/packages/client-runtime/src/voice-input/transcription.ts
 index 9516d5260e..d3c24fd1cb 100644
 --- a/packages/client-runtime/src/voice-input/transcription.ts

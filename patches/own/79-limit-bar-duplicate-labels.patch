@@ -1,5 +1,5 @@
 diff --git a/apps/mobile-nitro/src/features/usage/UsageLimits.tsx b/apps/mobile-nitro/src/features/usage/UsageLimits.tsx
-index 9ededc27201..14a2dc06164 100644
+index 544cc2c0ce..a83861aeea 100644
 --- a/apps/mobile-nitro/src/features/usage/UsageLimits.tsx
 +++ b/apps/mobile-nitro/src/features/usage/UsageLimits.tsx
 @@ -8,6 +8,7 @@ import {
@@ -9,8 +9,8 @@ index 9ededc27201..14a2dc06164 100644
 +  limitAccountDuplicateQualifier,
    paceRemainingPercent,
    remainingPercent,
-   type LimitAccount,
-@@ -108,9 +109,17 @@ export function useRefreshLimits(
+   usageLimitDisplayPercent,
+@@ -112,9 +113,17 @@ export function useRefreshLimits(
    return { now, refreshing, failedLabels, refresh };
  }
  
@@ -31,15 +31,15 @@ index 9ededc27201..14a2dc06164 100644
    return (
      emailInitials(account.email) || resolve(msg({ context: "fallback account name" })`Account`)
    );
-@@ -163,6 +172,7 @@ function PoolWindowCard(props: {
-   readonly description?: string;
+@@ -183,6 +192,7 @@ function PoolWindowRow(props: {
  }) {
    const { pool, now } = props;
+   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
 +  const peerAccounts = pool.columns.map((member) => member.account);
    const theme = useTheme();
    const m = useMessages();
    const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
-@@ -290,7 +300,7 @@ function PoolWindowCard(props: {
+@@ -366,7 +376,7 @@ function PoolWindowRow(props: {
                  iosRenderer="label"
                  layout={{ flex: 1 }}
                >
@@ -47,20 +47,20 @@ index 9ededc27201..14a2dc06164 100644
 +                {accountName(account, m, peerAccounts)}
                </Text>
                <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                 {`${remainingPercent(window)}%`}
+                 {`${usageLimitDisplayPercent(remainingPercent(window), showUsed)}%`}
 diff --git a/apps/mobile/src/features/usage/UsageLimitsPooled.tsx b/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
-index 06c9c42e988..7493d8cc2c4 100644
+index b816fabbaa..50c21b2304 100644
 --- a/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
 +++ b/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
-@@ -8,6 +8,7 @@ import {
+@@ -9,6 +9,7 @@ import {
    collectLimitAccounts,
    collectLimitPools,
    displayLimitWindows,
 +  limitAccountDuplicateQualifier,
    paceRemainingPercent,
    remainingPercent,
-   type LimitAccount,
-@@ -44,9 +45,17 @@ const PACE_LABEL = {
+   usageLimitDisplayPercent,
+@@ -46,9 +47,17 @@ const PACE_LABEL = {
    under: msg("Under pace"),
  } as const;
  
@@ -81,10 +81,10 @@ index 06c9c42e988..7493d8cc2c4 100644
    return (
      emailInitials(account.email) || resolve(msg({ context: "fallback account name" })`Account`)
    );
-@@ -236,6 +245,15 @@ function PoolWindowCard({
-       ) : null}
-     </>
-   );
+@@ -300,6 +309,15 @@ function PoolWindowRow({
+       </Pressable>
+     );
+   }
 +  const peerAccounts = pool.columns.map((member) => member.account);
 +  const hasDuplicateQualifiers = peerAccounts.some(
 +    (account) =>
@@ -97,7 +97,7 @@ index 06c9c42e988..7493d8cc2c4 100644
    const bar = (
      <View
        className="flex-row gap-1"
-@@ -253,14 +271,15 @@ function PoolWindowCard({
+@@ -319,6 +337,7 @@ function PoolWindowRow({
          const timeLeft = paceRemainingPercent(window, now);
          const credits = account.limits.resetCredits?.availableCount ?? 0;
          const resetsIn = resetLabels(window, now, m)?.compact;
@@ -105,17 +105,23 @@ index 06c9c42e988..7493d8cc2c4 100644
          return (
            <Pressable
              key={account.key}
-             accessibilityRole="button"
+@@ -326,11 +345,11 @@ function PoolWindowRow({
              accessibilityLabel={
-               timeLeft === null
--                ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left`
--                : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${{ timeLeft }}% of the window left`
-+                ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left`
-+                : gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left, ${{ timeLeft }}% of the window left`
+               showUsed
+                 ? timeLeft === null
+-                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used`
+-                  : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ timeLeft }}% of the window left`
++                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ used }}% used`
++                  : gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ used }}% used, ${{ timeLeft }}% of the window left`
+                 : timeLeft === null
+-                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left`
+-                  : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${{ timeLeft }}% of the window left`
++                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining }}% left`
++                  : gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining }}% left, ${{ timeLeft }}% of the window left`
              }
              accessibilityHint={gt`Show account details`}
              onPress={() => openAccount(account)}
-@@ -288,7 +307,7 @@ function PoolWindowCard({
+@@ -360,7 +379,7 @@ function PoolWindowRow({
                        numberOfLines={1}
                        className="min-w-0 shrink text-xs font-t3-medium text-foreground"
                      >
@@ -124,7 +130,7 @@ index 06c9c42e988..7493d8cc2c4 100644
                      </Text>
                    )}
                    <Text className="text-sm font-t3-bold tabular-nums text-foreground">
-@@ -346,13 +365,14 @@ function PoolWindowCard({
+@@ -420,6 +439,7 @@ function PoolWindowRow({
          const credits = account.limits.resetCredits?.availableCount ?? 0;
          const reset = resetLabels(window, now, m);
          const resetsIn = reset?.full;
@@ -132,35 +138,59 @@ index 06c9c42e988..7493d8cc2c4 100644
          return (
            <Pressable
              key={account.key}
-             accessibilityRole="button"
+@@ -427,7 +447,7 @@ function PoolWindowRow({
              accessibilityLabel={
-               resetsIn && credits
--                ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${{ resetsIn }}, ${plural(
-+                ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left, ${{ resetsIn }}, ${plural(
-                     { credits },
-                     {
-                       one: part`${{ credits }} reset credit banked`,
-@@ -360,16 +380,16 @@ function PoolWindowCard({
-                     },
-                   )}`
-                 : resetsIn
--                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${{ resetsIn }}`
-+                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left, ${{ resetsIn }}`
-                   : credits
--                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${plural(
-+                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left, ${plural(
-                         { credits },
-                         {
-                           one: part`${{ credits }} reset credit banked`,
-                           other: part`${{ credits }} reset credits banked`,
-                         },
-                       )}`
--                    : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left`
-+                    : gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining: remainingPercent(window) }}% left`
+               showUsed
+                 ? resetsIn && credits
+-                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ resetsIn }}, ${plural(
++                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ used }}% used, ${{ resetsIn }}, ${plural(
+                       { credits },
+                       {
+                         one: part`${{ credits }} reset credit banked`,
+@@ -435,18 +455,18 @@ function PoolWindowRow({
+                       },
+                     )}`
+                   : resetsIn
+-                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ resetsIn }}`
++                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ used }}% used, ${{ resetsIn }}`
+                     : credits
+-                      ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${plural(
++                      ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ used }}% used, ${plural(
+                           { credits },
+                           {
+                             one: part`${{ credits }} reset credit banked`,
+                             other: part`${{ credits }} reset credits banked`,
+                           },
+                         )}`
+-                      : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used`
++                      : gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ used }}% used`
+                 : resetsIn && credits
+-                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${{ resetsIn }}, ${plural(
++                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining }}% left, ${{ resetsIn }}, ${plural(
+                       { credits },
+                       {
+                         one: part`${{ credits }} reset credit banked`,
+@@ -454,16 +474,16 @@ function PoolWindowRow({
+                       },
+                     )}`
+                   : resetsIn
+-                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${{ resetsIn }}`
++                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining }}% left, ${{ resetsIn }}`
+                     : credits
+-                      ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${plural(
++                      ? gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining }}% left, ${plural(
+                           { credits },
+                           {
+                             one: part`${{ credits }} reset credit banked`,
+                             other: part`${{ credits }} reset credits banked`,
+                           },
+                         )}`
+-                      : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left`
++                      : gt`Segment ${{ index: index + 1 }}, ${{ account: label }}, ${{ remaining }}% left`
              }
              accessibilityHint={gt`Show account details`}
              onPress={() => openAccount(account)}
-@@ -389,7 +409,7 @@ function PoolWindowCard({
+@@ -483,7 +503,7 @@ function PoolWindowRow({
                numberOfLines={1}
                className="min-w-0 flex-1 text-sm font-t3-medium text-foreground"
              >
@@ -168,8 +198,8 @@ index 06c9c42e988..7493d8cc2c4 100644
 +              {label}
              </Text>
              <Text className="text-sm font-t3-medium tabular-nums text-foreground">
-               {remainingPercent(window)}%
-@@ -428,7 +448,7 @@ function PoolWindowCard({
+               {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
+@@ -522,7 +542,7 @@ function PoolWindowRow({
          <View className="w-44 gap-1">{summary}</View>
          <View className="min-w-0 flex-1 gap-1">
            {bar}
@@ -179,7 +209,7 @@ index 06c9c42e988..7493d8cc2c4 100644
        </View>
      );
 diff --git a/apps/web/src/components/usage/UsageLimitsPooled.tsx b/apps/web/src/components/usage/UsageLimitsPooled.tsx
-index 7d1447433e3..6f39c55b8a5 100644
+index 53431ca529..15c69e1b74 100644
 --- a/apps/web/src/components/usage/UsageLimitsPooled.tsx
 +++ b/apps/web/src/components/usage/UsageLimitsPooled.tsx
 @@ -4,6 +4,7 @@ import {
@@ -190,7 +220,7 @@ index 7d1447433e3..6f39c55b8a5 100644
    type LimitAccount,
    type LimitPool,
    type LimitPoolMember,
-@@ -105,12 +106,22 @@ function AccountAvatar({
+@@ -106,12 +107,22 @@ function AccountAvatar({
  
  function AccountName({
    account,
@@ -214,7 +244,7 @@ index 7d1447433e3..6f39c55b8a5 100644
    if (account.email) {
      return (
        <span className={cn("inline-flex min-w-0 items-center", className)}>
-@@ -118,9 +129,12 @@ function AccountName({
+@@ -119,9 +130,12 @@ function AccountName({
        </span>
      );
    }
@@ -229,7 +259,7 @@ index 7d1447433e3..6f39c55b8a5 100644
      </span>
    );
  }
-@@ -305,6 +319,7 @@ function PoolSegment({
+@@ -320,6 +334,7 @@ function PoolSegment({
    ...props
  }: {
    readonly account: LimitAccount;
@@ -237,7 +267,7 @@ index 7d1447433e3..6f39c55b8a5 100644
    readonly window: LimitPoolMember["window"];
    readonly reset: LimitPoolWindow["resets"][number] | undefined;
    readonly refillPercent: number;
-@@ -341,7 +356,11 @@ function RedeemableSegment({
+@@ -356,7 +371,11 @@ function RedeemableSegment({
        {/* The popover closed before the confirm, so progress and the outcome need a home outside it. */}
        {redeem.busy || redeem.status ? (
          <span role="status" className="col-span-full text-xs text-muted-foreground">
@@ -250,7 +280,7 @@ index 7d1447433e3..6f39c55b8a5 100644
            {redeem.busy ? gt`Using reset credit…` : redeem.status}
          </span>
        ) : null}
-@@ -351,6 +370,7 @@ function RedeemableSegment({
+@@ -366,6 +385,7 @@ function RedeemableSegment({
  
  function SegmentTriggers({
    account,
@@ -258,7 +288,7 @@ index 7d1447433e3..6f39c55b8a5 100644
    window,
    reset,
    redeem,
-@@ -360,6 +380,7 @@ function SegmentTriggers({
+@@ -375,6 +395,7 @@ function SegmentTriggers({
    index,
    showAccountName,
  }: SegmentPayload & {
@@ -266,20 +296,24 @@ index 7d1447433e3..6f39c55b8a5 100644
    readonly refillPercent: number;
    readonly color: string;
    readonly now: number;
-@@ -376,8 +397,11 @@ function SegmentTriggers({
+@@ -395,12 +416,13 @@ function SegmentTriggers({
    const refillIn = formatResetsIn(window, now, m, "refill");
    const credits = account.limits.resetCredits?.availableCount ?? 0;
    const gt = useGT();
+-  const name =
 +  const baseSegmentName =
-+    account.displayName ?? (account.email ? accountInitials(account.email) : account.driver);
+     account.displayName ?? (account.email ? accountInitials(account.email) : account.driver);
 +  const segmentAccountName = qualifier ? `${baseSegmentName} · ${qualifier}` : baseSegmentName;
    const segmentLabel = [
--    gt`${{ name: account.displayName ?? (account.email ? accountInitials(account.email) : account.driver) }}: ${{ remaining }}% left`,
-+    gt`${{ name: segmentAccountName }}: ${{ remaining }}% left`,
+     showUsed
+-      ? gt`${{ name }}: ${{ used: displayed }}% used`
+-      : gt`${{ name }}: ${{ remaining }}% left`,
++      ? gt`${{ name: segmentAccountName }}: ${{ used: displayed }}% used`
++      : gt`${{ name: segmentAccountName }}: ${{ remaining }}% left`,
      resetsIn,
      timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
      credits
-@@ -447,6 +471,7 @@ function SegmentTriggers({
+@@ -487,6 +509,7 @@ function SegmentTriggers({
            {showAccountName ? (
              <AccountName
                account={account}
@@ -287,7 +321,7 @@ index 7d1447433e3..6f39c55b8a5 100644
                className="min-w-0 truncate font-medium text-foreground"
              />
            ) : null}
-@@ -476,18 +501,26 @@ function SegmentTriggers({
+@@ -516,18 +539,26 @@ function SegmentTriggers({
            ) : null}
          </div>
        </PopoverTrigger>
@@ -315,20 +349,16 @@ index 7d1447433e3..6f39c55b8a5 100644
    readonly color: string;
    readonly now: number;
    readonly index: number;
-@@ -516,7 +549,11 @@ function LegendRow({
+@@ -557,7 +588,7 @@ function LegendRow({
          <span className="sr-only">{`${gt`Segment`} `}</span>
          <span className="relative">{index}</span>
        </span>
 -      <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
-+      <AccountName
-+        account={account}
-+        qualifier={qualifier}
-+        className="min-w-0 truncate font-medium text-foreground"
-+      />
-       <span className="shrink-0 font-semibold text-foreground tabular-nums">{remaining}%</span>
-       <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
-         {resetsIn ?? ""}
-@@ -556,6 +593,7 @@ function PoolBar({
++      <AccountName account={account} qualifier={qualifier} className="min-w-0 truncate font-medium text-foreground" />
+       <span className="shrink-0 font-semibold text-foreground tabular-nums">
+         {usageLimitDisplayPercent(remaining, showUsed)}%
+       </span>
+@@ -599,6 +630,7 @@ function PoolBar({
    readonly now: number;
  }) {
    const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
@@ -336,7 +366,7 @@ index 7d1447433e3..6f39c55b8a5 100644
    const gt = useGT();
    return (
      <div className="@container/pool min-w-0">
-@@ -563,11 +601,17 @@ function PoolBar({
+@@ -606,11 +638,17 @@ function PoolBar({
          className="grid gap-x-1 gap-y-1"
          style={{ gridTemplateColumns: `repeat(${pool.columns.length}, minmax(0, 1fr))` }}
        >
@@ -356,7 +386,7 @@ index 7d1447433e3..6f39c55b8a5 100644
                window={member.window}
                reset={restores.get(member.account.key)}
                refillPercent={member.refillPercent}
-@@ -584,12 +628,13 @@ function PoolBar({
+@@ -627,12 +665,13 @@ function PoolBar({
              >
                <AccountName
                  account={member.account}
@@ -373,7 +403,7 @@ index 7d1447433e3..6f39c55b8a5 100644
      </div>
    );
 diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
-index 9dc369898e7..afb3965187b 100644
+index 5b50e62c03..1fa9792828 100644
 --- a/packages/shared/src/usageLimits.test.ts
 +++ b/packages/shared/src/usageLimits.test.ts
 @@ -18,6 +18,7 @@ import {
@@ -383,8 +413,8 @@ index 9dc369898e7..afb3965187b 100644
 +  limitAccountDuplicateQualifier,
    paceOf,
    paceRemainingPercent,
-   resolveNewThreadModelSelection,
-@@ -1224,4 +1225,265 @@ describe("sameUsageLimitCommandCoverage", () => {
+   usageLimitDisplayPercent,
+@@ -1232,4 +1233,265 @@ describe("sameUsageLimitCommandCoverage", () => {
      expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
      expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
    });
@@ -651,10 +681,10 @@ index 9dc369898e7..afb3965187b 100644
 +  });
  });
 diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
-index 3bf6c63bc9f..a4de6cc3517 100644
+index 9c52302e2e..9a3916407f 100644
 --- a/packages/shared/src/usageLimits.ts
 +++ b/packages/shared/src/usageLimits.ts
-@@ -682,6 +682,93 @@ function accountSortName(account: LimitAccount): string {
+@@ -696,6 +696,93 @@ function accountSortName(account: LimitAccount): string {
    return (account.displayName ?? account.email ?? account.key).toLowerCase();
  }
  
