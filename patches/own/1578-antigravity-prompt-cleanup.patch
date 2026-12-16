@@ -1,92 +1,1735 @@
 diff --git a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
-index 8fc0e774ee..80d5de0124 100644
+index 8fc0e774..77e6fce8 100644
 --- a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
-@@ -3336,3 +3336,70 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
+@@ -374,6 +374,7 @@ interface OpenAgyOptions {
+   readonly supportsNativeGoals?: Effect.Effect<boolean>;
+   readonly onSessionEvent?: AntigravityAdapterOptions["onSessionEvent"];
+   readonly flavorOverrides?: Partial<AcpAdapterFlavor>;
++  readonly beforeResponse?: (index: number, requestId: string) => Effect.Effect<void>;
+   readonly enableContinuation?: boolean;
+   readonly ensureThread?: boolean;
+   readonly runtime?:
+@@ -432,7 +433,17 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
+         });
+         controllers.push(fake.controller);
+         yield* Effect.addFinalizer(() => fake.controller.close());
+-        return fake.attach(runtimeInput);
++        return fake.attach(
++          options.beforeResponse === undefined
++            ? runtimeInput
++            : {
++                ...runtimeInput,
++                onOutgoingResponse: (id) =>
++                  options.beforeResponse!(index, id).pipe(
++                    Effect.andThen(runtimeInput.onOutgoingResponse?.(id) ?? Effect.void),
++                  ),
++              },
++        );
+       }),
+   };
+ 
+@@ -3336,3 +3347,544 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
      }).pipe(Effect.provide(layerSession)),
    );
  });
 +
-+it.effect.each([false, true])(
-+  "declines a steer during a question or cancels an orphan if the question races dispatch (race=%s)",
-+  (race) =>
++describe("Antigravity prompt refusal", () => {
++  const blocked = () =>
++    acpRequestError({
++      code: -32603,
++      message: "The running prompt is waiting for a permission or question answer",
++    });
++  const question = (ctrl: FakeAcpRuntimeController) =>
++    ctrl.requestPermission({
++      sessionId: SESSION_ID,
++      toolCall: { toolCallId: "interaction_1", kind: "other", title: "Which port?" },
++      options: [
++        { optionId: "3000", name: "3000", kind: "allow_once" },
++        { optionId: "8080", name: "8080", kind: "allow_once" },
++      ],
++    });
++
++  it.effect.each(["already open", "deferred", "immediate", "before dispatch"] as const)(
++    "keeps a question answerable when steering (%s)",
++    (ordering) =>
++      Effect.gen(function* () {
++        const first = yield* Deferred.make<void>();
++        const sent = yield* Deferred.make<void>();
++        const reject = yield* Deferred.make<void>();
++        let count = 0;
++        const agy = yield* openAgyHarness({
++          agentVersion: "1.5.11",
++          runtime: {
++            manualDispatch: ordering === "before dispatch",
++            onPrompt: Effect.fnUntraced(function* (_payload, opts, ctrl) {
++              if (++count === 1) {
++                yield* Deferred.succeed(opts!.dispatched!, undefined);
++                yield* ctrl.emitSessionUpdate(u.msg("Working"));
++                if (ordering === "immediate") yield* ctrl.emitSessionUpdate(AGY_USAGE);
++                yield* Deferred.await(first);
++                yield* ctrl.emitSessionUpdate(u.msg("Done"));
++                yield* ctrl.emitSessionUpdate(AGY_USAGE);
++                return END_TURN;
++              }
++              yield* Deferred.succeed(sent, undefined);
++              yield* Deferred.await(reject);
++              return yield* Effect.fail(blocked());
++            }),
++          },
++        });
++        const turn = yield* agy.thread.startTurn("chart");
++        yield* agy.harness.awaitEventOf(
++          "turn_item.updated",
++          (e) => e.turnItem.type === "assistant_message",
++        );
++        const steer =
++          ordering === "already open"
++            ? undefined
++            : yield* turn
++                .steer("Task finished")
++                .pipe(Effect.forkScoped({ startImmediately: true }));
++        if (steer) yield* Deferred.await(sent);
++        const answering = yield* question(agy.controller()).pipe(
++          Effect.forkScoped({ startImmediately: true }),
++        );
++        const request = yield* turn.awaitRequest();
++        if (!steer) {
++          assert.equal(
++            (yield* Effect.flip(turn.steer("Task finished")))._tag,
++            "ProviderAdapterSteerDeclinedError",
++          );
++          assert.equal(count, 1);
++        } else {
++          yield* Deferred.succeed(reject, undefined);
++          if (ordering === "before dispatch") {
++            assert.equal(
++              (yield* Effect.flip(Fiber.join(steer)))._tag,
++              "ProviderAdapterSteerDeclinedError",
++            );
++          } else {
++            const id = yield* Fiber.join(steer);
++            yield* agy.harness.awaitEventOf(
++              "steer.updated",
++              (e) => e.messageId === id && e.status === "pending",
++            );
++          }
++        }
++        assert.equal(agy.controller().cancels(), 0);
++        assert.isEmpty(agy.harness.terminals());
++        yield* turn.respond({ requestId: request.id, answers: { interaction_1: "3000" } });
++        assert.deepEqual(yield* Fiber.join(answering), {
++          outcome: { outcome: "selected", optionId: "3000" },
++        });
++        yield* Deferred.succeed(first, undefined);
++        assert.equal((yield* turn.awaitTerminal()).status, "completed");
++        assert.deepEqual(
++          agy.harness.eventsOf("steer.updated").map((e) => e.status),
++          ordering === "deferred" || ordering === "immediate" ? ["pending"] : [],
++        );
++      }).pipe(Effect.provide(layerSession)),
++  );
++
++  it.effect.each([
++    "waiting for a permission or question answer",
++    "Can't add this prompt to session",
++  ] as const)("replaces the runtime after a fatal prompt refusal (%s)", (message) =>
 +    Effect.gen(function* () {
-+      const rejected = yield* Deferred.make<
-+        EffectAcpSchema.PromptResponse,
-+        EffectAcpErrors.AcpError
-+      >();
-+      const sent = yield* Deferred.make<void>();
++      const resumes: string[] = [];
++      const agy = yield* openAgyHarness({
++        runtime: (index) => ({
++          onPrompt: () =>
++            index === 0
++              ? Effect.fail(acpRequestError({ code: -32603, message }))
++              : Effect.succeed(END_TURN),
++          onResumeSession: (id) => {
++            resumes.push(id);
++            return Effect.succeed(agyStartResult(id));
++          },
++        }),
++      });
++      assert.equal((yield* agy.thread.turn("first")).terminal.status, "failed");
++      assert.equal((yield* agy.thread.turn("retry")).terminal.status, "completed");
++      assert.deepEqual(resumes, [SESSION_ID]);
++      assert.equal(agy.spawnCount(), 2);
++    }).pipe(Effect.provide(layerSession)),
++  );
++
++  it.effect(
++    "fails an accepted steer on a real model error and ignores late cancel failure after replacement",
++    () =>
++      Effect.gen(function* () {
++        const fail = yield* Deferred.make<void>();
++        const cancelled = yield* Deferred.make<void>();
++        const late = yield* Deferred.make<void>();
++        const error = acpRequestError({ code: -32603, message: "Model execution failed" });
++        let observed: unknown;
++        let count = 0;
++        const agy = yield* openAgyHarness({
++          agentVersion: "1.5.11",
++          flavorOverrides: {
++            promptFailure: (cause) => {
++              observed = cause;
++              return {
++                class: "provider_error",
++                message: "Model execution failed",
++                code: null,
++                retryable: false,
++              };
++            },
++          },
++          runtime: (index) => ({
++            onPrompt: Effect.fnUntraced(function* (_p, _o, ctrl) {
++              if (index > 0) return END_TURN;
++              if (++count === 1) return yield* Effect.never;
++              yield* ctrl.emitSessionUpdate(u.msg("Running the requested follow-up"));
++              yield* Deferred.await(fail);
++              return yield* Effect.fail(error);
++            }),
++            onCancel: () =>
++              Deferred.await(late).pipe(
++                Effect.andThen(Deferred.succeed(cancelled, undefined)),
++                Effect.andThen(Effect.fail(acpTransportError("retired"))),
++              ),
++          }),
++        });
++        const turn = yield* agy.thread.startTurn("first");
++        yield* turn.steer("follow up");
++        yield* agy.harness.awaitEventOf(
++          "turn_item.updated",
++          (e) => e.turnItem.type === "assistant_message",
++        );
++        yield* Deferred.succeed(fail, undefined);
++        const terminal = yield* turn.awaitTerminal();
++        assert.equal(terminal.status, "failed");
++        assert.strictEqual(observed, error);
++        assert.equal(agy.controller().cancels(), 1);
++        assert.equal((yield* agy.thread.turn("retry")).terminal.status, "completed");
++        yield* Deferred.succeed(late, undefined);
++        yield* Deferred.await(cancelled);
++        assert.equal((yield* agy.thread.turn("next")).terminal.status, "completed");
++        assert.equal(agy.spawnCount(), 2);
++      }).pipe(Effect.provide(layerSession)),
++  );
++
++  it.effect.each([
++    { reverse: false, silent: false },
++    { reverse: true, silent: false },
++    { reverse: false, silent: true },
++    { reverse: true, silent: true },
++  ])(
++    "restores the original checker once (reverse=$reverse, silent=$silent)",
++    ({ reverse, silent }) =>
++      Effect.gen(function* () {
++        const gates = [
++          yield* Deferred.make<void>(),
++          yield* Deferred.make<void>(),
++          yield* Deferred.make<void>(),
++        ];
++        const ready = yield* Deferred.make<void>();
++        const checks: number[] = [];
++        let nextCheck = 0;
++        let count = 0;
++        const agy = yield* openAgyHarness({
++          agentVersion: "1.5.11",
++          flavorOverrides: {
++            unsettledReplyVerifyGrace: "10 seconds",
++            watchPromptOutcome: () => {
++              const id = ++nextCheck;
++              return Effect.succeed(() =>
++                Effect.sync(() => {
++                  checks.push(id);
++                  return "completed" as const;
++                }),
++              );
++            },
++          },
++          runtime: {
++            onPrompt: Effect.fnUntraced(function* (_p, _o, ctrl) {
++              const id = count++;
++              if (id === 0) {
++                yield* ctrl.emitSessionUpdate(u.msg("Reply"));
++                yield* ctrl.emitSessionUpdate(AGY_USAGE);
++                yield* Deferred.succeed(ready, undefined);
++              }
++              yield* Deferred.await(gates[id]!);
++              if (id > 0) return yield* Effect.fail(blocked());
++              return END_TURN;
++            }),
++          },
++        });
++        const turn = yield* agy.thread.startTurn("first");
++        yield* Deferred.await(ready);
++        yield* turn.steer("second");
++        yield* turn.steer("third");
++        for (const index of reverse ? [2, 1] : [1, 2]) {
++          yield* Deferred.succeed(gates[index]!, undefined);
++          yield* TestClock.adjust(0);
++        }
++        if (silent) yield* TestClock.adjust("10 seconds");
++        else yield* Deferred.succeed(gates[0]!, undefined);
++        assert.equal((yield* turn.awaitTerminal()).status, "completed");
++        assert.deepEqual(checks, [1]);
++        assert.deepEqual(
++          agy.harness.eventsOf("steer.updated").map((e) => e.status),
++          ["pending", "pending"],
++        );
++      }).pipe(Effect.provide(layerSession)),
++  );
++
++  it.effect("keeps a detached continuation reply open when a steer is refused", () =>
++    Effect.gen(function* () {
++      const agy = yield* openRunningCommand(
++        { IsDaemon: true, WaitMsBeforeAsync: 500 },
++        {
++          agentVersion: "1.5.11",
++          onFollowUpPrompt: () => Effect.fail(blocked()),
++        },
++      );
++      yield* agy.thread.turn("first");
++      yield* agy.send(u.cmdDone(agy.command));
++      yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
++      const turn = yield* agy.thread.startTurn("first", agy.continuation);
++      yield* agy.send(u.msg("Still "));
++      yield* turn.steer("follow up");
++      yield* Queue.take(agy.promptSettledWithBackgroundWork);
++      assert.lengthOf(agy.harness.terminals(), 1);
++      yield* agy.send(u.msg("working"));
++      yield* agy.send(AGY_USAGE);
++      yield* TestClock.adjust("3 seconds");
++      assert.equal((yield* turn.awaitTerminal()).status, "completed");
++      assert.isTrue(
++        agy.harness
++          .turnItems(turn)
++          .some((i) => i.type === "assistant_message" && i.text === "Still working"),
++      );
++    }).pipe(Effect.provide(layerSession)),
++  );
++
++  it.effect.each(["ack", "timeout", "question", "stop", "superseded"] as const)(
++    "revalidates a steer after an automatic permission answer (%s)",
++    (mode) =>
++      Effect.gen(function* () {
++        const responding = yield* Deferred.make<void>();
++        const release = yield* Deferred.make<void>();
++        const ready = yield* Deferred.make<void>();
++        let sends = 0;
++        const agy = yield* openAgyHarness({
++          agentVersion: "1.5.11",
++          beforeResponse: () =>
++            Deferred.succeed(responding, undefined).pipe(Effect.andThen(Deferred.await(release))),
++          runtime: {
++            onPrompt: Effect.fnUntraced(function* () {
++              if (++sends === 1) {
++                yield* Deferred.succeed(ready, undefined);
++                return yield* Effect.never;
++              }
++              return END_TURN;
++            }),
++          },
++        });
++        const turn = yield* agy.thread.startTurn("first");
++        yield* Deferred.await(ready);
++        const answer = yield* agy
++          .controller()
++          .requestPermission({
++            sessionId: SESSION_ID,
++            toolCall: { toolCallId: "exec", kind: "execute", title: "Build" },
++            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
++          })
++          .pipe(Effect.forkScoped({ startImmediately: true }));
++        yield* Deferred.await(responding);
++        const steer = yield* turn
++          .steer("second")
++          .pipe(Effect.forkScoped({ startImmediately: true }));
++        yield* TestClock.adjust("4 seconds");
++        assert.equal(sends, 1);
++        const later =
++          mode === "superseded"
++            ? yield* turn.steer("third").pipe(Effect.forkScoped({ startImmediately: true }))
++            : undefined;
++        if (mode === "question") {
++          yield* question(agy.controller()).pipe(Effect.forkScoped({ startImmediately: true }));
++          yield* turn.awaitRequest();
++        }
++        if (mode === "stop") {
++          const stop = yield* turn
++            .interrupt({ requestRuntimeRestart: true })
++            .pipe(Effect.forkScoped({ startImmediately: true }));
++          yield* TestClock.adjust("1 second");
++          yield* Fiber.join(stop);
++          assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
++          const failure = yield* Effect.flip(Fiber.join(steer));
++          assert.equal(failure._tag, "ProviderAdapterSteerRunError");
++          assert.instanceOf(failure.cause, ProviderAdapter.ProviderAdapterProtocolError);
++        }
++        if (mode === "timeout") {
++          yield* TestClock.adjust("1 second");
++          assert.equal(sends, 2);
++        }
++        yield* Deferred.succeed(release, undefined);
++        yield* Fiber.join(answer);
++        if (mode === "stop") {
++          assert.equal(sends, 1);
++          return;
++        }
++        if (mode === "question" || mode === "superseded") {
++          assert.equal(
++            (yield* Effect.flip(Fiber.join(steer)))._tag,
++            "ProviderAdapterSteerDeclinedError",
++          );
++          if (mode === "question") {
++            assert.equal(sends, 1);
++            assert.isEmpty(agy.harness.terminals());
++            assert.isEmpty(agy.harness.eventsOf("steer.updated"));
++            return;
++          }
++        } else yield* Fiber.join(steer);
++        if (later) yield* Fiber.join(later);
++        assert.equal(sends, 2);
++        assert.equal((yield* turn.awaitTerminal()).status, "completed");
++      }).pipe(Effect.provide(layerSession)),
++  );
++
++  it.effect("stops a streaming reply after a refused steer without waiting for usage", () =>
++    Effect.gen(function* () {
 +      let count = 0;
++      const started = yield* Deferred.make<void>();
++      const cancel = yield* Deferred.make<void>();
 +      const agy = yield* openAgyHarness({
 +        agentVersion: "1.5.11",
 +        runtime: {
-+          onPrompt: Effect.fn("questionDuringSteer")(function* (_payload, _opts, ctrl) {
-+            if (++count === 1) {
-+              yield* ctrl.emitSessionUpdate(u.msg("Working"));
-+              return yield* Effect.never;
-+            }
-+            yield* Deferred.succeed(sent, undefined);
-+            return yield* Deferred.await(rejected);
++          onPrompt: Effect.fnUntraced(function* (_p, _o, ctrl) {
++            if (++count > 1) return yield* Effect.fail(blocked());
++            yield* ctrl.emitSessionUpdate(u.msg("Working"));
++            yield* Deferred.succeed(started, undefined);
++            yield* Deferred.await(cancel);
++            return { stopReason: "cancelled" as const };
++          }),
++          onCancel: () => Deferred.succeed(cancel, undefined).pipe(Effect.asVoid),
++        },
++      });
++      const turn = yield* agy.thread.startTurn("first");
++      yield* Deferred.await(started);
++      yield* turn.steer("follow up");
++      yield* TestClock.adjust(0);
++      yield* turn.interrupt();
++      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
++    }).pipe(Effect.provide(layerSession)),
++  );
++
++  it.effect("does not recheck a settled predecessor after a pre-dispatch decline", () =>
++    Effect.gen(function* () {
++      let checks = 0;
++      let count = 0;
++      let hold = true;
++      const agy = yield* openAgyHarness({
++        agentVersion: "1.5.11",
++        flavorOverrides: {
++          hasPendingReply: () => Effect.succeed(hold),
++          watchPromptOutcome: () =>
++            Effect.succeed(() =>
++              Effect.sync(() => {
++                checks++;
++                return "completed" as const;
++              }),
++            ),
++        },
++        runtime: {
++          manualDispatch: true,
++          onPrompt: Effect.fnUntraced(function* (_p, opts) {
++            if (++count > 1) return yield* Effect.fail(blocked());
++            yield* Deferred.succeed(opts!.dispatched!, undefined);
++            return END_TURN;
 +          }),
 +        },
 +      });
-+      const turn = yield* agy.thread.startTurn("chart");
-+      yield* agy.harness.awaitEventOf(
-+        "turn_item.updated",
-+        (e) => e.turnItem.type === "assistant_message",
++      const turn = yield* agy.thread.startTurn("first");
++      yield* Queue.take(agy.promptCallbacks);
++      assert.equal(
++        (yield* Effect.flip(turn.steer("second")))._tag,
++        "ProviderAdapterSteerDeclinedError",
 +      );
-+      if (race) {
-+        yield* turn.steer("Task finished");
-+        yield* Deferred.await(sent);
-+      }
-+      const question = yield* agy
-+        .controller()
-+        .requestPermission({
-+          sessionId: SESSION_ID,
-+          toolCall: { toolCallId: "interaction_1", kind: "other", title: "Which port?" },
-+          options: [
-+            { optionId: "3000", name: "3000", kind: "allow_once" },
-+            { optionId: "8080", name: "8080", kind: "allow_once" },
-+          ],
-+        })
-+        .pipe(Effect.forkScoped({ startImmediately: true }));
-+      yield* turn.awaitRequest(() => true);
-+      if (!race) {
-+        assert.equal(
-+          (yield* Effect.flip(turn.steer("Task finished")))._tag,
-+          "ProviderAdapterSteerDeclinedError",
-+        );
-+        assert.equal(count, 1);
-+        return;
-+      }
-+      yield* Deferred.fail(
-+        rejected,
-+        new EffectAcpErrors.AcpRequestError({
-+          code: -32603,
-+          errorMessage:
-+            "Can't add this prompt to session mock-session-1: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again",
-+          method: "session/prompt",
-+        }),
++      yield* Queue.take(agy.promptCallbacks);
++      assert.equal(checks, 1);
++      hold = false;
++      yield* agy.send(AGY_USAGE);
++      yield* TestClock.adjust("3 seconds");
++      assert.equal((yield* turn.awaitTerminal()).status, "completed");
++    }).pipe(Effect.provide(layerSession)),
++  );
++
++  it.effect(
++    "a late permission acknowledgement cannot release a reused request id on the next runtime",
++    () =>
++      Effect.gen(function* () {
++        const gates = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
++        const entered = yield* Queue.unbounded<string>();
++        const fail = yield* Deferred.make<void>();
++        let sends = 0;
++        const agy = yield* openAgyHarness({
++          agentVersion: "1.5.11",
++          beforeResponse: (index, id) =>
++            Queue.offer(entered, id).pipe(Effect.andThen(Deferred.await(gates[index]!))),
++          runtime: (index) => ({
++            onPrompt: Effect.fnUntraced(function* () {
++              sends++;
++              if (index === 0) {
++                yield* Deferred.await(fail);
++                return yield* Effect.fail(blocked());
++              }
++              if (sends === 2) return yield* Effect.never;
++              return END_TURN;
++            }),
++          }),
++        });
++        const answer = () =>
++          agy
++            .controller()
++            .requestPermission({
++              sessionId: SESSION_ID,
++              toolCall: { toolCallId: "exec", kind: "execute", title: "Build" },
++              options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
++            })
++            .pipe(Effect.forkScoped({ startImmediately: true }));
++        const first = yield* agy.thread.startTurn("first");
++        const oldAnswer = yield* answer();
++        const id = yield* Queue.take(entered);
++        yield* Deferred.succeed(fail, undefined);
++        assert.equal((yield* first.awaitTerminal()).status, "failed");
++        const next = yield* agy.thread.startTurn("second");
++        const newAnswer = yield* answer();
++        assert.equal(yield* Queue.take(entered), id);
++        const steer = yield* next
++          .steer("steer")
++          .pipe(Effect.forkScoped({ startImmediately: true }));
++        yield* Deferred.succeed(gates[0]!, undefined);
++        yield* Fiber.join(oldAnswer);
++        yield* TestClock.adjust("1 second");
++        assert.equal(sends, 2);
++        yield* Deferred.succeed(gates[1]!, undefined);
++        yield* Fiber.join(newAnswer);
++        yield* Fiber.join(steer);
++        assert.equal((yield* next.awaitTerminal()).status, "completed");
++        assert.equal(sends, 3);
++      }).pipe(Effect.provide(layerSession)),
++  );
++
++  it.effect("cancels a stranded prompt and question when an internal resume fails", () =>
++    Effect.gen(function* () {
++      let count = 0;
++      const started = yield* Deferred.make<void>();
++      const resuming = yield* Deferred.make<void>();
++      const fail = yield* Deferred.make<void>();
++      const agy = yield* openAgyHarness({
++        agentVersion: "1.5.11",
++        flavorOverrides: {
++          watchPromptOutcome: () =>
++            Effect.succeed(() =>
++              Effect.succeed(
++                count === 2
++                  ? {
++                      failure: {
++                        class: "provider_error" as const,
++                        message: "Try again",
++                        code: null,
++                        retryable: true,
++                      },
++                      threadDisposition: "reusable" as const,
++                      resumeWith: "continue",
++                    }
++                  : undefined,
++              ),
++            ),
++        },
++        runtime: {
++          onPrompt: Effect.fnUntraced(function* () {
++            if (++count === 1) {
++              yield* Deferred.succeed(started, undefined);
++              return yield* Effect.never;
++            }
++            if (count === 3) {
++              yield* Deferred.succeed(resuming, undefined);
++              yield* Deferred.await(fail);
++              return yield* Effect.fail(blocked());
++            }
++            return END_TURN;
++          }),
++        },
++      });
++      const turn = yield* agy.thread.startTurn("first");
++      yield* Deferred.await(started);
++      yield* turn.steer("next");
++      yield* Deferred.await(resuming);
++      const answer = yield* question(agy.controller()).pipe(
++        Effect.forkScoped({ startImmediately: true }),
 +      );
++      yield* turn.awaitRequest();
++      yield* Deferred.succeed(fail, undefined);
 +      assert.equal((yield* turn.awaitTerminal()).status, "failed");
 +      assert.equal(agy.controller().cancels(), 1);
-+      assert.deepEqual(yield* Fiber.join(question), { outcome: { outcome: "cancelled" } });
++      assert.deepEqual(yield* Fiber.join(answer), { outcome: { outcome: "cancelled" } });
++      assert.equal((yield* agy.thread.turn("retry")).terminal.status, "completed");
++      assert.equal(agy.spawnCount(), 2);
 +    }).pipe(Effect.provide(layerSession)),
++  );
++});
+diff --git a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
+index ff0255b5..0132b1f4 100644
+--- a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
++++ b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
+@@ -137,6 +137,22 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
+   };
+ };
+ 
++function isAntigravityPromptBlockedError(error: unknown): boolean {
++  if (
++    typeof error !== "object" ||
++    error === null ||
++    !("_tag" in error) ||
++    error._tag !== "AcpRequestError" ||
++    !("errorMessage" in error) ||
++    typeof error.errorMessage !== "string"
++  )
++    return false;
++  return (
++    error.errorMessage.includes("waiting for a permission or question answer") ||
++    error.errorMessage.includes("Can't add this prompt to session")
++  );
++}
++
+ interface AntigravityFlavorServices {
+   readonly random: SecureRandom.SecureRandom["Service"];
+   readonly fileSystem: FileSystem.FileSystem;
+@@ -322,6 +338,7 @@ export function makeAntigravityAcpAdapterFlavor(
+     preserveRuntimeOnSettledInterrupt: true,
+     // Recycle agy on explicit Stop so an off-by-one/wedged prompt cannot poison later turns.
+     restartRuntimeAfterInterrupt: true,
++    restartRuntimeAfterPromptError: isAntigravityPromptBlockedError,
+     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
+     steersWithPrompt: antigravitySteersWithPrompt,
+     promptSteerBoundary: createAntigravityPromptSteerBoundary,
+diff --git a/apps/server/src/orchestration-v2/AutomaticWakeHumanRequest.test.ts b/apps/server/src/orchestration-v2/AutomaticWakeHumanRequest.test.ts
+new file mode 100644
+index 00000000..1ea1e293
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/AutomaticWakeHumanRequest.test.ts
+@@ -0,0 +1,244 @@
++import { assert, it } from "@effect/vitest";
++import { MessageId, ScheduledTaskId, type ThreadId } from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
++import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
++import { projectionOf } from "../../testkit/story/ThreadCommands.ts";
++
++const story = Story.make({ name: "automatic-wake-human-request" });
++const notice = (summary: string) =>
++  ({
++    createdBy: "agent",
++    creationSource: "server",
++    notification: {
++      source: { kind: "delegated_task", taskIds: [] },
++      outcome: "completed",
++      summary,
++    },
++  }) as const;
++
++// The standard story steer event finds user_message items only.
++const unreadNotice = (threadId: ThreadId) =>
++  Story.emit({
++    _tag: "ProviderEventBuilder",
++    label: "unread notification",
++    threadId,
++    build: Effect.fnUntraced(function* (turn, ctx) {
++      const p = yield* projectionOf(ctx.orchestrator, threadId);
++      const message = p.messages.findLast(
++        (m) => m.runId === turn.runId && (m.notification || m.delegatedCompletion),
++      );
++      assert.isDefined(message);
++      return {
++        events: [
++          {
++            type: "steer.updated" as const,
++            driver: turn.driver,
++            threadId,
++            runId: turn.runId,
++            messageId: message.id,
++            status: "pending" as const,
++          },
++        ],
++        ingested: (e) =>
++          e.type === "turn-item.updated" &&
++          e.payload.type === "notification" &&
++          e.payload.status === "pending",
++      };
++    }),
++  });
++
++it.effect.each(["question", "approval", "secret"] as const)(
++  "queues automatic wakes during a live %s",
++  (kind) => {
++    const parent = Thread.ref("parent");
++    const child = Thread.ref("child");
++    return story(
++      Story.runningTurn(parent, "delegate"),
++      Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
++      Story.turnStarts(child),
++      Story.emit(
++        kind === "question"
++          ? Provider.userInputRequest(parent, { id: "question" })
++          : kind === "approval"
++            ? Provider.approvalRequest(parent, { id: "approval" })
++            : Provider.turnItem(parent, {
++                id: "card",
++                type: "secret_request",
++                secretStatus: "pending",
++                status: "waiting",
++                label: "Access",
++                reason: "Sign in",
++              }),
++      ),
++      ...(kind === "question"
++        ? [
++            Story.when(
++              Thread.steer(parent, "explicit send", { createdBy: "agent", creationSource: "mcp" }),
++            ),
++            Story.rejected("OrchestratorSteerBlockedByQuestionError"),
++          ]
++        : []),
++      Story.when(
++        Thread.steer(parent, "server wake", { createdBy: "agent", creationSource: "server" }),
++      ),
++      Story.when(
++        Thread.restart(parent, "scheduled", { scheduledTaskId: ScheduledTaskId.make("schedule") }),
++      ),
++      Story.when(Thread.promoteQueued(parent, 1, { unattended: true })),
++      Story.rejected("OrchestratorDispatchError", /stays queued/),
++      Story.when(Thread.queue(parent, "notice", notice("notice"))),
++      Story.emit(Provider.assistantMessage(child, "Review complete")),
++      Story.emit(Provider.turnCompleted(child)),
++      Story.runs(parent, ["running", "queued", "queued", "queued", "queued"]),
++      Story.projection(parent, (p) => {
++        if (kind === "secret")
++          assert.isTrue(
++            p.turnItems.some((i) => i.type === "secret_request" && i.secretStatus === "pending"),
++          );
++        else assert.isTrue(p.runtimeRequests.some((r) => r.status === "pending"));
++      }),
++    );
++  },
 +);
++
++it.effect("reopens a delegated completion once when its accepted steer goes unread", () => {
++  const parent = Thread.ref("parent");
++  const child = Thread.ref("child");
++  return story(
++    Story.runningTurn(parent, "delegate"),
++    Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
++    Story.turnStarts(child),
++    Story.emit(Provider.assistantMessage(child, "Review complete")),
++    Story.emit(Provider.turnCompleted(child)),
++    Story.call(Provider.steerTurn, { threadId: parent }),
++    Story.succeed(Provider.steerTurn),
++    unreadNotice(parent),
++    Story.emit(Provider.turnCompleted(parent)),
++    Story.turnStarts(parent, /Review complete/),
++    Story.emit(Provider.turnCompleted(parent)),
++    Story.runs(parent, ["completed", "completed"]),
++  );
++});
++
++it.effect.each(["stop", "hold", "cancel"] as const)(
++  "handles unread notifications in order on %s",
++  (mode) => {
++    const t = Thread.ref("notices");
++    const steer = (text: string) => [
++      Story.when(Thread.queue(t, text, notice(text))),
++      Story.call(Provider.steerTurn, { threadId: t }),
++      Story.succeed(Provider.steerTurn),
++      unreadNotice(t),
++    ];
++    return story(
++      Story.runningTurn(t, "first"),
++      Story.when(Thread.queue(t, "held")),
++      Story.advance("1 millis"),
++      ...steer("N1"),
++      ...steer("N2"),
++      ...(mode === "stop"
++        ? [
++            Story.when(Thread.stop(t)),
++            Story.turnInterrupts(t),
++            Story.runs(t, ["interrupted", "queued:held"]),
++            Story.projection(t, (p) => {
++              assert.deepEqual(
++                p.turnItems.filter((i) => i.type === "notification").map((i) => i.status),
++                ["cancelled", "cancelled"],
++              );
++              assert.isFalse(p.turnItems.some((i) => i.title === "Steer delivery not confirmed"));
++            }),
++          ]
++        : [
++            Story.emit(Provider.turnFailed(t, { message: "Provider disconnected" })),
++            Story.runs(t, ["failed", "queued:held", "queued:held", "queued:held"]),
++            Story.projection(t, (p) => {
++              const queued = p.runs
++                .filter((r) => r.status === "queued")
++                .toSorted((a, b) => a.queuePosition! - b.queuePosition!);
++              assert.deepEqual(
++                queued.map((r) => p.messages.find((m) => m.id === r.userMessageId)?.text),
++                ["held", "N1", "N2"],
++              );
++              assert.deepEqual(
++                p.turnItems.filter((i) => i.type === "notification").map((i) => i.runId),
++                queued.slice(1).map((r) => r.id),
++              );
++            }),
++            ...(mode === "cancel"
++              ? [
++                  Story.when(Thread.cancelQueued(t, 2)),
++                  Story.projection(t, (p) =>
++                    assert.deepEqual(
++                      p.turnItems.filter((i) => i.type === "notification").map((i) => i.status),
++                      ["pending", "cancelled"],
++                    ),
++                  ),
++                ]
++              : []),
++            Story.when(Thread.resumeQueue(t)),
++            Story.turnStarts(t, "held"),
++            Story.emit(Provider.turnCompleted(t)),
++            Story.turnStarts(t, "N1"),
++            Story.emit(Provider.turnCompleted(t)),
++            ...(mode === "hold"
++              ? [
++                  Story.turnStarts(t, "N2"),
++                  Story.emit(Provider.turnCompleted(t)),
++                  Story.runs(t, ["failed", "completed", "completed", "completed"]),
++                ]
++              : []),
++          ]),
++    );
++  },
++);
++
++it.effect("cancels the unread item if a child question closes before redelivery", () => {
++  const parent = Thread.ref("parent");
++  const child = Thread.ref("child");
++  return story(
++    Story.runningTurn(parent, "delegate"),
++    Story.when(Thread.delegate(parent, "review", { as: child })),
++    Story.turnStarts(child),
++    Story.emit(Provider.userInputRequest(child, { id: "choice" })),
++    Story.when({
++      _tag: "CommandBuilder",
++      threadId: parent,
++      label: "notify parent",
++      build: Effect.fnUntraced(function* (ctx, threadId) {
++        const { subagents } = yield* projectionOf(ctx.orchestrator, threadId);
++        const task = subagents[0]!;
++        return {
++          type: "message.dispatch" as const,
++          commandId: ctx.nextCommandId("wake"),
++          threadId,
++          messageId: MessageId.make(`message:delegated-task-question:${threadId}:choice`),
++          createdBy: "agent" as const,
++          creationSource: "server" as const,
++          dispatchMode: { type: "queue_after_active" as const },
++          text: "Child question",
++          attachments: [],
++          notification: {
++            source: { kind: "delegated_task" as const, taskIds: [task.id] },
++            outcome: "updated" as const,
++            summary: "Child question",
++          },
++        };
++      }),
++    }),
++    Story.call(Provider.steerTurn, { threadId: parent }),
++    Story.succeed(Provider.steerTurn),
++    unreadNotice(parent),
++    Story.when(Thread.respond(child, "choice", { answers: { choice: "ok" } })),
++    Story.call(Provider.respondToRuntimeRequest),
++    Story.succeed(Provider.respondToRuntimeRequest),
++    Story.emit(Provider.turnCompleted(parent)),
++    Story.runs(parent, ["completed"]),
++    Story.projection(parent, (p) =>
++      assert.deepEqual(
++        p.turnItems.filter((i) => i.type === "notification").map((i) => i.status),
++        ["cancelled"],
++      ),
++    ),
++  );
++});
+diff --git a/apps/server/src/orchestration-v2/CommandPolicy.test.ts b/apps/server/src/orchestration-v2/CommandPolicy.test.ts
+index 17e1aef4..f6df903c 100644
+--- a/apps/server/src/orchestration-v2/CommandPolicy.test.ts
++++ b/apps/server/src/orchestration-v2/CommandPolicy.test.ts
+@@ -9,6 +9,7 @@ import {
+   ProviderThreadId,
+   RunAttemptId,
+   RunId,
++  ScheduledTaskId,
+   ThreadId,
+ } from "@t3tools/contracts";
+ import * as Effect from "effect/Effect";
+@@ -343,3 +344,56 @@ layer("CommandPolicyV2", (it) => {
+       }),
+   );
+ });
++
++it("distinguishes automatic wakes from user and explicit MCP sends", () => {
++  const agent = { createdBy: "agent", creationSource: "server" } as const;
++  const user = { createdBy: "user", creationSource: "web" } as const;
++  assert.isTrue(CommandPolicy.isAutomaticWakeMessage(agent));
++  assert.isTrue(CommandPolicy.isAutomaticWakeMessage({ ...agent, createdBy: "system" }));
++  assert.isFalse(CommandPolicy.continuesSnoozedWork(agent));
++  assert.isFalse(CommandPolicy.isAutomaticWakeMessage(user));
++  assert.isFalse(CommandPolicy.isAutomaticWakeMessage({ ...agent, creationSource: "mcp" }));
++  for (const fields of [
++    { notification: { source: { kind: "command" }, outcome: "completed", summary: "Done" } },
++    { delegatedCompletion: { parentRunId: activeRunId, generation: 1, taskIds: [] } },
++    { scheduledTaskId: ScheduledTaskId.make("scheduled") },
++  ] as const) {
++    assert.isTrue(CommandPolicy.isAutomaticWakeMessage({ ...user, ...fields }));
++    assert.isTrue(CommandPolicy.continuesSnoozedWork({ ...user, ...fields }));
++  }
++});
++
++it("limits pending human requests to live cards belonging to the target run", () => {
++  const request = {
++    nodeId: "node",
++    providerTurnId: null,
++    kind: "user_input",
++    status: "pending",
++    responseCapability: { type: "live" },
++  };
++  const projection = (requests: unknown[], items: unknown[] = []) =>
++    ({
++      ...dispatchProjection(baseCapabilities),
++      nodes: [{ id: "node", runId: activeRunId }],
++      providerTurns: [{ id: "turn", runAttemptId: activeAttemptId }],
++      runtimeRequests: requests,
++      turnItems: items,
++    }) as unknown as OrchestrationV2ThreadProjection;
++  const pending = (overrides: object) =>
++    CommandPolicy.hasPendingHumanRequest(projection([{ ...request, ...overrides }]), activeRunId);
++  assert.isTrue(pending({}));
++  assert.isTrue(pending({ kind: "command", nodeId: "omitted", providerTurnId: "turn" }));
++  assert.isFalse(pending({ responseCapability: { type: "message" } }));
++  assert.isFalse(pending({ kind: "auth_refresh" }));
++  assert.isFalse(pending({ kind: "dynamic_tool_call" }));
++  assert.isFalse(pending({ status: "resolved" }));
++  assert.isFalse(CommandPolicy.hasPendingHumanRequest(projection([request]), RunId.make("other")));
++  const secret = { type: "secret_request", runId: activeRunId, secretStatus: "pending" };
++  assert.isTrue(CommandPolicy.hasPendingHumanRequest(projection([], [secret]), activeRunId));
++  assert.isFalse(
++    CommandPolicy.hasPendingHumanRequest(
++      projection([], [{ ...secret, secretStatus: "cancelled" }]),
++      activeRunId,
++    ),
++  );
++});
+diff --git a/apps/server/src/orchestration-v2/CommandPolicy.ts b/apps/server/src/orchestration-v2/CommandPolicy.ts
+index c50064df..e873c674 100644
+--- a/apps/server/src/orchestration-v2/CommandPolicy.ts
++++ b/apps/server/src/orchestration-v2/CommandPolicy.ts
+@@ -2,6 +2,7 @@ import {
+   type ChatAttachment,
+   CommandId,
+   type OrchestrationV2Command,
++  type OrchestrationV2ConversationMessage,
+   OrchestrationV2ProviderCapabilities,
+   type OrchestrationV2GoalCommand,
+   type OrchestrationV2ProviderGoalStatus,
+@@ -63,6 +64,54 @@ export class CommandPolicyCapabilityUnsupportedError extends Schema.TaggedError<
+ export const CommandPolicyV2Error = Schema.Union([CommandPolicyCapabilityUnsupportedError]);
+ export type CommandPolicyV2Error = typeof CommandPolicyV2Error.Type;
+ 
++type WakeMessage = Pick<
++  OrchestrationV2ConversationMessage,
++  "notification" | "delegatedCompletion" | "scheduledTaskId" | "createdBy" | "creationSource"
++>;
++
++export function continuesSnoozedWork(message: WakeMessage): boolean {
++  return (
++    message.notification !== undefined ||
++    message.delegatedCompletion !== undefined ||
++    message.scheduledTaskId !== undefined
++  );
++}
++
++export function isAutomaticWakeMessage(message: WakeMessage): boolean {
++  return (
++    continuesSnoozedWork(message) ||
++    (message.createdBy !== "user" && message.creationSource !== "mcp")
++  );
++}
++
++export function hasPendingHumanRequest(
++  projection: Pick<
++    OrchestrationV2ThreadProjection,
++    "runtimeRequests" | "nodes" | "providerTurns" | "runs" | "turnItems"
++  >,
++  runId: RunId,
++): boolean {
++  const attempt = projection.runs.find((run) => run.id === runId)?.activeAttemptId;
++  return (
++    projection.runtimeRequests.some(
++      (request) =>
++        request.status === "pending" &&
++        request.kind !== "dynamic_tool_call" &&
++        request.kind !== "auth_refresh" &&
++        request.responseCapability.type === "live" &&
++        (projection.nodes.some((node) => node.id === request.nodeId && node.runId === runId) ||
++          (attempt != null &&
++            projection.providerTurns.some(
++              (turn) => turn.id === request.providerTurnId && turn.runAttemptId === attempt,
++            ))),
++    ) ||
++    projection.turnItems.some(
++      (item) =>
++        item.type === "secret_request" && item.runId === runId && item.secretStatus === "pending",
++    )
++  );
++}
++
+ type MessageDispatchMode = Extract<
+   OrchestrationV2Command,
+   { readonly type: "message.dispatch" }
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index bcc16c22..b68d6f8f 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -156,9 +156,12 @@ import { CheckpointServiceV2 } from "./CheckpointService.ts";
+ import {
+   CanRememberProjectApproval,
+   CommandPolicyV2,
++  continuesSnoozedWork,
+   followUpOwnerRun,
+   goalCommandStopsActiveRun,
++  hasPendingHumanRequest,
+   isActiveRun,
++  isAutomaticWakeMessage,
+   isNativeMaintenanceCommand,
+   providerSwitchWaitsForTurn,
+   providerTurnCapabilities,
+@@ -2596,15 +2599,59 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     return parentRun.id;
+   });
+ 
++  const cancelPendingNotification = Effect.fnUntraced(function* (
++    command: OrchestrationV2ServerCommand,
++    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
++    run: OrchestrationV2Run,
++    messageId: MessageId,
++    now: DateTime.Utc,
++  ) {
++    const { turnItems } = yield* projectionStore
++      .getThreadRecords(run.threadId, ["turnItems"], {
++        turnItemTypes: ["notification"],
++        turnItemStatuses: ["pending"],
++        turnItemRunIds: [run.id],
++      })
++      .pipe(mapDispatchError(command));
++    const id = idAllocator.derive.userTurnItem({ messageId });
++    const item = turnItems.find((candidate) => candidate.id === id);
++    if (item?.type !== "notification") return;
++    yield* emit(
++      events,
++      command,
++    )({
++      type: "turn-item.updated",
++      threadId: run.threadId,
++      runId: run.id,
++      ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
++      providerInstanceId: run.providerInstanceId,
++      occurredAt: now,
++      payload: { ...item, status: "cancelled", completedAt: now, updatedAt: now },
++    });
++  });
++
+   const emitQueuedRunCancellation = Effect.fn("Orchestrator.emitQueuedRunCancellation")(
+     function* (input: {
+       readonly command: OrchestrationV2ServerCommand;
+       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+-      readonly projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">;
++      readonly projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts"> &
++        Partial<Pick<OrchestrationV2ThreadProjection, "messages">>;
+       readonly run: OrchestrationV2Run;
+       readonly now: DateTime.Utc;
+     }) {
+       const emitEvent = emit(input.events, input.command);
++      const message = input.projection.messages?.find(
++        (candidate) => candidate.id === input.run.userMessageId,
++      );
++      if (message?.notification !== undefined) {
++        yield* cancelPendingNotification(
++          input.command,
++          input.events,
++          input.run,
++          message.id,
++          input.now,
++        );
++      }
+       for (const event of queuedRunCancellationEvents(input.projection, input.run, input.now)) {
+         yield* emitEvent(event);
+       }
+@@ -4079,45 +4126,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     runIds?: ReadonlyArray<RunId>,
+   ) {
+     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+-      turnItemTypes: ["user_message"],
++      turnItemTypes: ["user_message", "notification"],
+       turnItemStatuses: ["pending"],
+       ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
+     });
+-    const unread = turnItems.filter(isUnreadSteer);
++    const unread = turnItems.filter((item) => item.type === "notification" || isUnreadSteer(item));
+     if (unread.length === 0) return;
+     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
+-      messageIds: unread.flatMap((item) => (item.type === "user_message" ? [item.messageId] : [])),
++      messageRunIds: [
++        ...new Set(unread.flatMap((item) => (item.runId === null ? [] : [item.runId]))),
++      ],
+     });
+     const placed = [];
+     for (const item of unread) {
+       const run = projection.runs.find((candidate) => candidate.id === item.runId);
++      if (run === undefined) continue;
+       const message = projection.messages.find(
+         (candidate) =>
+-          item.type === "user_message" &&
+-          candidate.id === item.messageId &&
+-          candidate.runId === item.runId,
++          candidate.runId === run.id &&
++          (item.type === "user_message"
++            ? candidate.id === item.messageId
++            : candidate.notification !== undefined &&
++              candidate.delegatedCompletion === undefined &&
++              candidate.id !== run.userMessageId &&
++              idAllocator.derive.userTurnItem({ messageId: candidate.id }) === item.id),
+       );
+-      if (
+-        run === undefined ||
+-        message === undefined ||
+-        isActiveRun(run) ||
+-        (yield* awaitsCheckpointCapture(run))
+-      ) {
++      if (message === undefined || isActiveRun(run) || (yield* awaitsCheckpointCapture(run))) {
+         continue;
+       }
+       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
+       if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
+         const now = yield* DateTime.now;
++        const cancelled = {
++          type: "turn-item.updated" as const,
++          threadId,
++          runId: run.id,
++          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
++          providerInstanceId: run.providerInstanceId,
++          occurredAt: now,
++          payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
++        };
++        if (item.type === "notification") {
++          yield* writeSystemEvents([cancelled]);
++          continue;
++        }
+         yield* writeSystemEvents([
+-          {
+-            type: "turn-item.updated",
+-            threadId,
+-            runId: run.id,
+-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+-            providerInstanceId: run.providerInstanceId,
+-            occurredAt: now,
+-            payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
+-          },
++          cancelled,
+           {
+             type: "turn-item.updated",
+             threadId,
+@@ -7333,6 +7387,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     }
+   });
+ 
++  const runHasPendingHumanRequest = Effect.fnUntraced(function* (
++    command: OrchestrationV2ServerCommand,
++    threadId: ThreadId,
++    projection: Parameters<typeof hasPendingHumanRequest>[0],
++    runId: RunId,
++  ) {
++    if (hasPendingHumanRequest(projection, runId)) return true;
++    // The bounded command projection omits secret cards.
++    const { turnItems } = yield* projectionStore
++      .getThreadRecords(threadId, ["turnItems"], {
++        turnItemTypes: ["secret_request"],
++        turnItemStatuses: ["waiting"],
++        turnItemRunIds: [runId],
++      })
++      .pipe(mapDispatchError(command));
++    return turnItems.some(
++      (item) => item.type === "secret_request" && item.secretStatus === "pending",
++    );
++  });
++
+   const dismissPendingSecretRequests = Effect.fn("Orchestrator.dismissPendingSecretRequests")(
+     function* (input: {
+       readonly command: Extract<
+@@ -8301,6 +8375,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       }
+     }
+     if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
++      if (command.steerFollowUpOfRunId !== undefined) {
++        const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
++        if (source !== undefined) {
++          yield* cancelPendingNotification(
++            command,
++            events,
++            source,
++            command.messageId,
++            yield* DateTime.now,
++          );
++        }
++      }
+       yield* emit(
+         events,
+         command,
+@@ -8524,10 +8610,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     }
+     // Background wakes, delegated completions and scheduled-task runs continue work the user
+     // already snoozed, so only a message someone actually sent ends the snooze.
+-    const automaticWake =
+-      command.notification !== undefined ||
+-      command.delegatedCompletion !== undefined ||
+-      command.scheduledTaskId !== undefined;
++    const automaticWake = continuesSnoozedWork(command);
+     if (projection.thread.snoozedUntil != null && !automaticWake) {
+       const now = yield* DateTime.now;
+       const thread: OrchestrationV2AppThread = {
+@@ -8745,6 +8828,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     ) {
+       dispatchMode = { type: "queue_after_active" };
+     }
++    if (
++      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
++      isAutomaticWakeMessage(command) &&
++      (yield* runHasPendingHumanRequest(
++        command,
++        command.threadId,
++        projection,
++        dispatchMode.targetRunId,
++      ))
++    ) {
++      dispatchMode = { type: "queue_after_active" };
++    }
+     let queuedRunStop:
+       | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
+       | undefined;
+@@ -8935,7 +9030,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+           Option.isSome(session) &&
+           session.value.providerSession.capabilities.turns.supportsActiveSteering &&
+           session.value.providerSession.capabilities.turns.activeSteeringInterruptsTools !== true &&
+-          !(yield* stopReachedRun(command, command.threadId, active.id))
++          !(yield* stopReachedRun(command, command.threadId, active.id)) &&
++          !(yield* runHasPendingHumanRequest(command, command.threadId, projection, active.id))
+         ) {
+           dispatchMode = { type: "steer_active", targetRunId: active.id };
+         }
+@@ -9278,17 +9374,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         command.createdBy === "agent" &&
+         command.creationSource === "provider" &&
+         !(yield* stopReachedRun(command, command.threadId, activeRun.id));
++      const queuedItems =
++        command.steerFollowUpOfRunId === undefined
++          ? projection.turnItems
++          : [
++              ...projection.turnItems,
++              ...(yield* projectionStore
++                .getThreadRecords(command.threadId, ["turnItems"], {
++                  turnItemTypes: ["notification"],
++                  turnItemRunIds: [
++                    ...new Set([
++                      command.steerFollowUpOfRunId,
++                      ...projection.runs
++                        .filter((candidate) => candidate.status === "queued")
++                        .map((candidate) => candidate.id),
++                    ]),
++                  ],
++                })
++                .pipe(mapDispatchError(command))).turnItems,
++            ];
++      const steerItemId = idAllocator.derive.userTurnItem({ messageId: command.messageId });
++      const existingItem = queuedItems.find((item) =>
++        item.type === "user_message"
++          ? item.messageId === command.messageId
++          : item.type === "notification" && item.id === steerItemId,
++      );
+       let steerFollowUpQueuePosition: number | undefined;
+       if (command.steerFollowUpAfterRunOrdinal !== undefined) {
+         const afterRunOrdinal = command.steerFollowUpAfterRunOrdinal;
+-        const steerOrdinal =
+-          projection.turnItems.find(
+-            (item) => item.type === "user_message" && item.messageId === command.messageId,
+-          )?.ordinal ?? -1;
+-        // Earlier declined steers have newer runs but retain their original turn-item ordinals.
+-        const earlierSteerMessageIds = new Set(
+-          projection.turnItems.flatMap((item) =>
+-            item.type === "user_message" && item.ordinal < steerOrdinal ? [item.messageId] : [],
++        const steerOrdinal = existingItem?.ordinal ?? -1;
++        // Earlier declined steers retain their original ordinals even after moving to queued runs.
++        const earlierSteerTurnItemIds = new Set(
++          queuedItems.flatMap((item) =>
++            (item.type === "user_message" || item.type === "notification") &&
++            item.ordinal < steerOrdinal
++              ? [item.id]
++              : [],
+           ),
+         );
+         steerFollowUpQueuePosition =
+@@ -9299,7 +9420,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+                 (candidate) =>
+                   candidate.status === "queued" &&
+                   (candidate.ordinal <= afterRunOrdinal ||
+-                    earlierSteerMessageIds.has(candidate.userMessageId)),
++                    earlierSteerTurnItemIds.has(
++                      idAllocator.derive.userTurnItem({ messageId: candidate.userMessageId }),
++                    )),
+               )
+               .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
+           ) + 1;
+@@ -9488,10 +9611,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         occurredAt: now,
+         payload: message,
+       });
+-      const existingItem = projection.turnItems.find(
+-        (item) => item.type === "user_message" && item.messageId === command.messageId,
+-      );
+-      if (existingItem?.type === "user_message") {
++      if (existingItem?.type === "user_message" || existingItem?.type === "notification") {
+         yield* emitEvent({
+           type: "turn-item.updated",
+           threadId: command.threadId,
+@@ -9505,7 +9625,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+             nodeId: rootNodeId,
+             providerThreadId: queuedProviderThread.id,
+             providerTurnId: null,
+-            inputIntent: "queued_turn",
++            ...(existingItem.type === "user_message"
++              ? { inputIntent: "queued_turn" as const }
++              : {}),
+             status: "pending",
+             startedAt: null,
+             completedAt: null,
+@@ -13710,6 +13832,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       commandType: command.type,
+       cause: "The current turn can't take this message as is, so it stays queued.",
+     });
++    // An explicit Send now on a user's scheduled message is a human steer.
++    if (
++      (command.unattended === true || queuedMessage.createdBy !== "user") &&
++      isAutomaticWakeMessage(queuedMessage) &&
++      (yield* runHasPendingHumanRequest(command, command.threadId, projection, command.targetRunId))
++    ) {
++      return yield* unattendedRefusal;
++    }
+     // Unlike Send now, a scheduled task's promotion never skips, stops, reorders or restarts.
+     if (
+       command.unattended === true &&
+diff --git a/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts b/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
+index 8dc0300b..90f7a65d 100644
+--- a/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
++++ b/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
+@@ -387,6 +387,70 @@ it.effect("selects unfinished recovery work without reading settled thread histo
+         resolvedAt: null,
+       },
+     });
++    const notification = yield* createThread("notification");
++    for (const kind of ["plain", "root", "delegated"] as const) {
++      const threadId = kind === "plain" ? notification : yield* createThread(kind);
++      const messageId = MessageId.make(kind);
++      const runId = yield* createRun(
++        threadId,
++        "completed",
++        kind === "root" ? { userMessageId: messageId } : {},
++      );
++      const notice = {
++        source: { kind: "command" },
++        outcome: "completed",
++        summary: "Build done",
++      } as const;
++      yield* projections.apply({
++        id: EventId.make(`event:message:${kind}`),
++        type: "message.updated",
++        threadId,
++        runId,
++        occurredAt: now,
++        payload: {
++          id: messageId,
++          threadId,
++          runId,
++          nodeId: null,
++          role: "user",
++          text: "Build done",
++          attachments: [],
++          streaming: false,
++          createdAt: now,
++          updatedAt: now,
++          createdBy: "agent",
++          creationSource: "server",
++          ...(kind === "delegated"
++            ? { delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [] } }
++            : { notification: notice }),
++        },
++      });
++      yield* projections.apply({
++        id: EventId.make(`event:pending-notice:${kind}`),
++        type: "turn-item.updated",
++        threadId,
++        runId,
++        occurredAt: now,
++        payload: {
++          id: TurnItemId.make(`turn-item:message:${kind}`),
++          type: "notification",
++          threadId,
++          runId,
++          nodeId: null,
++          providerThreadId: null,
++          providerTurnId: null,
++          nativeItemRef: null,
++          parentItemId: null,
++          ordinal: 1,
++          status: "pending",
++          title: null,
++          ...notice,
++          startedAt: null,
++          completedAt: null,
++          updatedAt: now,
++        },
++      });
++    }
+     const delivery = yield* createThread("delivery", { archivedAt: now });
+     yield* createRun(delivery, "completed", {
+       delegatedCompletion: {
+@@ -415,7 +479,13 @@ it.effect("selects unfinished recovery work without reading settled thread histo
+       ],
+       ["queued-runs", [queued], "runs_recovery_idx"],
+       ["restart-continuations", [], "turn_items_recovery_idx", "runs_recovery_idx"],
+-      ["unread-steers", [], "turn_items_active_run_idx"],
++      [
++        "unread-steers",
++        [notification],
++        "turn_items_active_run_idx",
++        "turn_items_thread_type_idx",
++        "messages_run_idx",
++      ],
+       ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
+       [
+         "subagent-results",
+diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
+index 75f8f163..06585e5d 100644
+--- a/apps/server/src/orchestration-v2/ProjectionStore.ts
++++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
+@@ -6758,10 +6758,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+                     INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+                   WHERE status IN ('pending', 'running', 'waiting')
+                 )
+-                  AND item.type = 'user_message' AND item.status = 'pending'
++                  AND item.type IN ('user_message', 'notification') AND item.status = 'pending'
+                   AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+-                  AND CASE WHEN json_valid(item.payload_json)
+-                    THEN json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
++                  AND CASE
++                    WHEN item.type = 'notification' AND json_valid(run.payload_json) THEN EXISTS (
++                      -- Only a plain, non-root notification can be redelivered as an unread steer.
++                      SELECT 1 FROM orchestration_v2_projection_messages AS msg
++                      WHERE msg.run_id = item.run_id
++                        AND msg.message_id <> json_extract(run.payload_json, '$.userMessageId')
++                        AND CASE WHEN json_valid(msg.payload_json) THEN
++                          json_type(msg.payload_json, '$.notification') = 'object'
++                          AND json_type(msg.payload_json, '$.delegatedCompletion') IS NULL
++                        ELSE 0 END
++                    )
++                    WHEN item.type = 'user_message' AND json_valid(item.payload_json)
++                      THEN json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
+                     ELSE 0 END
+               `;
+             case "delegated-completions":
 diff --git a/packages/provider-acp/src/server/adapter.ts b/packages/provider-acp/src/server/adapter.ts
-index a47358b3ab..b70d8d880f 100644
+index 6ddff36d..3127347f 100644
 --- a/packages/provider-acp/src/server/adapter.ts
 +++ b/packages/provider-acp/src/server/adapter.ts
-@@ -2227,6 +2227,8 @@ interface ActiveAcpTurn {
+@@ -182,6 +182,7 @@ const ACP_DEFERRED_FINALIZE_DEBOUNCE: Duration.Input = "3000 millis";
+ const ACP_OPEN_REPLY_QUIET_LIMIT: Duration.Input = "2 minutes";
+ // An agent shutting down can answer its prompt `cancelled` just before its process exits.
+ const ACP_UNREQUESTED_CANCEL_EXIT_GRACE: Duration.Input = "3 seconds";
++const ACP_AUTO_PERMISSION_WAIT_TIMEOUT = "5 seconds";
+ const ACP_BUSY_PROMPT_RETRY_INTERVAL: Duration.Input = "1 second";
+ // Agents such as omp advertise a loaded session's commands shortly after answering session/load.
+ const ACP_LOADED_COMMANDS_WAIT: Duration.Input = "2 seconds";
+@@ -229,17 +230,20 @@ function sendPromptWhenIdle<A>(
+   turn: { readonly interrupted: boolean; readonly finalized: boolean },
+   prompt: () => Effect.Effect<A, EffectAcpErrors.AcpError>,
+   superseded: () => boolean = () => false,
++  shouldRetryBusy: (error: EffectAcpErrors.AcpError) => boolean = isAgentBusyPromptError,
+ ): Effect.Effect<A, EffectAcpErrors.AcpError> {
+   // A Stop or a prompt-steer can land during the wait, so both are rechecked before each resend.
+   const stopped = () => turn.interrupted || turn.finalized || superseded();
+   return prompt().pipe(
+     Effect.catchIf(
+-      (error) => isAgentBusyPromptError(error) && !stopped(),
++      (error) => shouldRetryBusy(error) && !stopped(),
+       (error) =>
+         Effect.sleep(ACP_BUSY_PROMPT_RETRY_INTERVAL).pipe(
+           Effect.andThen(
+             Effect.suspend(() =>
+-              stopped() ? Effect.fail(error) : sendPromptWhenIdle(turn, prompt, superseded),
++              stopped()
++                ? Effect.fail(error)
++                : sendPromptWhenIdle(turn, prompt, superseded, shouldRetryBusy),
+             ),
+           ),
+         ),
+@@ -2044,6 +2048,28 @@ interface PendingPromptSteer {
+   released: boolean;
+ }
+ 
++interface AcpPreDispatchSteerExit {
++  readonly _tag: "AcpPreDispatchSteerExit";
++  readonly reason: "declined" | "aborted";
++}
++
++interface SettledPromptOutcome {
++  readonly response: EffectAcpSchema.PromptResponse;
++  readonly checkPromptOutcome: AcpPromptOutcomeCheck | undefined;
++  readonly checked: { done: boolean };
++}
++
++interface PromptInactivityRef {
++  readonly check: AcpPromptOutcomeCheck | undefined;
++  readonly previous: PromptInactivityRef | undefined;
++  rejected: boolean;
++}
++
++function effectiveInactivityRef(ref: PromptInactivityRef | undefined) {
++  while (ref?.rejected) ref = ref.previous;
++  return ref;
++}
++
+ interface ActiveAcpTurn {
+   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
+   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
+@@ -2134,6 +2160,9 @@ interface ActiveAcpTurn {
    foregroundIdle: Deferred.Deferred<void>;
    /** Counts the turn's prompts; only the latest one settles the turn. */
    promptSequence: number;
-+  /** Includes superseded prompts that are still open on this turn. */
 +  openPrompts: number;
++  promptOutcome: Deferred.Deferred<SettledPromptOutcome, EffectAcpErrors.AcpError> | null;
++  promptInactivityRef: PromptInactivityRef | undefined;
    /** The turn already resent a prompt after a resumable outcome failure. */
    outcomeResumed: boolean;
    /** Clock millis just before `session/prompt` was handed to the runtime. */
-@@ -12393,12 +12395,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -3173,6 +3202,74 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+             }
+           >(),
+         );
++        const unansweredAutoPermissions = new Map<
++          string,
++          {
++            readonly generation: number;
++            readonly settled: Deferred.Deferred<void>;
++          }
++        >();
++        const autoPermissionSettled = (key: string) => {
++          const pending = unansweredAutoPermissions.get(key);
++          if (pending === undefined) return;
++          unansweredAutoPermissions.delete(key);
++          Deferred.doneUnsafe(pending.settled, Effect.void);
++        };
++        const clearAutoPermissions = (generation?: number) => {
++          for (const [key, pending] of unansweredAutoPermissions) {
++            if (generation === undefined || pending.generation === generation)
++              autoPermissionSettled(key);
++          }
++        };
++        const trackingAutoPermission =
++          (generation: number, transportRequestId: string) =>
++          <A, E, R>(effect: Effect.Effect<A, E, R>) =>
++            Effect.suspend(() => {
++              const key = `${generation}:${transportRequestId}`;
++              const settled = Deferred.makeUnsafe<void>();
++              unansweredAutoPermissions.set(key, { generation, settled });
++              return effect.pipe(
++                Effect.ensuring(
++                  Effect.gen(function* () {
++                    if (unansweredAutoPermissions.get(key)?.settled !== settled) return;
++                    const sending = (yield* Ref.get(nativeResponseAcknowledgements)).get(
++                      transportRequestId,
++                    );
++                    if (sending?.generation !== generation) {
++                      autoPermissionSettled(key);
++                      return;
++                    }
++                    yield* Deferred.await(sending.acknowledgement).pipe(
++                      Effect.exit,
++                      Effect.andThen(
++                        Effect.sync(() => {
++                          if (unansweredAutoPermissions.get(key)?.settled === settled)
++                            autoPermissionSettled(key);
++                        }),
++                      ),
++                      Effect.forkIn(sessionScope),
++                    );
++                  }),
++                ),
++              );
++            });
++        const awaitAutoPermissionAnswers = Effect.fnUntraced(function* (
++          context: ActiveAcpTurn,
++          generation: number,
++        ) {
++          const pending = [...unansweredAutoPermissions.values()].filter(
++            (entry) => entry.generation === generation,
++          );
++          if (pending.length === 0) return;
++          yield* Effect.raceFirst(
++            Effect.forEach(pending, (entry) => Deferred.await(entry.settled), {
++              concurrency: "unbounded",
++              discard: true,
++            }),
++            Deferred.await(context.completed),
++          ).pipe(Effect.timeoutOption(ACP_AUTO_PERMISSION_WAIT_TIMEOUT));
++        });
++
+         const pendingRuntimeRequests = yield* Ref.make(new Map<string, PendingRuntimeRequest>());
+         const emitNativeResponseLifecycle =
+           options.testHooks?.onNativeResponseLifecycle ?? (() => Effect.void);
+@@ -3330,6 +3427,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+         const quarantineNativeTransportAtGeneration = Effect.fnUntraced(function* (
+           generation: number,
+         ) {
++          clearAutoPermissions(generation);
+           const quarantined = yield* Ref.modify(nativeResponseAcknowledgements, (current) => {
+             const updated = new Map(current);
+             const acknowledgements: Array<Deferred.Deferred<void, EffectAcpErrors.AcpError>> = [];
+@@ -3353,6 +3451,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+         const closeNativeTransport = runtimeCallbackPermit.withPermit(
+           Effect.gen(function* () {
+             yield* advanceRuntimeCallbackGeneration;
++            clearAutoPermissions();
+             const acknowledgements = yield* Ref.getAndSet(
+               nativeResponseAcknowledgements,
+               new Map(),
+@@ -3984,7 +4083,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+             },
+             clientInfo: { name: "t3-code", version: "0.0.0" },
+             onTermination: (error) =>
+-              Effect.sync(() => agentRequests.clear()).pipe(Effect.andThen(onTermination(error))),
++              Effect.sync(() => {
++                agentRequests.clear();
++                clearAutoPermissions(runtimeGeneration);
++              }).pipe(Effect.andThen(onTermination(error))),
+             ...(promptInactivityTimeoutMillis === undefined
+               ? {}
+               : {
+@@ -9861,8 +9963,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                     )
+                   : nativeParams;
+               const transportRequestId = requestContext.requestId;
++              const key = `${handlerGeneration}:${transportRequestId}`;
+               const permissionQuestion = flavor.extractPermissionQuestion?.(params);
+               if (permissionQuestion !== undefined) {
++                autoPermissionSettled(key);
+                 const userInput = yield* requestUserInputWithAdmission(
+                   handlerGeneration,
+                   (context) =>
+@@ -9969,6 +10073,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                 }),
+               );
+               if (Option.isNone(admitted)) {
++                autoPermissionSettled(key);
+                 return yield* Effect.never;
+               }
+               if (admitted.value._tag === "Immediate") {
+@@ -9988,8 +10093,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                     return response;
+                   }),
+                 );
+-                return Option.isSome(checked) ? checked.value : yield* Effect.never;
++                if (Option.isSome(checked)) return checked.value;
++                autoPermissionSettled(key);
++                return yield* Effect.never;
+               }
++              autoPermissionSettled(key);
+               const {
+                 context,
+                 decision: pendingDecision,
+@@ -10050,6 +10158,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                     cause,
+                   }),
+               ),
++              trackingAutoPermission(handlerGeneration, requestContext.requestId),
+               holdingAgentRequest(handlerGeneration),
+             ),
+           );
+@@ -10301,6 +10410,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+           threadId: ThreadId | null,
+           resumeSessionId?: string,
+         ) {
++          yield* runtimeCallbackPermit.withPermit(
++            Effect.gen(function* () {
++              const previousGeneration = yield* Ref.get(runtimeCallbackGeneration);
++              yield* advanceRuntimeCallbackGeneration;
++              clearAutoPermissions();
++              if (runtimeScope !== undefined)
++                yield* quarantineNativeTransportAtGeneration(previousGeneration);
++            }),
++          );
+           if (runtimeScope !== undefined) {
+             yield* Scope.close(runtimeScope, Exit.void);
+           }
+@@ -12265,11 +12383,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+         });
+ 
+         /** Follows a turn's `session/prompt`; a prompt-steer's prompt supersedes the one before. */
++        const shouldRetryBusy = (error: EffectAcpErrors.AcpError) =>
++          isAgentBusyPromptError(error) && flavor.restartRuntimeAfterPromptError?.(error) !== true;
++
+         const followPrompt = (
+           context: ActiveAcpTurn,
+           prompt: (
+             superseded: () => boolean,
+-          ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>,
++          ) => Effect.Effect<
++            EffectAcpSchema.PromptResponse,
++            EffectAcpErrors.AcpError | AcpPreDispatchSteerExit
++          >,
+           settle: {
+             readonly generation: number;
+             readonly checkPromptOutcome: AcpPromptOutcomeCheck | undefined;
+@@ -12285,8 +12409,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+               | undefined;
+             readonly compactSession: AcpAdapterFlavor["compactSession"];
+           },
++          steered?: {
++            readonly outcome: Deferred.Deferred<SettledPromptOutcome, EffectAcpErrors.AcpError>;
++            readonly inactivityRef: PromptInactivityRef | undefined;
++            readonly onRejected: Effect.Effect<void>;
++          },
+         ): Effect.Effect<void> => {
+           const sequence = ++context.promptSequence;
++          const outcome = Deferred.makeUnsafe<SettledPromptOutcome, EffectAcpErrors.AcpError>();
++          const checked = { done: false };
++          const inactivityRef: PromptInactivityRef = {
++            check: settle.checkPromptOutcome,
++            previous: steered?.inactivityRef,
++            rejected: false,
++          };
++          context.promptOutcome = outcome;
++          context.promptInactivityRef = inactivityRef;
++          let steerRejected = false;
+           const superseded = () => context.promptSequence !== sequence;
+           const rollbackOfferedAppContext = () => {
+             if (
+@@ -12300,32 +12439,104 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
              Effect.sync(() => {
                const pending = {};
                pendingWirePrompts.add(pending);
@@ -100,33 +1743,512 @@ index a47358b3ab..b70d8d880f 100644
 +                context.openPrompts -= 1;
                }),
            ).pipe(
++            Effect.map((response): SettledPromptOutcome => ({
++              response,
++              checkPromptOutcome: settle.checkPromptOutcome,
++              checked,
++            })),
++            Effect.catch((error): Effect.Effect<SettledPromptOutcome, EffectAcpErrors.AcpError> => {
++              const preDispatch = error._tag === "AcpPreDispatchSteerExit";
++              if (
++                !preDispatch &&
++                (steered === undefined ||
++                  error._tag !== "AcpRequestError" ||
++                  flavor.restartRuntimeAfterPromptError?.(error) !== true ||
++                  context.interrupted ||
++                  context.finalized ||
++                  pendingStopCloseTurn === context)
++              ) {
++                return Effect.fail(error);
++              }
++              if (steered === undefined) return Effect.die(error);
++              steerRejected = true;
++              rollbackOfferedAppContext();
++              return Effect.gen(function* () {
++                if (!preDispatch) {
++                  yield* Effect.logWarning("orchestration-v2.acp-steer-rejected", {
++                    driver,
++                    providerSessionId: input.providerSessionId,
++                    providerThreadId: context.input.providerThread.id,
++                    providerTurnId: context.providerTurnId,
++                    error,
++                  });
++                }
++                const recovered = yield* runRuntimeCallbackAtGeneration(
++                  settle.generation,
++                  Effect.gen(function* () {
++                    const latest =
++                      effectiveInactivityRef(context.promptInactivityRef) === inactivityRef;
++                    inactivityRef.rejected = true;
++                    yield* steered.onRejected;
++                    context.inactivityOutcomeCheck = effectiveInactivityRef(
++                      context.promptInactivityRef,
++                    )?.check;
++                    if (
++                      latest &&
++                      !context.interrupted &&
++                      !context.finalized &&
++                      pendingStopCloseTurn !== context
++                    ) {
++                      yield* scheduleUnsettledReplyVerification(context);
++                    }
++                  }),
++                );
++                if (context.finalized || Option.isNone(recovered)) {
++                  return {
++                    response: { stopReason: "cancelled" as const },
++                    checkPromptOutcome: undefined,
++                    checked: { done: true },
++                  };
++                }
++                // Follow the original response even if an intervening steer was itself refused.
++                return yield* Deferred.await(steered.outcome);
++              });
++            }),
++            Effect.onExit((exit) => Deferred.done(outcome, exit)),
              // Settle the wire before the completion callback's permit so a settled-soft
-@@ -12659,6 +12663,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+             // Stop sees the native return. Capture usage only before finalize: a late
+             // response must not flip a settled turn.
+-            Effect.tap((result) =>
++            Effect.tap(({ response: result }) =>
+               Effect.suspend(() => {
+-                if (flavor.reportsPerTurnPromptUsage === true && !context.finalized) {
++                if (
++                  !steerRejected &&
++                  flavor.reportsPerTurnPromptUsage === true &&
++                  !context.finalized
++                ) {
+                   context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
+                 }
+-                return superseded()
+-                  ? Effect.void
+-                  : Deferred.succeed(context.promptWireSettled, undefined).pipe(Effect.asVoid);
++                if (superseded()) return Effect.void;
++                // A declined steer may have installed a fresh watchdog for a settled predecessor.
++                // Restore both signals together, even across a chain of declined steers.
++                if (steerRejected) Deferred.doneUnsafe(context.promptDispatched, Effect.void);
++                return Deferred.succeed(context.promptWireSettled, undefined).pipe(Effect.asVoid);
+               }),
+             ),
+             Effect.tap(() => options.testHooks?.afterPromptWireSettled?.() ?? Effect.void),
+-            Effect.flatMap((result) =>
++            Effect.flatMap((settled) =>
+               runRuntimeCallbackAtGeneration(
+                 settle.generation,
+                 Effect.gen(function* () {
++                  const result = settled.response;
+                   // Record delivery only for this runtime: a replacement can reuse the session id.
+                   // Grok cancels locally, refusals discard the prompt, and errors need a retry.
+                   // Native compaction sends no prompt, and the compacted session needs the notes.
+@@ -12353,7 +12564,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                       !context.interrupted &&
+                       !(context.finalized && context.finalizedStatus !== "completed")
+                     ) {
+-                      if (settle.appContext !== undefined) {
++                      if (!steerRejected && settle.appContext !== undefined) {
+                         yield* commitAcpAppContext({
+                           context,
+                           entries: settle.appContext.entries,
+@@ -12382,14 +12593,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                   if (context.finalized || followsAgentWorkState || superseded()) return;
+                   yield* cancelUnsettledReplyVerification(context);
+                   // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
+-                  const outcome =
+-                    settle.checkPromptOutcome === undefined ||
+-                    context.interrupted ||
+-                    result.stopReason === "error" ||
+-                    result.stopReason === "cancelled"
+-                      ? undefined
+-                      : yield* settle.checkPromptOutcome(result);
+-                  const hiddenFailure = outcome === "completed" ? undefined : outcome;
++                  let hiddenFailure: AcpPromptOutcomeFailure | undefined;
++                  if (
++                    settled.checkPromptOutcome !== undefined &&
++                    !settled.checked.done &&
++                    !context.interrupted &&
++                    result.stopReason !== "error" &&
++                    result.stopReason !== "cancelled"
++                  ) {
++                    settled.checked.done = true;
++                    const verified = yield* settled.checkPromptOutcome(result);
++                    if (verified !== "completed") hiddenFailure = verified;
++                  }
+                   const resumeWith = hiddenFailure?.resumeWith;
+                   if (
+                     hiddenFailure !== undefined &&
+@@ -12490,12 +12705,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                       ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                       : false;
+                   if (context.finalized) return;
+-                  if (deferredBackgroundWork || pendingReply) {
+-                    if (!pendingReply && !pendingSteerReply) {
++                  const activeDetachedRequest =
++                    (yield* Ref.get(pendingRuntimeRequests)).size > 0 || agentRequests.size > 0;
++                  const activeDetachedReply = context.replyOpen;
++                  const holdRejectedSteerDetached =
++                    !context.interrupted &&
++                    status === "completed" &&
++                    steerRejected &&
++                    (activeDetachedReply || activeDetachedRequest);
++                  if (deferredBackgroundWork || pendingReply || holdRejectedSteerDetached) {
++                    if (!pendingReply && !pendingSteerReply && !holdRejectedSteerDetached) {
+                       yield* settlePendingPromptSteers(context, status);
+                     }
+-                    yield* closeTextStreams(context);
++                    if (!holdRejectedSteerDetached || !activeDetachedReply)
++                      yield* closeTextStreams(context);
+                     yield* schedulePostSettleHoldExpiry(context);
++                    if (
++                      holdRejectedSteerDetached &&
++                      !activeDetachedRequest &&
++                      !pendingReply &&
++                      !deferredBackgroundWork
++                    ) {
++                      yield* scheduleDeferredFinalize(context);
++                    }
+                     if (pendingReply || pendingSteerReply) {
+                       context.replyOpen = true;
+                       context.steerBoundary?.onReplyResumed?.();
+@@ -12549,7 +12781,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                   // A resumed prompt stands in for an outcome failure, which always restarts.
+                   if (
+                     !interrupted &&
+-                    (context.outcomeResumed ||
++                    (context.openPrompts > 0 ||
++                      context.outcomeResumed ||
+                       flavor.restartRuntimeAfterPromptError?.(failure) === true)
+                   ) {
+                     yield* requireRuntimeRestart;
+@@ -12566,6 +12799,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                        yield* terminalizeOpenSubagents(context, "failed");
                        yield* clearTerminatedBackgroundWork();
                      }
-+                    // Nobody can answer a failed turn's requests. A rejected prompt-steer leaves
-+                    // the prompt it would have steered waiting on them, so end that prompt too.
 +                    const promptStillOpen = context.openPrompts > 0;
 +                    yield* cancelPendingRuntimeRequests({ stopMcpCalls: promptStillOpen }).pipe(
 +                      Effect.ignore,
 +                    );
-+                    // Forked: a timed-out cancel retires the runtime, whose termination callback
-+                    // waits for this callback's permit. It still takes the dispatch permit first.
++                    // A timed-out cancel retires the transport and needs this callback's permit.
 +                    if (promptStillOpen) {
 +                      yield* runtime.cancel.pipe(
-+                        Effect.catchCause(() => requireRuntimeRestart),
++                        Effect.catchCause(() =>
++                          runRuntimeCallbackAtGeneration(settle.generation, requireRuntimeRestart),
++                        ),
 +                        Effect.forkIn(sessionScope, { startImmediately: true }),
 +                      );
 +                    }
                    }
                    yield* finalizeTurn(
                      context,
-@@ -12919,6 +12937,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -12826,6 +13072,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                promptDispatched,
                foregroundIdle: yield* Deferred.make<void>(),
                promptSequence: 0,
 +              openPrompts: 0,
++              promptOutcome: null,
++              promptInactivityRef: undefined,
                outcomeResumed: false,
                promptSentAt: null,
                promptStarted,
+@@ -12949,6 +13198,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+             yield* projectDeferredCarryoverTerminals(rehydratedCarryoverSubagents);
+             // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.
+             if (isContinuationTurn) {
++              context.promptOutcome = Deferred.makeUnsafe<
++                SettledPromptOutcome,
++                EffectAcpErrors.AcpError
++              >();
++              Deferred.doneUnsafe(
++                context.promptOutcome,
++                Effect.succeed({
++                  response: { stopReason: "end_turn" },
++                  checkPromptOutcome: undefined,
++                  checked: { done: true },
++                }),
++              );
+               yield* Ref.set(continuationRequested, false);
+               yield* Ref.update(wakeReports, ({ reports, offered }) => ({
+                 reports: new Map([...reports].filter(([key]) => !offered.has(key))),
+@@ -13075,6 +13336,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                       context,
+                       () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                       superseded,
++                      shouldRetryBusy,
+                     )
+                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
+                       Effect.andThen(compactSession.compact(runtime, requestedSessionId)),
+@@ -13153,6 +13415,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                       context.turnOutcomeCheck,
+                     );
+               const dispatched = yield* Deferred.make<void, never>();
++              const dispatchOutcome = Deferred.makeUnsafe<"dispatched" | "declined" | "aborted">();
+               let pendingSteer: PendingPromptSteer | undefined;
+               const steered = yield* runRuntimeCallbackAtGeneration(
+                 generation,
+@@ -13216,6 +13479,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                   yield* cancelUnsettledReplyVerification(context);
+                   context.promptSentAt = yield* Clock.currentTimeMillis;
+                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
++                  const predecessor = trackSteer ? context.promptOutcome : null;
+                   if (trackSteer && context.steerBoundary !== undefined) {
+                     const existingReply = lastAssistantReply(context);
+                     const decision = context.steerBoundary.onSteerQueued({
+@@ -13268,7 +13532,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                   // Once the open prompt has settled, the steer goes out as a plain prompt.
+                   const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
+                   const trackedSteer = pendingSteer;
+-                  const runPromptAttempt = Effect.fnUntraced(function* (
++                  let reportedUnread = false;
++                  const onRejected = Effect.gen(function* () {
++                    const sent = yield* Deferred.isDone(dispatched);
++                    if (trackedSteer !== undefined) {
++                      const index = context.pendingPromptSteers.indexOf(trackedSteer);
++                      if (index !== -1) context.pendingPromptSteers.splice(index, 1);
++                      if (sent && !context.finalized) {
++                        if (trackedSteer.released) {
++                          trackedSteer.released = false;
++                          trackedSteer.pendingEmitted = false;
++                        }
++                        yield* emitPendingSteer(context, trackedSteer);
++                      }
++                    } else if (sent && !reportedUnread && !context.finalized) {
++                      reportedUnread = true;
++                      yield* emitSteerStatus(context, turnInput.message.messageId, "pending");
++                    }
++                  });
++                  const sendAttempt = Effect.fnUntraced(function* (
+                     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
+                   ) {
+                     if (trackedSteer === undefined) {
+@@ -13296,84 +13578,99 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                         ),
+                       );
+                   });
++                  const runPromptAttempt = Effect.fnUntraced(function* (superseded: () => boolean) {
++                    yield* awaitAutoPermissionAnswers(context, generation);
++                    const abort =
++                      (yield* Ref.get(runtimeCallbackGeneration)) !== generation ||
++                      context.interrupted ||
++                      context.finalized ||
++                      pendingStopCloseTurn === context;
++                    if (
++                      abort ||
++                      superseded() ||
++                      (trackSteer &&
++                        ((yield* Ref.get(pendingRuntimeRequests)).size > 0 ||
++                          agentRequests.size > 0))
++                    ) {
++                      const reason = abort ? "aborted" : "declined";
++                      yield* Deferred.succeed(dispatchOutcome, reason);
++                      if (predecessor === null) return { stopReason: "cancelled" as const };
++                      return yield* Effect.fail({
++                        _tag: "AcpPreDispatchSteerExit",
++                        reason,
++                      } satisfies AcpPreDispatchSteerExit);
++                    }
++                    return yield* sendPromptWhenIdle(
++                      context,
++                      () =>
++                        sendAttempt({
++                          prompt: steerPrompt,
++                          ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
++                        }).pipe(
++                          // The turn ended before it took the steer, so it starts the next
++                          // prompt, unless Stop or a later steer came first.
++                          Effect.catchIf(
++                            (error) =>
++                              steerMeta !== undefined &&
++                              error._tag === "AcpRequestError" &&
++                              error.code === -32600 &&
++                              !context.interrupted &&
++                              !context.finalized &&
++                              !superseded(),
++                            () => sendAttempt({ prompt: steerPrompt }),
++                          ),
++                          Effect.tapError(() =>
++                            trackedSteer !== undefined
++                              ? runRuntimeCallbackAtGeneration(
++                                  generation,
++                                  Effect.gen(function* () {
++                                    trackedSteer.attemptDispatched = null;
++                                    // Output from an earlier reply may have released this steer
++                                    // while its rejected RPC was in flight: revert it to pending
++                                    // so a retry or failed settlement still accounts for it.
++                                    if (context.finalized || superseded() || !trackedSteer.released)
++                                      return;
++                                    trackedSteer.released = false;
++                                    trackedSteer.pendingEmitted = false;
++                                    if (!context.pendingPromptSteers.includes(trackedSteer)) {
++                                      context.pendingPromptSteers.push(trackedSteer);
++                                    }
++                                    yield* emitPendingSteer(context, trackedSteer);
++                                  }),
++                                )
++                              : Effect.void,
++                          ),
++                        ),
++                      superseded,
++                      shouldRetryBusy,
++                    ).pipe(
++                      Effect.tapError((error) =>
++                        Effect.gen(function* () {
++                          if (
++                            trackSteer &&
++                            error._tag === "AcpRequestError" &&
++                            flavor.restartRuntimeAfterPromptError?.(error) === true &&
++                            !(yield* Deferred.isDone(dispatched))
++                          ) {
++                            yield* Deferred.succeed(
++                              dispatchOutcome,
++                              context.interrupted ||
++                                context.finalized ||
++                                pendingStopCloseTurn === context
++                                ? "aborted"
++                                : "declined",
++                            );
++                          }
++                          if (trackSteer && context.steerBoundary !== undefined && superseded()) {
++                            yield* runRuntimeCallbackAtGeneration(generation, onRejected);
++                          }
++                        }),
++                      ),
++                    );
++                  });
+                   yield* followPrompt(
+                     context,
+-                    (superseded) =>
+-                      sendPromptWhenIdle(
+-                        context,
+-                        () =>
+-                          runPromptAttempt({
+-                            prompt: steerPrompt,
+-                            ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
+-                          }).pipe(
+-                            // The turn ended before it took the steer, so it starts the next
+-                            // prompt, unless Stop or a later steer came first.
+-                            Effect.catchIf(
+-                              (error) =>
+-                                steerMeta !== undefined &&
+-                                error._tag === "AcpRequestError" &&
+-                                error.code === -32600 &&
+-                                !context.interrupted &&
+-                                !context.finalized &&
+-                                !superseded(),
+-                              () => runPromptAttempt({ prompt: steerPrompt }),
+-                            ),
+-                            Effect.tapError(() =>
+-                              trackedSteer !== undefined
+-                                ? runRuntimeCallbackAtGeneration(
+-                                    generation,
+-                                    Effect.gen(function* () {
+-                                      trackedSteer.attemptDispatched = null;
+-                                      // Output from an earlier reply may have released this steer
+-                                      // while its rejected RPC was in flight: revert it to pending
+-                                      // so a retry or failed settlement still accounts for it.
+-                                      if (
+-                                        context.finalized ||
+-                                        superseded() ||
+-                                        !trackedSteer.released
+-                                      )
+-                                        return;
+-                                      trackedSteer.released = false;
+-                                      trackedSteer.pendingEmitted = false;
+-                                      if (!context.pendingPromptSteers.includes(trackedSteer)) {
+-                                        context.pendingPromptSteers.push(trackedSteer);
+-                                      }
+-                                      yield* emitPendingSteer(context, trackedSteer);
+-                                    }),
+-                                  )
+-                                : Effect.void,
+-                            ),
+-                          ),
+-                        superseded,
+-                      ).pipe(
+-                        Effect.tapError(() =>
+-                          trackSteer && context.steerBoundary !== undefined && superseded()
+-                            ? runRuntimeCallbackAtGeneration(
+-                                generation,
+-                                Effect.gen(function* () {
+-                                  if (context.finalized) return;
+-                                  if (trackedSteer !== undefined) {
+-                                    const idx = context.pendingPromptSteers.indexOf(trackedSteer);
+-                                    if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+-                                    if (yield* Deferred.isDone(trackedSteer.dispatched)) {
+-                                      if (trackedSteer.released) {
+-                                        trackedSteer.released = false;
+-                                        trackedSteer.pendingEmitted = false;
+-                                      }
+-                                      yield* emitPendingSteer(context, trackedSteer);
+-                                    }
+-                                  } else if (yield* Deferred.isDone(dispatched)) {
+-                                    yield* emitSteerStatus(
+-                                      context,
+-                                      turnInput.message.messageId,
+-                                      "pending",
+-                                    );
+-                                  }
+-                                }),
+-                              )
+-                            : Effect.void,
+-                        ),
+-                      ),
++                    runPromptAttempt,
+                     {
+                       generation,
+                       checkPromptOutcome,
+@@ -13381,6 +13678,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                       appContext: steerAppContext,
+                       compactSession: undefined,
+                     },
++                    predecessor === null
++                      ? undefined
++                      : {
++                          outcome: predecessor,
++                          inactivityRef: context.promptInactivityRef,
++                          onRejected,
++                        },
+                   ).pipe(Effect.forkIn(sessionScope));
+                   yield* Deferred.succeed(released, undefined);
+                   return true;
+@@ -13389,12 +13693,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+               if (!Option.contains(steered, true)) return undefined;
+               const promptDispatched = context.promptDispatched;
+               // The provider prompt lives on if its caller stops waiting for dispatch.
+-              return yield* Effect.raceFirst(
+-                Deferred.await(dispatched).pipe(Effect.as(true)),
+-                Deferred.await(context.completed).pipe(Effect.andThen(Deferred.isDone(dispatched))),
+-              ).pipe(
+-                Effect.tap((accepted) =>
++              return yield* Effect.raceAllFirst([
++                Deferred.await(dispatched).pipe(
++                  Effect.andThen(Deferred.succeed(dispatchOutcome, "dispatched")),
++                  Effect.as("dispatched" as const),
++                ),
++                Deferred.await(dispatchOutcome),
++                Deferred.await(context.completed).pipe(
++                  Effect.andThen(Deferred.isDone(dispatched)),
++                  Effect.map((done) => (done ? ("dispatched" as const) : ("aborted" as const))),
++                ),
++              ]).pipe(
++                Effect.tap((result) =>
+                   Effect.gen(function* () {
++                    const accepted = result === "dispatched";
+                     if (accepted) yield* Deferred.succeed(promptDispatched, undefined);
+                     if (pendingSteer === undefined) return;
+                     const steer = pendingSteer;
+@@ -13417,7 +13729,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+               );
+             }),
+           );
+-          if (dispatch === undefined || !(yield* Fiber.join(dispatch))) {
++          const result = dispatch === undefined ? "aborted" : yield* Fiber.join(dispatch);
++          if (result === "declined") {
++            return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
++              driver,
++              providerThreadId: turnInput.providerThread.id,
++              providerTurnId: turnInput.providerTurnId,
++            });
++          }
++          if (result === "aborted") {
+             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+               driver,
+               detail: `Provider turn ${turnInput.providerTurnId} ended before it could be steered.`,

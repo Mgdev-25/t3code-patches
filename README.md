@@ -65,15 +65,28 @@ decisions.
   with a new head keeps its pin. A closed PR stays until Morgan decides.
 - Releases older than 10 days are deleted. The newest one stays.
 
-### Antigravity on nightly 6316
+### Antigravity steer and ACP recovery (Shell issue 1578)
 
 [Upstream #55295](https://github.com/pingdotgg/t3code/pull/55295) defers a
-steer when a question is already open. If a question arrives during dispatch,
-the agent can still reject the steer and leave the earlier prompt open.
-Own patch 1578 retains the cleanup from
-[closed PR #45318](https://github.com/pingdotgg/t3code/pull/45318) for that
-race. The two phone dictation fixes now share a single patch under Shell
-issue 1409, keeping the total at 21 own patches.
+steer when a native ACP request is already open, and `#52085` blocks explicit
+MCP agent steers during a live question. Own patch `1578-antigravity-prompt-cleanup`
+closes the remaining three gaps without exceeding the 21-patch cap:
+1. Queues non-MCP automatic wakes (delegated completions, notifications,
+   scheduled wakes) behind pending live questions, approvals, and secret
+   requests in `Orchestrator`/`CommandPolicy`, with unread plain-notification
+   redelivery and startup recovery.
+2. Orders steers behind in-flight auto-approved permission answers and keeps
+   the running turn and open question alive when Antigravity refuses a racing
+   steer with its blocked-prompt `AcpRequestError`, leaving the steer pending
+   for requeue while preserving exact-once outcome checks and silent-prompt
+   verification.
+3. Marks wedged Antigravity ACP runtimes for restart (`requireRuntimeRestart`
+   with generation retirement on `spawnAcpRuntime`) on fatal blocked-prompt or
+   open-prompt `AcpRequestError` failures so the next turn recovers cleanly via
+   `session/resume`.
+
+The two phone dictation fixes share a single patch under Shell issue 1409,
+keeping the total at 21 own patches.
 
 The store retired [#49346](https://github.com/pingdotgg/t3code/pull/49346)
 after [#53053](https://github.com/pingdotgg/t3code/pull/53053) and
