@@ -1,10 +1,9 @@
 # Publishes one store release v<version> for each upstream T3 Code nightly.
-# The release holds the Linux x64 server archive and SHA256SUMS: a build with the
-# server patches, or a byte-for-byte copy of upstream's archive when no server
-# patch applies. It holds the Linux x64 desktop AppImage and its update manifest
-# nightly-linux.yml, built from the same tree as the server archive. A release
-# that builds no AppImage keeps the desktop files of the last store release.
-# It holds the Android APK when a phone patch applies.
+# The release holds the Linux x64 and arm64 server archives and SHA256SUMS: builds with the
+# server patches, or byte-for-byte copies of upstream's archives when no server patch applies.
+# It holds the Linux x64 desktop AppImage and its update manifest nightly-linux.yml, built
+# from the same tree as the server archive. A release that builds no AppImage keeps the
+# desktop files of the last store release. It holds the Android APK when a phone patch applies.
 # A patch that does not apply is left out and named in PATCHES.json.
 name: Nightly
 
@@ -244,6 +243,130 @@ jobs:
         with:
           name: server
           path: release-cli/t3-${{ env.VERSION }}-linux-x64.tar.gz
+          compression-level: 0
+          retention-days: 3
+
+  # Native Linux arm64 CLI archive built on ubuntu-24.04-arm (node-pty compiles natively).
+  # Uploads only the arm64 server archive; desktop-bundle comes exclusively from the x64 server job.
+  server-arm64:
+    needs: plan
+    if: needs.plan.outputs.needed == 'true' && needs.plan.outputs.server == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      T3CODE_TELEMETRY_CHANNEL: dev
+    steps:
+      - name: Check out upstream
+        run: |
+          git init -q .
+          git remote add origin "https://github.com/$UPSTREAM.git"
+          git fetch -q --no-tags --depth=1 origin "refs/tags/${{ needs.plan.outputs.tag }}"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout -q --detach FETCH_HEAD
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.store_sha }}
+          path: store
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Install arm64 CLI build prerequisites
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q patchelf libatomic1
+
+      - name: Apply the patches
+        working-directory: store
+        env:
+          SKIP: ${{ inputs.skip }}
+        run: |
+          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-server-arm64.json" --skip "$SKIP"
+          diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-server-arm64.json")
+
+      # Upstream's preview builds read the same 4 public T3 Connect values from .env.example.
+      - name: Load the public T3 Connect values
+        run: |
+          for name in CLERK_PUBLISHABLE_KEY CLERK_JWT_TEMPLATE CLERK_CLI_OAUTH_CLIENT_ID RELAY_URL; do
+            value="$(sed -n "s|^T3CODE_$name=||p" .env.example)"
+            test -n "$value" || { echo "::error::.env.example has no T3CODE_$name"; exit 1; }
+            echo "T3CODE_$name=$value" >> "$GITHUB_ENV"
+          done
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Align package versions to the release version
+        run: node scripts/update-release-package-versions.ts "$VERSION"
+
+      - name: Build JS bundle
+        run: |
+          script="$(node -p "require('./package.json').scripts['build:desktop:bundle'] ? 'build:desktop:bundle' : 'build:desktop'")"
+          vp run "$script"
+
+      - name: Build arm64 resource monitor
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target aarch64-unknown-linux-gnu
+
+      - name: Apply web client branding
+        run: node scripts/apply-web-brand-assets.ts nightly apps/server/dist/client
+
+      - name: Build CLI single-executable
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - name: Build arm64 CLI archive
+        run: |
+          mkdir -p "$RUNNER_TEMP/cli-resource-monitor/linux-arm64"
+          cp native/resource-monitor/target/aarch64-unknown-linux-gnu/release/t3-resource-monitor "$RUNNER_TEMP/cli-resource-monitor/linux-arm64/"
+          node scripts/build-cli-archive.ts --platform linux --arch arm64 --version "$VERSION" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" --output-dir release-cli
+
+      - name: Smoke-test arm64 CLI archive and resource monitor
+        run: |
+          archive="release-cli/t3-$VERSION-linux-arm64.tar.gz"
+          node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$VERSION"
+          mkdir -p "$RUNNER_TEMP/arm64-mon-check"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/arm64-mon-check" --wildcards '*/resource-monitor/linux-arm64/t3-resource-monitor'
+          mon="$(find "$RUNNER_TEMP/arm64-mon-check" -type f -name t3-resource-monitor | head -n 1)"
+          test -x "$mon" || { echo "::error::t3-resource-monitor missing or not executable in arm64 archive"; exit 1; }
+          hello="$(timeout 5s "$mon" </dev/null | head -n 1 || true)"
+          echo "arm64 resource-monitor hello: $hello"
+          printf '%s\n' "$hello" | jq -e '.type == "hello" and .arch == "aarch64"' >/dev/null
+
+      # The values must be the ones that upstream baked into its own arm64 archive of this nightly.
+      - name: Check the baked T3 Connect values
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          archive="t3-$VERSION-linux-arm64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/ours-arm64" "$RUNNER_TEMP/theirs-arm64"
+          gh release download "$TAG" --repo "$UPSTREAM" --dir "$RUNNER_TEMP" --pattern "$archive"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/theirs-arm64" --wildcards '*/t3'
+          tar -xzf "release-cli/$archive" -C "$RUNNER_TEMP/ours-arm64" --wildcards '*/t3'
+          for value in "$T3CODE_CLERK_PUBLISHABLE_KEY" "$T3CODE_CLERK_CLI_OAUTH_CLIENT_ID" "$T3CODE_RELAY_URL"; do
+            grep -aqF "$value" "$RUNNER_TEMP"/theirs-arm64/*/t3 || { echo "::error::upstream's arm64 t3 lacks a value of .env.example"; exit 1; }
+            grep -aqF "$value" "$RUNNER_TEMP"/ours-arm64/*/t3 || { echo "::error::the built arm64 t3 lacks a T3 Connect value"; exit 1; }
+          done
+          echo "3 T3 Connect values match upstream's arm64 archive"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-arm64
+          path: release-cli/t3-${{ env.VERSION }}-linux-arm64.tar.gz
           compression-level: 0
           retention-days: 3
 
@@ -497,7 +620,7 @@ jobs:
           echo "$out" | grep -E 'certificate (DN|SHA-256)' || { echo "$out"; exit 1; }
 
   publish:
-    needs: [plan, server, android, desktop]
+    needs: [plan, server, server-arm64, android, desktop]
     if: ${{ !cancelled() && needs.plan.outputs.needed == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -518,19 +641,46 @@ jobs:
         with:
           path: ${{ runner.temp }}/in
 
-      - name: Collect the server archive
+      - name: Collect the server archives
         id: server
         env:
           SERVER_RESULT: ${{ needs.server.result }}
+          SERVER_ARM64_RESULT: ${{ needs.server-arm64.result }}
         run: |
-          mkdir -p out
-          archive="t3-$VERSION-linux-x64.tar.gz"
+          mkdir -p out "$RUNNER_TEMP/upstream-verify"
           if [ "$SERVER_RESULT" = success ]; then
-            echo "state=built" >> "$GITHUB_OUTPUT"
+            x64_state=built
+          elif [ "$SERVER_RESULT" = skipped ]; then
+            x64_state=copied
           else
-            [ "$SERVER_RESULT" = skipped ] && echo "state=copied" >> "$GITHUB_OUTPUT" || echo "state=failed" >> "$GITHUB_OUTPUT"
-            # A copy stays byte for byte upstream's, so upstream's SHA256SUMS matches it.
-            gh release download "$TAG" --repo "$UPSTREAM" --dir out --pattern "$archive" --pattern SHA256SUMS
+            x64_state=failed
+          fi
+          if [ "$SERVER_ARM64_RESULT" = success ]; then
+            arm64_state=built
+          elif [ "$SERVER_ARM64_RESULT" = skipped ]; then
+            arm64_state=copied
+          else
+            arm64_state=failed
+          fi
+          echo "state=$x64_state" >> "$GITHUB_OUTPUT"
+          echo "arm64_state=$arm64_state" >> "$GITHUB_OUTPUT"
+
+          # Verify any upstream-copied archive(s) strictly in a temp folder; never place
+          # upstream's multi-platform SHA256SUMS directly into out/.
+          need_upstream=false
+          [ "$x64_state" != built ] && need_upstream=true
+          [ "$arm64_state" != built ] && need_upstream=true
+          if [ "$need_upstream" = true ]; then
+            gh release download "$TAG" --repo "$UPSTREAM" --dir "$RUNNER_TEMP/upstream-verify" --pattern SHA256SUMS --clobber
+            for pair in "linux-x64:$x64_state" "linux-arm64:$arm64_state"; do
+              arch="${pair%%:*}"
+              st="${pair#*:}"
+              [ "$st" = built ] && continue
+              archive="t3-$VERSION-$arch.tar.gz"
+              gh release download "$TAG" --repo "$UPSTREAM" --dir "$RUNNER_TEMP/upstream-verify" --pattern "$archive" --clobber
+              (cd "$RUNNER_TEMP/upstream-verify" && grep -F "  $archive" SHA256SUMS | sha256sum -c -)
+              cp "$RUNNER_TEMP/upstream-verify/$archive" out/
+            done
           fi
 
       # With no AppImage of its own, the release keeps the desktop files of the last store release,
@@ -558,6 +708,8 @@ jobs:
       - name: Write the report
         env:
           ANDROID_RESULT: ${{ needs.android.result }}
+          SERVER_STATE: ${{ steps.server.outputs.state }}
+          SERVER_ARM64_STATE: ${{ steps.server.outputs.arm64_state }}
         run: |
           case "$ANDROID_RESULT" in success) android=built ;; skipped) android=not-needed ;; *) android=failed ;; esac
           fetched=false
@@ -586,38 +738,64 @@ jobs:
           done
           [ "$prev_ok" = true ] || { echo "::error::failed to fetch previous store report for $TAG"; exit 1; }
           node scripts/store.ts report --plan "$RUNNER_TEMP/in/plan/plan.json" --apply "$RUNNER_TEMP/in/plan/apply.json" \
-            --notices "$RUNNER_TEMP/in/plan/notices.json" --server "${{ steps.server.outputs.state }}" --android "$android" \
-            --desktop "${{ steps.desktop.outputs.state }}" --desktop-from "${{ steps.desktop.outputs.from }}" \
+            --notices "$RUNNER_TEMP/in/plan/notices.json" --server "$SERVER_STATE" --server-arm64 "$SERVER_ARM64_STATE" \
+            --android "$android" --desktop "${{ steps.desktop.outputs.state }}" \
+            --desktop-from "${{ steps.desktop.outputs.from }}" \
             --upstream-notes "$RUNNER_TEMP/upstream-notes.md" "${prev_arg[@]}" --out out
-          if [ "${{ steps.server.outputs.state }}" = built ]; then
+          if [ "$SERVER_STATE" = built ]; then
             cp "$RUNNER_TEMP/in/server/t3-$VERSION-linux-x64.tar.gz" out/
             node scripts/store.ts marker --archive "out/t3-$VERSION-linux-x64.tar.gz" --report out/PATCHES.json
-            (cd out && sha256sum "t3-$VERSION-linux-x64.tar.gz" > SHA256SUMS)
+          fi
+          if [ "$SERVER_ARM64_STATE" = built ]; then
+            cp "$RUNNER_TEMP/in/server-arm64/t3-$VERSION-linux-arm64.tar.gz" out/
+            node scripts/store.ts marker --archive "out/t3-$VERSION-linux-arm64.tar.gz" --report out/PATCHES.json
           fi
           if [ "$android" = built ]; then
             cp "$RUNNER_TEMP/in/android/t3code-preview-$VERSION.apk" out/
-            (cd out && sha256sum "t3code-preview-$VERSION.apk" >> SHA256SUMS)
           fi
-          if [ -f out/T3-Code-Nightly-x86_64.AppImage ]; then
-            (cd out && sha256sum T3-Code-Nightly-x86_64.AppImage >> SHA256SUMS)
-          fi
-          (cd out && sha256sum -c SHA256SUMS --ignore-missing)
+
+          # Generate one clean SHA256SUMS fresh from all present binary/archive artifacts.
+          (
+            cd out
+            assets=()
+            for f in "t3-$VERSION-linux-x64.tar.gz" "t3-$VERSION-linux-arm64.tar.gz" "t3code-preview-$VERSION.apk" "T3-Code-Nightly-x86_64.AppImage"; do
+              [ -f "$f" ] && assets+=("$f")
+            done
+            test "${#assets[@]}" -ge 2 || { echo "::error::missing server archives in out/"; exit 1; }
+            sha256sum "${assets[@]}" > SHA256SUMS
+            # Assert exact entry count with zero duplicate filenames and strict verification.
+            test "$(wc -l < SHA256SUMS)" -eq "${#assets[@]}"
+            test "$(awk '{print $2}' SHA256SUMS | sort -u | wc -l)" -eq "${#assets[@]}"
+            sha256sum -c SHA256SUMS
+          )
           ls -l out
 
       - name: Publish the release
         env:
           REPLACE: ${{ inputs.replace }}
           SERVER_STATE: ${{ steps.server.outputs.state }}
+          SERVER_ARM64_STATE: ${{ steps.server.outputs.arm64_state }}
           ANDROID_RESULT: ${{ needs.android.result }}
           DESKTOP_STATE: ${{ steps.desktop.outputs.state }}
+          DESKTOP_FROM: ${{ steps.desktop.outputs.from }}
         run: |
           latest="$(jq -r .latest "$RUNNER_TEMP/in/plan/plan.json")"
           if [ "$REPLACE" = true ] && gh release view "$TAG" >/dev/null 2>&1; then
-            # A failed build never replaces a release that works.
-            if [ "$SERVER_STATE" = failed ] || [ "$DESKTOP_STATE" = failed ] || { [ "$ANDROID_RESULT" != success ] && [ "$ANDROID_RESULT" != skipped ]; }; then
-              echo "::error::server $SERVER_STATE, desktop $DESKTOP_STATE, android $ANDROID_RESULT: the existing $TAG release stays"
+            # Pre-delete gate: a failed or incomplete build never deletes a working release.
+            if [ "$SERVER_STATE" = failed ] || [ "$SERVER_ARM64_STATE" = failed ] || [ "$DESKTOP_STATE" = failed ] || { [ "$ANDROID_RESULT" != success ] && [ "$ANDROID_RESULT" != skipped ]; }; then
+              echo "::error::server=$SERVER_STATE server_arm64=$SERVER_ARM64_STATE desktop=$DESKTOP_STATE android=$ANDROID_RESULT: existing $TAG release stays"
               exit 1
             fi
+            test -f "out/t3-$VERSION-linux-x64.tar.gz" || { echo "::error::missing x64 server archive"; exit 1; }
+            test -f "out/t3-$VERSION-linux-arm64.tar.gz" || { echo "::error::missing arm64 server archive"; exit 1; }
+            if [ "$DESKTOP_STATE" = built ] || [ -n "$DESKTOP_FROM" ]; then
+              test -f "out/T3-Code-Nightly-x86_64.AppImage" && test -f "out/nightly-linux.yml" || { echo "::error::missing expected desktop assets"; exit 1; }
+            fi
+            if [ "$ANDROID_RESULT" = success ]; then
+              test -f "out/t3code-preview-$VERSION.apk" || { echo "::error::missing expected android APK"; exit 1; }
+            fi
+            jq -e . out/PATCHES.json >/dev/null || { echo "::error::invalid out/PATCHES.json"; exit 1; }
+            (cd out && sha256sum -c SHA256SUMS) || { echo "::error::SHA256SUMS verification failed"; exit 1; }
             gh release delete "$TAG" --yes --cleanup-tag
           fi
           # With files, gh creates a draft, uploads every file, then publishes it. So no updater sees

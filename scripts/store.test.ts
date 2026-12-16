@@ -625,3 +625,70 @@ test("releaseNotes inserts a blank line before bullets when upstream summary has
     ),
   );
 });
+
+test("buildReport and releaseNotes handle optional serverArm64 states and legacy reports cleanly", () => {
+  const plan = { needed: true, tag: "v0.1.17-nightly.20261216.6316", version: "0.1.17-nightly.20261216.6316", latest: true };
+  const apply: ApplyResult = {
+    applied: [{ id: "53-speech-cascade-hook", parts: ["server"], sha256: "aaaaaaaaaaaa", title: "Speech cascade", summary: "Forwards audio." }],
+    skipped: [],
+    server: true,
+    mobile: false,
+  };
+
+  const built = buildReport({
+    plan,
+    apply,
+    notices: [],
+    server: "built",
+    serverArm64: "built",
+    android: "not-needed",
+    desktop: "built",
+  });
+  assert.equal(built.serverArm64, "built");
+  assert.equal(built.needsRepair, false);
+  assert.match(releaseNotes(built), /Server archive: built\. Server arm64 archive: built\./);
+
+  const copied = buildReport({
+    plan,
+    apply: { applied: [], skipped: [], server: false, mobile: false },
+    notices: [],
+    server: "copied",
+    serverArm64: "copied",
+    android: "not-needed",
+    desktop: "not-needed",
+  });
+  assert.equal(copied.serverArm64, "copied");
+  assert.equal(copied.needsRepair, false);
+
+  const failed = buildReport({
+    plan,
+    apply,
+    notices: [],
+    server: "built",
+    serverArm64: "failed",
+    android: "not-needed",
+    desktop: "built",
+  });
+  assert.equal(failed.serverArm64, "failed");
+  assert.equal(failed.needsRepair, true);
+  // serverArm64 failure stays out of the desktop update popup and lives in the collapsed Store patches block.
+  const notesWithUpstream = releaseNotes(failed, {
+    upstreamNotes: UPSTREAM_NOTES,
+    previousReport: { ...built, serverArm64: undefined },
+  });
+  const beforeDetails = notesWithUpstream.slice(0, notesWithUpstream.indexOf("<details>\n<summary>Full changelog</summary>"));
+  assert.doesNotMatch(beforeDetails, /arm64|Store build|failed/i);
+  assert.match(notesWithUpstream, /Server arm64 archive: failed\./);
+
+  // Legacy reports omitting serverArm64 omit the field and summary fragment cleanly.
+  const legacy = buildReport({
+    plan,
+    apply,
+    notices: [],
+    server: "built",
+    android: "not-needed",
+    desktop: "built",
+  });
+  assert.equal("serverArm64" in legacy, false);
+  assert.doesNotMatch(releaseNotes(legacy), /Server arm64 archive/);
+});
