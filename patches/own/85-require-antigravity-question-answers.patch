@@ -1,16 +1,16 @@
 diff --git a/apps/server/src/provider/acp/AntigravityProtocol.test.ts b/apps/server/src/provider/acp/AntigravityProtocol.test.ts
-index a5e05a5f38..9b6229716c 100644
+index 47d6078a73..dadc000099 100644
 --- a/apps/server/src/provider/acp/AntigravityProtocol.test.ts
 +++ b/apps/server/src/provider/acp/AntigravityProtocol.test.ts
-@@ -22,6 +22,7 @@ import {
-   parseSessionUpdateEvent,
+@@ -26,6 +26,7 @@ import {
+   withTrackedPermissionToolCall,
  } from "@t3tools/provider-acp/server/runtimeModel";
  import { acpToolCallDiffPatch } from "@t3tools/provider-acp/server/adapter";
 +import { withOptionalChoices } from "@t3tools/provider-acp/server/elicitationForm";
  import { acpChangedPathsOfToolCall } from "@t3tools/provider-acp/server/clientPolicy";
  import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/shared/toolOutput";
  
-@@ -287,6 +288,57 @@ describe("Antigravity permissions and questions", () => {
+@@ -539,6 +540,57 @@ describe("Antigravity permissions and questions", () => {
        content: { q2: ["1", "3"], q2_other: fileRef },
      });
    });
@@ -69,37 +69,17 @@ index a5e05a5f38..9b6229716c 100644
  
  describe("Antigravity tool results", () => {
 diff --git a/apps/server/src/provider/acp/AntigravityProtocol.ts b/apps/server/src/provider/acp/AntigravityProtocol.ts
-index e2d4fd32f1..4082caa56b 100644
+index 75413da6d7..dbe4cebbc3 100644
 --- a/apps/server/src/provider/acp/AntigravityProtocol.ts
 +++ b/apps/server/src/provider/acp/AntigravityProtocol.ts
-@@ -213,13 +213,24 @@ export const extractAntigravityElicitationForm: NonNullable<
-   );
-   const folded = new Set([...multiSelectValues.keys()].map((id) => `${id}_other`));
-   const visible = form.questions.filter((question) => !folded.has(question.id));
-+  const visibleIds = new Set(visible.map((question) => question.id));
-   const ordered = visible.every((question) => ASK_QUESTION_ID.test(question.id))
-     ? visible.toSorted((left, right) => Number(left.id.slice(1)) - Number(right.id.slice(1)))
-     : visible;
-   const questions = ordered.map((parsed, index) => {
--    const question = multiSelectValues.has(parsed.id)
--      ? { ...parsed, allowCustomAnswer: true }
--      : parsed;
-+    // agy omits qN from schema.required because either qN or qN_other answers the question.
-+    // Mark folded ask_question items required so clients block empty or partial submits while
-+    // still accepting a chosen option or custom Other text.
-+    const isFoldedAskQuestion =
-+      ASK_QUESTION_ID.test(parsed.id) &&
-+      parsed.options.length > 0 &&
-+      isOtherField(properties[`${parsed.id}_other`]) &&
-+      !visibleIds.has(`${parsed.id}_other`);
-+    const question = {
-+      ...parsed,
-+      ...(multiSelectValues.has(parsed.id) ? { allowCustomAnswer: true } : {}),
-+      ...(isFoldedAskQuestion ? { required: true } : {}),
-+    };
+@@ -341,6 +341,7 @@ export const extractAntigravityElicitationForm: NonNullable<
+     let question = multiSelectValues.has(parsed.id)
+       ? { ...parsed, allowCustomAnswer: true }
+       : parsed;
++    if (isAskQuestion) question = { ...question, required: true };
      const field = properties[question.id];
-     if (!isAskQuestionField(field) || field.description?.trim() || !field.title.trim()) {
-       return question;
+     const built = answerByLabel ? builtOptions[index] : undefined;
+     if (built !== undefined) {
 diff --git a/packages/client-runtime/src/state/pendingUserInput.test.ts b/packages/client-runtime/src/state/pendingUserInput.test.ts
 index 6500629971..6930e1d557 100644
 --- a/packages/client-runtime/src/state/pendingUserInput.test.ts

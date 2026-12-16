@@ -1,20 +1,21 @@
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index b1855920d6..1aa1a3170a 100644
+index 75e4c8676a..9f38ef3074 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
-@@ -48,7 +48,7 @@ import {
-   useQuietThreadShells,
+@@ -50,7 +50,7 @@ import {
    useServerConfigs,
  } from "../state/entities";
+ import { projectFaviconUrlAtom } from "../state/assets";
 -import { useEnvironmentIdentities } from "../state/environments";
 +import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
  import { useOrchestrationCommand } from "../state/use-orchestration-command";
  import { useThreadRunningTerminalIds } from "../state/terminalSessions";
  import { useTerminalUiStateStore } from "../terminalUiStateStore";
-@@ -1048,3 +1048,137 @@ describe("sidebar thread card layout", () => {
-     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
+@@ -1495,3 +1495,138 @@ describe("sidebar thread project name", () => {
+       .toBeInTheDocument();
    });
  });
++
 +
 +describe("sidebar offline cached threads", () => {
 +  it("keeps cached settled and snoozed threads out of the active list while offline write actions stay disabled", async () => {
@@ -150,10 +151,10 @@ index b1855920d6..1aa1a3170a 100644
 +  });
 +});
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index c201e4b59e..9e63462329 100644
+index f6410ac5ff..d1d5b3c74c 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -687,8 +687,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -725,8 +725,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
      now: preciseNow,
      scopedProjectKeys,
      delegatedUnderParent,

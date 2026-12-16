@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 964b4d3670..3abbd8698d 100644
+index 4f74ef8352..fe157ed8ce 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -2712,7 +2712,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2893,7 +2893,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          projection.thread.deletedAt !== null ||
          // A thread waiting to move, moving or moved starts nothing more here.
          (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
@@ -14,7 +14,7 @@ index 964b4d3670..3abbd8698d 100644
        ) {
          return;
        }
-@@ -17375,6 +17378,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -18555,6 +18558,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
          const selectedRun = queued.find((run) => run.id === selectedRunId);
          if (selectedRunId !== undefined) {
@@ -37,9 +37,9 @@ index 964b4d3670..3abbd8698d 100644
            const selectedMessage = projection.messages.find(
              (message) => message.id === selectedRun?.userMessageId,
            );
-@@ -17857,14 +17876,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
-         commandThreadId: commandThreadId(command),
-       });
+@@ -19098,14 +19117,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         }
+       }
      }
 +    const cancelledMessageQuestion =
 +      (command.type === "thread.user-input.dismiss" ||
@@ -66,10 +66,10 @@ index 964b4d3670..3abbd8698d 100644
          }),
        );
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.test.ts b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-index 030179ef90..ad9e4649b7 100644
+index 9530b3a8a2..5b7b26b4eb 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.test.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-@@ -1717,6 +1717,71 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
+@@ -1896,6 +1896,71 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
    }).pipe(Effect.provide(layerTest)),
  );
  
@@ -142,10 +142,10 @@ index 030179ef90..ad9e4649b7 100644
    "SQL and memory shells count active subagents during a running turn without counting owed deliveries",
    () =>
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index 598e205d4e..9012488be6 100644
+index d7900ee314..046e3a90bf 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -7100,7 +7100,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -8695,7 +8695,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                  AND json_extract(payload_json, '$.queueHeld') IS NOT 1)
              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
                WHERE thread_id = ${threadId}
@@ -159,13 +159,14 @@ index 598e205d4e..9012488be6 100644
            }),
          )
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-index 2458f3664a..c7aaa47942 100644
+index f3e8309047..ba8ca5ae37 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-@@ -3883,6 +3883,95 @@ it.effect.each(["manual_shutdown", "server_shutdown"] as const)(
+@@ -2805,3 +2805,202 @@ it.effect(
+       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
      }),
  );
- 
++
 +it.effect(
 +  "ProviderSessionManagerV2 still fails pending requests when the provider exits unexpectedly outside shutdown",
 +  () =>
@@ -255,31 +256,137 @@ index 2458f3664a..c7aaa47942 100644
 +    }),
 +);
 +
- it.effect(
-   "ProviderSessionManagerV2 persists session-scoped requests and recovered commands without a run",
-   () =>
++
++function makePendingRuntimeRequestEvents(input: {
++  readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
++  readonly threadId: ThreadId;
++  readonly providerSessionId: ProviderSessionId;
++  readonly providerThread: OrchestrationV2ProviderThread;
++  readonly now: DateTime.Utc;
++}) {
++  return Effect.gen(function* () {
++    const requestId = yield* input.idAllocator.allocate.runtimeRequest({
++      driver: CODEX_DRIVER,
++      nativeRequestId: "pending-approval",
++    });
++    const nodeId = input.idAllocator.derive.approvalNode({ requestId });
++    const node = {
++      id: nodeId,
++      threadId: input.threadId,
++      runId: null,
++      parentNodeId: null,
++      rootNodeId: nodeId,
++      kind: "approval_request" as const,
++      status: "waiting" as const,
++      countsForRun: false,
++      providerThreadId: input.providerThread.id,
++      providerTurnId: null,
++      nativeItemRef: null,
++      runtimeRequestId: requestId,
++      checkpointScopeId: null,
++      startedAt: input.now,
++      completedAt: null,
++    };
++    const request = {
++      id: requestId,
++      nodeId,
++      providerTurnId: null,
++      nativeRequestRef: {
++        driver: CODEX_DRIVER,
++        nativeId: "pending-approval",
++        strength: "strong" as const,
++      },
++      kind: "command" as const,
++      status: "pending" as const,
++      responseCapability: {
++        type: "live" as const,
++        providerSessionId: input.providerSessionId,
++      },
++      createdAt: input.now,
++      resolvedAt: null,
++    };
++    const turnItem = {
++      id: input.idAllocator.derive.approvalTurnItem({ requestId }),
++      threadId: input.threadId,
++      runId: null,
++      nodeId,
++      providerThreadId: input.providerThread.id,
++      providerTurnId: null,
++      nativeItemRef: null,
++      parentItemId: null,
++      ordinal: 1,
++      status: "waiting" as const,
++      title: null,
++      startedAt: input.now,
++      completedAt: null,
++      updatedAt: input.now,
++      type: "approval_request" as const,
++      requestId,
++      requestKind: "command" as const,
++    };
++    const events = [
++      {
++        id: yield* input.idAllocator.allocate.event({
++          threadId: input.threadId,
++          providerSessionId: input.providerSessionId,
++        }),
++        type: "node.updated" as const,
++        threadId: input.threadId,
++        nodeId,
++        driver: CODEX_DRIVER,
++        occurredAt: input.now,
++        payload: node,
++      },
++      {
++        id: yield* input.idAllocator.allocate.event({
++          threadId: input.threadId,
++          providerSessionId: input.providerSessionId,
++        }),
++        type: "runtime-request.updated" as const,
++        threadId: input.threadId,
++        nodeId,
++        driver: CODEX_DRIVER,
++        occurredAt: input.now,
++        payload: request,
++      },
++      {
++        id: yield* input.idAllocator.allocate.event({
++          threadId: input.threadId,
++          providerSessionId: input.providerSessionId,
++        }),
++        type: "turn-item.updated" as const,
++        threadId: input.threadId,
++        nodeId,
++        driver: CODEX_DRIVER,
++        occurredAt: input.now,
++        payload: turnItem,
++      },
++    ] as const;
++    return { events };
++  });
++}
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-index d723e5661e..e82997b7a7 100644
+index 5bf56fc528..c56fa5e13a 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-@@ -363,6 +363,8 @@ interface LiveSessionEntry {
-   >;
+@@ -372,6 +372,8 @@ interface LiveSessionEntry {
+   readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, SessionSubscriber>>;
    readonly requestEventPermit: Semaphore.Semaphore;
    readonly scope: Scope.Closeable;
 +  /** Suppresses late exit/cancellation events emitted while this session tears down for server shutdown. */
 +  readonly dropEvents: { active: boolean };
    /** Increases with every open, so a late release can tell a replacement took its session id. */
    readonly openGeneration: number;
-   readonly idleGeneration: number;
-@@ -1637,6 +1639,7 @@ export const layerWithOptions = (
-       const removeLiveEntry = Effect.fn("ProviderSessionManager.removeLiveEntry")(
+   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
+@@ -1750,6 +1752,7 @@ export const layerWithOptions = (
          function* (input: {
            readonly providerSessionId: ProviderSessionId;
+           readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
 +          readonly reason?: ProviderSessionReleaseReason;
-           readonly onlyIfIdleGeneration?: number;
            readonly keepIfBusyOtherThan?: OwnBusyTurns;
            readonly keepIf?: Effect.Effect<boolean>;
-@@ -1646,6 +1649,9 @@ export const layerWithOptions = (
+         }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
+@@ -1758,6 +1761,9 @@ export const layerWithOptions = (
            if (candidate === undefined) {
              return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
            }
@@ -289,7 +396,7 @@ index d723e5661e..e82997b7a7 100644
            const remove = (keepRequested: boolean) =>
              Effect.zip(
                Ref.modify(sessions, (current) => {
-@@ -3370,7 +3376,7 @@ export const layerWithOptions = (
+@@ -3324,7 +3330,7 @@ export const layerWithOptions = (
            // Several adapters never end their event stream, and a parked pump retains the whole session.
            Stream.interruptWhen(Deferred.await(sessionClosed)),
            Stream.runForEach((nativeEvent) => {
@@ -297,8 +404,8 @@ index d723e5661e..e82997b7a7 100644
 +            if (shutdownSignal.received || entry.dropEvents.active) return Effect.void;
              // Live output bypasses persistence and subscribers so floods cannot delay domain events.
              if (nativeEvent.type === "command_output.delta") {
-               return commandOutput.append(nativeEvent);
-@@ -3515,7 +3521,7 @@ export const layerWithOptions = (
+               return refreshPinnedIdle(entry).pipe(
+@@ -3477,7 +3483,7 @@ export const layerWithOptions = (
            Effect.exit,
            Effect.flatMap((exit) =>
              Effect.gen(function* () {
@@ -307,7 +414,7 @@ index d723e5661e..e82997b7a7 100644
                const current = (yield* Ref.get(sessions)).get(
                  sessionKey(entry.runtime.providerSessionId),
                );
-@@ -3592,6 +3598,7 @@ export const layerWithOptions = (
+@@ -3554,6 +3560,7 @@ export const layerWithOptions = (
        // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
        const sessionScopes = yield* Scope.make("parallel");
        const shutdown = Effect.gen(function* () {
@@ -315,33 +422,19 @@ index d723e5661e..e82997b7a7 100644
          const activeSessions = [...(yield* Ref.get(sessions)).values()];
          yield* Effect.forEach(
            activeSessions,
-@@ -3794,6 +3801,7 @@ export const layerWithOptions = (
+@@ -3768,6 +3775,7 @@ export const layerWithOptions = (
                  eventSubscribers,
                  requestEventPermit: yield* Semaphore.make(1),
                  scope: sessionScope,
 +                dropEvents: { active: false },
                  openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
-                 idleGeneration: 0,
+                 requestIdleRelease,
                  busyTurns: new Set(),
-diff --git a/apps/server/src/orchestration-v2/RestartContinuation.test.ts b/apps/server/src/orchestration-v2/RestartContinuation.test.ts
-index f3336eb619..a5fbf722a5 100644
---- a/apps/server/src/orchestration-v2/RestartContinuation.test.ts
-+++ b/apps/server/src/orchestration-v2/RestartContinuation.test.ts
-@@ -989,7 +989,8 @@ it.effect.each([
-   ["user_input", "expired", "not_resumable", false],
-   ["user_input", "resolved", "live", true],
-   ["command", "cancelled", "live", true],
--  ["user_input", "pending", "message", true],
-+  ["user_input", "pending", "message", false],
-+  ["user_input", "resolved", "message", true],
-   ["dynamic_tool_call", "pending", "live", true],
-   ["auth_refresh", "pending", "live", true],
- ] as const)(
 diff --git a/apps/server/src/orchestration-v2/RestartContinuation.ts b/apps/server/src/orchestration-v2/RestartContinuation.ts
-index 68f840c08a..00c13dcfba 100644
+index f4352c323c..9799a8716b 100644
 --- a/apps/server/src/orchestration-v2/RestartContinuation.ts
 +++ b/apps/server/src/orchestration-v2/RestartContinuation.ts
-@@ -70,8 +70,8 @@ export function restartContinuationBlocked(
+@@ -68,8 +68,8 @@ function restartContinuationBlockReason(
      (request) =>
        request.kind !== "dynamic_tool_call" &&
        request.kind !== "auth_refresh" &&
@@ -353,18 +446,10 @@ index 68f840c08a..00c13dcfba 100644
            request.responseCapability.type === "not_resumable" &&
            turn !== undefined &&
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 93f595047d..7faf8a8485 100644
+index 3b731cf3e6..5951e52fa4 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-@@ -50,6 +50,7 @@ import {
-   ThreadId,
- } from "@t3tools/contracts";
- import * as Effect from "effect/Effect";
-+import * as Cause from "effect/Cause";
- import * as DateTime from "effect/DateTime";
- import * as Deferred from "effect/Deferred";
- import * as Fiber from "effect/Fiber";
-@@ -13024,3 +13025,797 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
+@@ -6274,3 +6274,797 @@ it.layer(layerTest)(
      );
    },
  );
@@ -374,9 +459,9 @@ index 93f595047d..7faf8a8485 100644
 +  () =>
 +    Effect.gen(function* () {
 +      const acpInstanceId = modelSelection.instanceId;
-+      const acpEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
++      const acpEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
 +      const siblingEvents = yield* Queue.unbounded<
-+        ProviderAdapter.ProviderAdapterV2Event,
++        ProviderAdapter.ProviderAdapterEvent,
 +        Cause.Done
 +      >();
 +      const handshakeStarted = yield* Deferred.make<void>();
@@ -384,8 +469,8 @@ index 93f595047d..7faf8a8485 100644
 +      const shutdownEntered = yield* Deferred.make<void>();
 +      const releaseShutdown = yield* Deferred.make<void>();
 +      const liveAcpCapabilities = {
-+        ...CodexProviderCapabilitiesV2,
-+        turns: { ...CodexProviderCapabilitiesV2.turns, supportsNativeGoals: true },
++        ...CodexProviderCapabilities,
++        turns: { ...CodexProviderCapabilities.turns, supportsNativeGoals: true },
 +      };
 +      const liveAntigravityInstance = {
 +        ...antigravityProviderInstance,
@@ -437,7 +522,7 @@ index 93f595047d..7faf8a8485 100644
 +                forkThread: () => Effect.die("unused"),
 +                respondToRuntimeRequest: () => Effect.void,
 +                rollbackThread: () => Effect.die("unused"),
-+              } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
++              } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
 +            }),
 +        },
 +      } satisfies ProviderInstance;
@@ -448,6 +533,8 @@ index 93f595047d..7faf8a8485 100644
 +        ProjectionStore.layer,
 +        EffectOutbox.layer,
 +      ).pipe(
++        Layer.provide(layerGitWorkflowTest),
++        Layer.provide(layerProjectServiceTest),
 +        Layer.provide(McpSessionRegistryTestkit.layer),
 +        Layer.provide(McpProviderSessions.layer),
 +        Layer.provide(SqlitePersistence.layerMemory),
@@ -469,8 +556,6 @@ index 93f595047d..7faf8a8485 100644
 +            }),
 +          ),
 +        ),
-+        Layer.provide(layerGitWorkflowTest),
-+        Layer.provide(layerProjectServiceTest),
 +        Layer.provide(layerPlatformTest),
 +      );
 +
@@ -674,7 +759,7 @@ index 93f595047d..7faf8a8485 100644
 +              updatedAt: now,
 +            },
 +          },
-+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
++        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
 +
 +        // Start shutdown while the sibling session holds shutdown in flight, then emit exit events
 +        // on the live ACP session before shutdown returns.
@@ -1163,41 +1248,31 @@ index 93f595047d..7faf8a8485 100644
 +  }).pipe(Effect.provide(layerTest)),
 +);
 diff --git a/apps/server/src/process/agentScope.test.ts b/apps/server/src/process/agentScope.test.ts
-index 8cec7ba5ba..d0f1327027 100644
+index e071ec908e..b921b2d5b1 100644
 --- a/apps/server/src/process/agentScope.test.ts
 +++ b/apps/server/src/process/agentScope.test.ts
-@@ -51,6 +51,7 @@ const withFakeSystemd = <A, E>(
-     noBinSh = false,
-     noScopes = false,
-     relativePath = false,
+@@ -42,10 +42,12 @@ const withFakeSystemd = <A, E>(
+     oomPolicy = true,
+     leftovers = false,
+     liveOwner = false,
 +    bootServiceUnit,
    }: {
      readonly oomPolicy?: boolean;
-     readonly stopFails?: boolean;
-@@ -59,6 +60,7 @@ const withFakeSystemd = <A, E>(
-     readonly noBinSh?: boolean;
-     readonly noScopes?: boolean;
-     readonly relativePath?: boolean;
+     readonly leftovers?: boolean;
+     readonly liveOwner?: boolean;
 +    readonly bootServiceUnit?: string;
    } = {},
  ) =>
    Effect.gen(function* () {
-@@ -117,10 +119,10 @@ const withFakeSystemd = <A, E>(
-       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
-       Effect.provideService(ProcessRunner.ProcessRunner, runner),
-       Effect.provideService(HostProcess.Platform, "linux"),
--      Effect.provideService(
--        HostProcess.Environment,
--        noScopes ? { PATH: searchPath } : { PATH: searchPath, XDG_RUNTIME_DIR: "/run/user/1" },
--      ),
-+      Effect.provideService(HostProcess.Environment, {
-+        ...(noScopes ? { PATH: searchPath } : { PATH: searchPath, XDG_RUNTIME_DIR: "/run/user/1" }),
+@@ -101,6 +103,7 @@ const withFakeSystemd = <A, E>(
+       Effect.provideService(HostProcess.Environment, {
+         PATH: bin,
+         XDG_RUNTIME_DIR: "/run/user/1",
 +        ...(bootServiceUnit === undefined ? {} : { T3_BOOT_SERVICE_UNIT: bootServiceUnit }),
-+      }),
+       }),
        Effect.provideService(FileSystem.FileSystem, {
          ...fileSystem,
-         exists: (path) =>
-@@ -380,4 +382,38 @@ describe("AgentScope service", () => {
+@@ -357,4 +360,38 @@ describe("AgentScope service", () => {
        }),
      ),
    );
@@ -1237,10 +1312,10 @@ index 8cec7ba5ba..d0f1327027 100644
 +  );
  });
 diff --git a/apps/server/src/process/agentScope.ts b/apps/server/src/process/agentScope.ts
-index f072c11c30..d1b7a46dea 100644
+index 2ce27f1f84..ba6002ea1f 100644
 --- a/apps/server/src/process/agentScope.ts
 +++ b/apps/server/src/process/agentScope.ts
-@@ -94,6 +94,8 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
+@@ -96,6 +96,8 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
  // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
  // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
  const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
@@ -1249,7 +1324,7 @@ index f072c11c30..d1b7a46dea 100644
  const STOPPING_POLL_INTERVAL = "100 millis";
  const STOPPING_POLL_ATTEMPTS = 20;
  const CLEAR_FAILED_INTERVAL = "1 second";
-@@ -195,6 +197,18 @@ export const make = Effect.gen(function* () {
+@@ -248,6 +250,18 @@ export const make = Effect.gen(function* () {
          yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
          return undefined;
        }
@@ -1268,7 +1343,7 @@ index f072c11c30..d1b7a46dea 100644
        const setProperties = Effect.fn("agentScope.setProperties")(function* (
          slice: string,
          properties: ReadonlyArray<string>,
-@@ -259,6 +273,7 @@ export const make = Effect.gen(function* () {
+@@ -312,6 +326,7 @@ export const make = Effect.gen(function* () {
          systemctl,
          runtimeDir,
          supportsOomPolicy,
@@ -1276,7 +1351,7 @@ index f072c11c30..d1b7a46dea 100644
          applyMemoryLimits,
        };
      }),
-@@ -510,6 +525,7 @@ export const make = Effect.gen(function* () {
+@@ -563,6 +578,7 @@ export const make = Effect.gen(function* () {
          // unload the unit even when it fails.
          options: [
            ...SCOPE_OPTIONS,

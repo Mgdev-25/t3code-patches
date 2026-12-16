@@ -1,8 +1,8 @@
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
-index 27fa90e5a4..450d60a62d 100644
+index 34a07eafd7..2e08bd3e6a 100644
 --- a/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
-@@ -37,6 +37,8 @@ import {
+@@ -42,6 +42,8 @@ import {
    type PendingUserInputDraftAnswer,
  } from "@t3tools/client-runtime/state/pending-user-input";
  import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -11,7 +11,7 @@ index 27fa90e5a4..450d60a62d 100644
  
  export interface PendingUserInputCardProps {
    readonly environmentId: EnvironmentId;
-@@ -127,6 +129,20 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+@@ -137,6 +139,20 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
    const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
    const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
    const responseDisabled = !canRespond || isResponding;
@@ -32,7 +32,7 @@ index 27fa90e5a4..450d60a62d 100644
    const setDirection = markdownProseDirection(
      props.pendingUserInput.questions
        .flatMap((question) => [
-@@ -272,6 +288,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+@@ -244,6 +260,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
          contentContainerClassName="gap-2.5 pb-1"
          keyboardShouldPersistTaps="handled"
          nestedScrollEnabled
@@ -41,7 +41,7 @@ index 27fa90e5a4..450d60a62d 100644
          showsVerticalScrollIndicator
          style={{ flexShrink: 1 }}
        >
-@@ -368,6 +386,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+@@ -364,6 +382,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                    question={question}
                    questions={props.pendingUserInput.questions}
                    disabled={responseDisabled}
@@ -49,23 +49,21 @@ index 27fa90e5a4..450d60a62d 100644
                    value={draft?.customAnswer ?? ""}
                    onChangeText={(value) =>
                      props.onChangeCustomAnswer(props.pendingUserInput.requestId, question.id, value)
-@@ -383,7 +402,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
-         label={gt`Submit answers`}
-         fullWidth
-         tone={props.answers ? "primary" : "secondary"}
--        disabled={!props.canOperateThread || responseDisabled || props.answers === null}
-+        disabled={
-+          !props.canOperateThread || responseDisabled || isDictating || props.answers === null
-+        }
-         onPress={() => void props.onSubmit()}
-       />
-       {props.pendingUserInput.dismissible ? (
+@@ -386,7 +405,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+             label={gt`Submit answers`}
+             fullWidth
+             tone={props.answers ? "primary" : "secondary"}
+-            disabled={!props.canOperateThread || responseDisabled || props.answers === null}
++            disabled={!props.canOperateThread || responseDisabled || isDictating || props.answers === null}
+             onPress={() => void props.onSubmit()}
+           />
+         </View>
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx
 new file mode 100644
-index 0000000000..94ba49513a
+index 0000000000..1c266848b9
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,212 @@
 +import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 +import type { ReactNode } from "react";
 +import { act } from "react";
@@ -84,6 +82,11 @@ index 0000000000..94ba49513a
 +
 +type Children = { children?: ReactNode };
 +
++vi.mock("../../components/ui/Chip", () => ({ Chip: () => null }));
++vi.mock("../../components/ui/ListSection", () => ({ ListSection: ({ children }: Children) => <div>{children}</div> }));
++vi.mock("../../components/ui/useControlTheme", () => ({ useControlTheme: () => ({ colorScheme: "light" }) }));
++vi.mock("../../state/server", () => ({ serverEnvironment: {} }));
++vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: {} }));
 +vi.mock("react-native", () => ({
 +  Platform: { OS: "ios" },
 +  View: ({ children }: Children) => <div>{children}</div>,
@@ -274,11 +277,11 @@ index 0000000000..94ba49513a
 +  harness.voice = { isBusy: false, ownerKey: null };
 +});
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.tsx b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-index 3969a19751..5a337e19cd 100644
+index 7a20bdcd23..edd15930d8 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-@@ -11,7 +11,7 @@ import {
- } from "../../lib/composerImages";
+@@ -12,7 +12,7 @@ import {
+ import { loadResizeImageAttachments } from "../../state/preferences";
  import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
  import { useAtomValue } from "@effect/atom-react";
 -import { View, type TextInputInstance } from "react-native";
@@ -286,17 +289,15 @@ index 3969a19751..5a337e19cd 100644
  import { useEffect, useEffectEvent, useRef, useState } from "react";
  import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
  import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
-@@ -33,12 +33,23 @@ import {
+@@ -34,12 +34,21 @@ import {
    pickQuestionAttachments,
    startQuestionImagePreparation,
  } from "../../state/question-attachment-preparation";
 +import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 +import {
-+  ComposerDictationCancelAction,
++  ComposerDictationButton,
 +  ComposerDictationError,
-+  ComposerDictationPrimaryAction,
-+  ComposerDictationStartAction,
-+  ComposerDictationStatus,
++  VoiceWaveform,
 +} from "../voice-input/ComposerDictationControl";
 +import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 +import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
@@ -310,7 +311,7 @@ index 3969a19751..5a337e19cd 100644
    value: string;
    onChangeText: (value: string) => void;
    onInputFocusChange?: ((focused: boolean) => void) | undefined;
-@@ -70,16 +81,75 @@ export function QuestionAttachments(props: {
+@@ -72,16 +81,75 @@ export function QuestionAttachments(props: {
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases keyboard ownership on unmount, since an unmounted native input never emits blur
    useEffect(() => () => releaseFocus(), []);
    // A controlled value makes Fabric rebuild the native text on every keystroke, which discards
@@ -356,8 +357,8 @@ index 3969a19751..5a337e19cd 100644
 +    disabled: props.disabled,
 +    hidden: props.hidden,
 +  });
-+  const voicePresentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds);
-+  const showsDictation = voicePresentation.statusKind === "active";
++  const voicePresentation = resolveVoiceComposerPresentation(voice.state, m);
++  const showsDictation = voice.isBusy;
 +  // Blur any focused answer before hiding this input or changing sibling mic rows so Android
 +  // does not move focus to an earlier question and scroll the form back to the top.
 +  const releaseKeyboardFocus = () => {
@@ -389,7 +390,7 @@ index 3969a19751..5a337e19cd 100644
    }, [props.value]);
    const append = (
      key: string,
-@@ -192,29 +262,80 @@ export function QuestionAttachments(props: {
+@@ -196,29 +264,54 @@ export function QuestionAttachments(props: {
        />
        <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
        <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
@@ -447,44 +448,18 @@ index 3969a19751..5a337e19cd 100644
 +            />
 +          </TextInputWrapper>
 +        </View>
-+        {voice.isAvailable && !showsDictation ? (
-+          <View className="p-1">
-+            <ComposerDictationStartAction
-+              state={voice.state}
-+              isAvailable={voice.isAvailable}
-+              disabled={props.disabled}
-+              onStart={startDictation}
-+              onCancel={cancelDictation}
-+            />
-+          </View>
-+        ) : null}
-+        {showsDictation ? (
-+          // Render inline without ComposerDictationToolbar's 3D entering flip, which can stay
-+          // invisible at opacity 0 on Android inside the scrollable question card.
-+          <View collapsable={false} className="min-w-0 flex-1 p-1">
-+            <View className="h-11 flex-row items-center">
-+              <ComposerDictationCancelAction
-+                presentation={voicePresentation}
-+                onCancel={cancelDictation}
-+              />
-+              <ComposerDictationStatus
-+                audioLevels={voice.audioLevels}
-+                elapsedSeconds={voice.elapsedSeconds}
-+                phase={voice.state.phase}
-+                presentation={voicePresentation}
-+              />
-+              <ComposerDictationPrimaryAction
-+                state={voice.state}
-+                presentation={voicePresentation}
-+                isAvailable={voice.isAvailable}
-+                disabled={props.disabled}
-+                onStart={startDictation}
-+                onConfirm={stopDictation}
-+                onCancel={cancelDictation}
-+              />
-+            </View>
-+          </View>
-+        ) : null}
++        {showsDictation ? <VoiceWaveform audioLevels={voice.audioLevels} /> : null}
++        <View className="p-1">
++          <ComposerDictationButton
++            state={voice.state}
++            statusLabel={voicePresentation.statusLabel}
++            isAvailable={voice.isAvailable}
++            disabled={props.disabled}
++            onStart={startDictation}
++            onStop={stopDictation}
++            onCancel={cancelDictation}
++          />
++        </View>
 +      </View>
 +      <ComposerDictationError
 +        error={voice.state.phase === "error" ? voice.state.error : null}
@@ -495,10 +470,10 @@ index 3969a19751..5a337e19cd 100644
  }
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 new file mode 100644
-index 0000000000..f7f8c39c6e
+index 0000000000..d0059fc76e
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,306 @@
 +import type { UserInputQuestion } from "@t3tools/contracts";
 +import type { ReactNode } from "react";
 +import { act, forwardRef } from "react";
@@ -521,11 +496,11 @@ index 0000000000..f7f8c39c6e
 +  cancelled: 0,
 +  keyboardDismissed: 0,
 +  events: [] as string[],
-+  toolbarMounted: 0,
 +}));
 +
 +type Children = { children?: ReactNode };
 +
++vi.mock("../../state/preferences", () => ({ loadResizeImageAttachments: vi.fn() }));
 +vi.mock("react-native", () => ({
 +  Keyboard: {
 +    dismiss: () => {
@@ -612,35 +587,28 @@ index 0000000000..f7f8c39c6e
 +      : { statusKind: "idle" },
 +}));
 +vi.mock("../voice-input/ComposerDictationControl", () => ({
-+  ComposerDictationStartAction: (props: { onStart: () => void }) => (
-+    <button type="button" onClick={props.onStart}>
-+      Start voice input
-+    </button>
++  VoiceWaveform: () => <span>Waveform</span>,
++  ComposerDictationButton: (props: {
++    state: { phase: string };
++    onStart: () => void;
++    onCancel: () => void;
++    onStop: () => void;
++  }) => props.state.phase === "recording" ? (
++    <>
++      <button type="button" onClick={props.onCancel}>Cancel dictation</button>
++      <button type="button" onClick={props.onStop}>Finish dictation</button>
++    </>
++  ) : (
++    <button type="button" onClick={props.onStart}>Start voice input</button>
 +  ),
 +  ComposerDictationError: () => null,
-+  ComposerDictationToolbar: ({ children }: Children) => {
-+    harness.toolbarMounted += 1;
-+    return <div>{children}</div>;
-+  },
-+  ComposerDictationCancelAction: (props: { onCancel: () => void }) => (
-+    <button type="button" onClick={props.onCancel}>
-+      Cancel dictation
-+    </button>
-+  ),
-+  ComposerDictationStatus: (props: { presentation: { readonly statusLabel?: string | null } }) => (
-+    <span>{props.presentation.statusLabel}</span>
-+  ),
-+  ComposerDictationPrimaryAction: (props: { onConfirm: () => void }) => (
-+    <button type="button" onClick={props.onConfirm}>
-+      Finish dictation
-+    </button>
-+  ),
 +}));
 +vi.mock("../voice-input/useVoiceInputController", () => ({
 +  useVoiceInputController: (input: VoiceInput) => {
 +    harness.voice = input;
 +    return {
 +      isAvailable: true,
++      isBusy: harness.phase === "recording",
 +      state:
 +        harness.phase === "recording"
 +          ? { phase: "recording", error: null, errorAction: null }
@@ -674,7 +642,6 @@ index 0000000000..f7f8c39c6e
 +  harness.cancelled = 0;
 +  harness.keyboardDismissed = 0;
 +  harness.events = [];
-+  harness.toolbarMounted = 0;
 +  const question = {
 +    id: "question-1",
 +    header: "Answer",
@@ -771,18 +738,17 @@ index 0000000000..f7f8c39c6e
 +  collapsed.unmount();
 +});
 +
-+it("renders active dictation controls inline without ComposerDictationToolbar", () => {
++it("renders the waveform and dictation controls inline", () => {
 +  harness.phase = "recording";
 +  const screen = setup();
 +  try {
-+    expect(harness.toolbarMounted).toBe(0);
 +    const buttons = [...screen.container.querySelectorAll("button")];
 +    expect(buttons.find((button) => button.textContent === "Start voice input")).toBeUndefined();
 +    const cancel = buttons.find((button) => button.textContent === "Cancel dictation");
 +    const finish = buttons.find((button) => button.textContent === "Finish dictation");
 +    expect(cancel).toBeTruthy();
 +    expect(finish).toBeTruthy();
-+    expect(screen.container.textContent).toContain("Recording 0:02");
++    expect(screen.container.textContent).toContain("Waveform");
 +
 +    act(() => finish!.click());
 +    expect(harness.stopped).toBe(1);
@@ -815,10 +781,10 @@ index 0000000000..f7f8c39c6e
 +  screen.unmount();
 +});
 diff --git a/apps/mobile/vite.config.ts b/apps/mobile/vite.config.ts
-index 3a579b822a..03c804b8c2 100644
+index 427f0fdfb7..faaf9b4aaf 100644
 --- a/apps/mobile/vite.config.ts
 +++ b/apps/mobile/vite.config.ts
-@@ -38,6 +38,8 @@ const reactTests = [
+@@ -41,6 +41,8 @@ const reactTests = [
    "src/features/threads/ThreadMarkdownImage.test.tsx",
    "src/components/ui/FilePreviewSession.test.tsx",
    "src/features/threads/UsageLimitRecoveryCard.test.tsx",

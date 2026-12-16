@@ -1,11 +1,32 @@
 diff --git a/apps/server/src/textGeneration/CodexTextGeneration.test.ts b/apps/server/src/textGeneration/CodexTextGeneration.test.ts
-index b1a01fcb35..5d59171c71 100644
+index b96cfcd766..51b9074f51 100644
 --- a/apps/server/src/textGeneration/CodexTextGeneration.test.ts
 +++ b/apps/server/src/textGeneration/CodexTextGeneration.test.ts
-@@ -647,6 +647,156 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
-   }),
- );
+@@ -1,3 +1,9 @@
++import { type ModelSelection, type ServerProvider, ProviderDriverKind } from "@t3tools/contracts";
++import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
++import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
++import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
++import * as ServerSettings from "../serverSettings.ts";
++import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import { it } from "@effect/vitest";
+ import * as Cause from "effect/Cause";
+@@ -16,7 +22,8 @@ import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
  
+ import * as ServerConfig from "../config.ts";
+ import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
+-import type * as TextGeneration from "./TextGeneration.ts";
++import * as TextGenerators from "./TextGenerators.ts";
++import * as TextGeneration from "./TextGeneration.ts";
+ import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
+ import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+ const decodeCodexSettings = Schema.decodeSync(CodexSettings);
+@@ -444,3 +451,153 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
+     }),
+   );
+ });
++
 +const CLEANUP_FALLBACK_CASES = [
 +  ["cleanup model ready", "primary"],
 +  ["fallback ready", "fallback"],
@@ -155,12 +176,8 @@ index b1a01fcb35..5d59171c71 100644
 +      ]);
 +    }),
 +);
-+
- it.effect(
-   "a review guide aimed at a text generator falls back to an agent that can read the checkout",
-   () =>
 diff --git a/apps/server/src/textGeneration/TextGeneration.ts b/apps/server/src/textGeneration/TextGeneration.ts
-index 0436c552a6..96c815bf5d 100644
+index aab0649505..1b5654898e 100644
 --- a/apps/server/src/textGeneration/TextGeneration.ts
 +++ b/apps/server/src/textGeneration/TextGeneration.ts
 @@ -6,6 +6,7 @@ import {
@@ -175,7 +192,7 @@ index 0436c552a6..96c815bf5d 100644
              }),
          ),
        );
-+      const canRun = (instanceId: ProviderInstanceId, driver: string, model: string) => {
++      const canRun = (instanceId: ProviderInstanceId, model: string) => {
 +        const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
 +        return (
 +          provider?.enabled === true &&
@@ -187,7 +204,7 @@ index 0436c552a6..96c815bf5d 100644
 +          isProviderTextGenerationCapable(provider) &&
 +          provider.models.find((candidate) => candidate.slug === model)
 +            ?.supportsTextGeneration !== false &&
-+          (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
++          (operation !== "generateReviewGuide" || investigates(instanceId)) &&
 +          !exhaustedUsageWindow(provider, now, model)
 +        );
 +      };
@@ -216,12 +233,12 @@ index 0436c552a6..96c815bf5d 100644
 +      const preferredCanRun =
 +        preferred !== null &&
 +        preferredProvider !== undefined &&
-+        canRun(preferred.instanceId, preferredProvider.driver, preferred.model);
++        canRun(preferred.instanceId, preferred.model);
        const rejected = selection;
        const fallbackWhere = (sameInstance: boolean) =>
          fallbackTextGenerationModelSelection(
            settings.providerInstances,
--          (instanceId, driver, model) => {
+-          (instanceId, _driver, model) => {
 -            const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
 -            return (
 -              (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
@@ -234,13 +251,13 @@ index 0436c552a6..96c815bf5d 100644
 -              isProviderTextGenerationCapable(provider) &&
 -              provider.models.find((candidate) => candidate.slug === model)
 -                ?.supportsTextGeneration !== false &&
--              (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
+-              (operation !== "generateReviewGuide" || investigates(instanceId)) &&
 -              !exhaustedUsageWindow(provider, now, model)
 -            );
 -          },
-+          (instanceId, driver, model) =>
++          (instanceId, _driver, model) =>
 +            (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
-+            canRun(instanceId, driver, model),
++            canRun(instanceId, model),
            { defaultModelSelection: settings.defaultModelSelection },
          );
        // Another instance first; the rejected instance's other models only when none qualifies.
@@ -251,13 +268,13 @@ index 0436c552a6..96c815bf5d 100644
 +        fallbackWhere(true) ??
 +        selection;
      }
-     if (textGeneratorCannotRun && selection.instanceId === textGeneratorId) {
+     if (cannotInvestigate && selection.instanceId === rejectedId) {
        return yield* new TextGenerationError({
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx
-index 92fb4a442e..0de203e24a 100644
+index e5a15bef21..464bf28156 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx
-@@ -20,6 +20,7 @@ import {
+@@ -22,6 +22,7 @@ import {
    useEnvironmentSpeechInput,
    useVoiceTranscriptionDestination,
  } from "../../speech/useEnvironmentSpeechInput";
@@ -265,7 +282,7 @@ index 92fb4a442e..0de203e24a 100644
  import { useEnvironmentScope } from "../../state/session";
  import { toastManager } from "../ui/toast";
  import { SettingsScopeProvider } from "./SettingsScopeContext";
-@@ -512,6 +513,24 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
+@@ -646,6 +647,24 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
    },
  );
  
@@ -291,10 +308,10 @@ index 92fb4a442e..0de203e24a 100644
    const previous = getClientSettings();
    using cleanup = new DisposableStack();
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-index 3fb287eea4..11a2468f6f 100644
+index 2a6e969428..ec3a8d8818 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-@@ -24,6 +24,7 @@ import {
+@@ -25,6 +25,7 @@ import {
    type EnvironmentId,
    type EnvironmentSpeechModel,
    type EnvironmentSpeechStatus,
@@ -302,7 +319,7 @@ index 3fb287eea4..11a2468f6f 100644
    type ProjectId,
    type SpeechAcceleration,
    type SpeechBenchmarkTier,
-@@ -529,8 +530,11 @@ function ProjectDictionaryRow() {
+@@ -546,8 +547,11 @@ function ProjectDictionaryRow() {
    );
  }
  
@@ -316,7 +333,7 @@ index 3fb287eea4..11a2468f6f 100644
    const setting = useSearchableSetting();
    const gt = useGT();
    const { environment, connectedEnvironments } = useSettingsScope();
-@@ -548,20 +552,30 @@ function CleanupModelRow() {
+@@ -565,20 +569,30 @@ function CleanupModelRow() {
      projectId: null,
      selections: [
        settings.speechPostProcessingModelSelection,
@@ -352,7 +369,7 @@ index 3fb287eea4..11a2468f6f 100644
      },
      textGenerationProviders,
    );
-@@ -578,20 +592,26 @@ function CleanupModelRow() {
+@@ -595,20 +609,26 @@ function CleanupModelRow() {
      if (reason) {
        toastManager.add({
          type: "error",
@@ -385,7 +402,7 @@ index 3fb287eea4..11a2468f6f 100644
        control={
          connectedEnvironments.length === 0 ? (
            <span className="text-sm text-muted-foreground">
-@@ -636,17 +656,19 @@ function CleanupModelRow() {
+@@ -653,17 +673,19 @@ function CleanupModelRow() {
                checked={dedicated}
                disabled={!dedicated && !hasProvider}
                onCheckedChange={(checked) =>
@@ -409,7 +426,7 @@ index 3fb287eea4..11a2468f6f 100644
              />
            </div>
          )
-@@ -1371,6 +1393,8 @@ export function VoiceSettingsPanel() {
+@@ -1539,6 +1561,8 @@ export function VoiceSettingsPanel() {
              : undefined,
          "speech-post-processing-model":
            cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
@@ -418,19 +435,19 @@ index 3fb287eea4..11a2468f6f 100644
          "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
        }}
      >
-@@ -1832,6 +1856,7 @@ export function VoiceSettingsPanel() {
-           </SettingsRow>
-         ) : null}
-         {cleanupEnabled && settingsScope !== null ? <CleanupModelRow /> : null}
-+        {cleanupEnabled && settingsScope !== null ? <CleanupModelRow fallback /> : null}
-         {cleanupEnabled ? (
-           <SettingsRow
-             {...setting("speech-correction-word")}
+@@ -2032,6 +2056,7 @@ export function VoiceSettingsPanel() {
+                 ) : null}
+               </SettingsRow>
+               {settingsScope !== null ? <CleanupModelRow /> : null}
++              {settingsScope !== null ? <CleanupModelRow fallback /> : null}
+               <SettingsRow
+                 {...setting("speech-correction-word")}
+                 title={gt`Correction cue`}
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 9f84218dc5..e2638b806a 100644
+index 870615fbfa..9ffbf27d0b 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -714,6 +714,13 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -751,6 +751,13 @@ const SETTINGS_SEARCH_ITEMS = [
      scope: "environment",
      searchTerms: [msg("speech voice transcript cleanup provider model post-processing")],
    },
@@ -445,10 +462,10 @@ index 9f84218dc5..e2638b806a 100644
      id: "speech-correction-word",
      title: msg("Correction cue"),
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index 16d626a8df..abd858ba60 100644
+index 99baf04dbd..e04918e3e1 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
-@@ -1499,6 +1499,10 @@ export const ServerSettings = Schema.Struct({
+@@ -1531,6 +1531,10 @@ export const ServerSettings = Schema.Struct({
    speechPostProcessingModelSelection: Schema.NullOr(ModelSelection).pipe(
      Schema.withDecodingDefault(Effect.succeed(null)),
    ),
@@ -459,7 +476,7 @@ index 16d626a8df..abd858ba60 100644
    projectAgentBrowserAccessOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
      Schema.withDecodingDefault(Effect.succeed({})),
    ),
-@@ -2219,6 +2223,7 @@ export const ServerSettingsPatch = Schema.Struct({
+@@ -2289,6 +2293,7 @@ export const ServerSettingsPatch = Schema.Struct({
    speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
    speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
    speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
@@ -468,10 +485,10 @@ index 16d626a8df..abd858ba60 100644
      Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
    ),
 diff --git a/packages/shared/src/serverSettings.test.ts b/packages/shared/src/serverSettings.test.ts
-index 01e0b67fe8..528e226708 100644
+index b307813b3a..1c4f11ca12 100644
 --- a/packages/shared/src/serverSettings.test.ts
 +++ b/packages/shared/src/serverSettings.test.ts
-@@ -282,6 +282,35 @@ describe("serverSettings helpers", () => {
+@@ -290,6 +290,35 @@ describe("serverSettings helpers", () => {
      expect(settings.sourceControlWriterModelSelection).toBe(sourceControlWriterModelSelection);
    });
  
@@ -508,10 +525,10 @@ index 01e0b67fe8..528e226708 100644
      const generatorId = ProviderInstanceId.make("openrouter");
      const selection = createModelSelection(generatorId, "openai/gpt-5-mini");
 diff --git a/packages/shared/src/serverSettings.ts b/packages/shared/src/serverSettings.ts
-index 693a8b7ed8..390b3a6596 100644
+index 433a5d302f..d3ce2b6adb 100644
 --- a/packages/shared/src/serverSettings.ts
 +++ b/packages/shared/src/serverSettings.ts
-@@ -167,12 +167,15 @@ export function resolveSpeechPostProcessingModelSelection(
+@@ -172,12 +172,15 @@ export function resolveSpeechPostProcessingModelSelection(
    settings: ServerSettings,
    providers?: ReadonlyArray<ServerProvider>,
  ): ModelSelection {
@@ -532,7 +549,7 @@ index 693a8b7ed8..390b3a6596 100644
  }
  
  export interface PersistedServerObservabilitySettings {
-@@ -611,6 +614,12 @@ export function applyServerSettingsPatch(
+@@ -667,6 +670,12 @@ export function applyServerSettingsPatch(
      ...(patch.speechPostProcessingModelSelection !== undefined
        ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
        : {}),
