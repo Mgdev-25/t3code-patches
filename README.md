@@ -42,9 +42,9 @@ decisions.
   every 30 minutes, but GitHub drops most of these runs. So the Shell timer
   `patch-store-gate` on Morgan's PC also starts it for each new nightly with no
   release. For each new upstream nightly it publishes the release `v<version>`:
-  - the Linux x64 server archive and `SHA256SUMS`. When a server patch applies,
-    it is a build with `PATCHES.json` in the top folder of the archive. Else it
-    is a byte-for-byte copy of upstream's archive and checksum file.
+  - the Linux x64 and arm64 server archives and `SHA256SUMS`. When a server patch applies,
+    each is a native build with `PATCHES.json` in the top folder of the archive. Else it
+    is a verified byte-for-byte copy of upstream's archive.
   - `T3-Code-Nightly-x86_64.AppImage` and its update manifest
     `nightly-linux.yml`, the Linux x64 desktop app built from the same patched
     tree as the server archive. Its update feed is this repo, so an installed

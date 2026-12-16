@@ -9,8 +9,9 @@
 //   desktop-source --tag <tag>                       the store release whose desktop files to keep
 //   desktop-check  --dir <dir> --version <v> --app-update <file>  check a built desktop app
 //   previous-report --tag <tag> --out <file>         download PATCHES.json of the prior store release
-//   report  --plan <f> --apply <f> --notices <f> --server <state> --android <state>
-//           --desktop <state> [--desktop-from <tag>] [--upstream-notes <f>] [--prev-report <f>] --out <dir>
+//   report  --plan <f> --apply <f> --notices <f> --server <state> [--server-arm64 <state>]
+//           --android <state> --desktop <state> [--desktop-from <tag>] [--upstream-notes <f>]
+//           [--prev-report <f>] --out <dir>
 //   prune   --keep-days <n>                          delete store releases older than n days
 //
 // Each command prints one JSON line. The pure functions below have tests in store.test.ts.
@@ -399,6 +400,7 @@ export interface Report {
   readonly version: string;
   readonly upstreamTag: string;
   readonly server: BuildState;
+  readonly serverArm64?: BuildState;
   readonly android: BuildState;
   readonly desktop: BuildState;
   /** The store release whose desktop files this release keeps, when it did not build its own. */
@@ -421,6 +423,7 @@ export function buildReport(input: {
   readonly apply: ApplyResult;
   readonly notices: ReadonlyArray<Notice>;
   readonly server: BuildState;
+  readonly serverArm64?: BuildState | undefined;
   readonly android: BuildState;
   readonly desktop: BuildState;
   readonly desktopFrom?: string | undefined;
@@ -429,6 +432,7 @@ export function buildReport(input: {
     version: input.plan.version,
     upstreamTag: input.plan.tag,
     server: input.server,
+    ...(input.serverArm64 === undefined ? {} : { serverArm64: input.serverArm64 }),
     android: input.android,
     desktop: input.desktop,
     desktopFrom: input.desktop === "built" ? null : (input.desktopFrom ?? null),
@@ -438,6 +442,7 @@ export function buildReport(input: {
     needsRepair:
       input.apply.skipped.length > 0 ||
       input.server === "failed" ||
+      input.serverArm64 === "failed" ||
       input.android === "failed" ||
       input.desktop === "failed" ||
       input.notices.some((notice) => notice.kind === "closed"),
@@ -735,10 +740,11 @@ export function patchChangeLines(
 
 function storeSummary(report: Report): string {
   const line = (applied: Applied) => `- ${applied.id} (${applied.parts.join(", ") || "docs"})`;
+  const arm64Summary = report.serverArm64 === undefined ? "" : ` Server arm64 archive: ${report.serverArm64}.`;
   return [
     `Upstream ${report.upstreamTag} plus the patches below.`,
     "",
-    `Server archive: ${report.server}. Android APK: ${report.android}. Desktop AppImage: ${report.desktop}${
+    `Server archive: ${report.server}.${arm64Summary} Android APK: ${report.android}. Desktop AppImage: ${report.desktop}${
       report.desktopFrom === null ? "" : `, files of ${report.desktopFrom}`
     }.`,
     "",
@@ -1090,11 +1096,13 @@ function main(argv: ReadonlyArray<string>) {
         previousReport,
         plan.tag,
       );
+      const serverArm64 = argValue(args, "--server-arm64") as BuildState | undefined;
       const report = buildReport({
         plan,
         apply: readJson<ApplyResult>(required(args, "--apply")),
         notices,
         server: required(args, "--server") as BuildState,
+        serverArm64: serverArm64 || undefined,
         android: required(args, "--android") as BuildState,
         desktop: required(args, "--desktop") as BuildState,
         desktopFrom: argValue(args, "--desktop-from") || undefined,
