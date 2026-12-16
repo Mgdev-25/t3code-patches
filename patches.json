@@ -8,17 +8,18 @@
       "file": "patches/upstream/pr-25165.patch",
       "title": "Muse Code usage limits",
       "summary": "Shows Muse Code subscription usage in Usage and Limits."
-    },
-    {
-      "pr": 45318,
-      "head": "e58d21081b040c855b33a42a7dcc82b52e4c3717",
-      "bug": 1578,
-      "file": "patches/upstream/pr-45318.patch",
-      "title": "Antigravity message queue",
-      "summary": "Cancels an orphaned Antigravity prompt if a question arrives during a steer. Upstream now handles questions already open before the send."
     }
   ],
   "own": [
+    {
+      "id": "1578-antigravity-prompt-cleanup",
+      "bug": 1578,
+      "file": "patches/own/1578-antigravity-prompt-cleanup.patch",
+      "title": "Antigravity prompt cleanup",
+      "summary": "Cancels an orphaned Antigravity prompt if a question arrives during a steer. Upstream now handles questions already open before the send.",
+      "check": "In apps/server run vp test run src/orchestration-v2/Adapters/AntigravityAdapter.test.ts. A question already open declines the steer without a second prompt. When the question arrives during dispatch and the agent rejects the steer, the turn fails, the original prompt is cancelled once and the waiting question resolves as cancelled. Retained from closed upstream PR 45318 for Shell issue 1578.",
+      "dropWhen": "Upstream cancels the outstanding prompt and resolves pending questions on a failed steer, and both ordering tests pass without the adapter change."
+    },
     {
       "id": "1407-notice-link",
       "bug": 1407,
@@ -29,22 +30,13 @@
       "dropWhen": "The upstream MainActivity of the tag already calls setIntent(intent) in onNewIntent."
     },
     {
-      "id": "1409-remote-dictation-language",
+      "id": "1409-phone-dictation",
       "bug": 1409,
-      "file": "patches/own/1409-remote-dictation-language.patch",
-      "title": "Remote dictation language",
-      "summary": "Sends the selected language for remote phone dictation.",
-      "check": "Run vp test run src/features/voice-input/voiceDestination.test.ts src/lib/storage.test.ts in apps/mobile to verify speechLanguage storage and remote/cloud PCM request options. Manual check: open Settings -> Voice on the preview app and confirm the Transcription language picker lists supported languages for remote and cloud dictation and saves the choice. Moved from closed upstream PR 36186 on 2026-12-01 per Morgan's decision.",
-      "dropWhen": "Upstream apps/mobile persists speechLanguage in mobile preferences, shows a Transcription language picker for remote and cloud dictation, and sends speechLanguage instead of hardcoded auto in voiceDestination.ts."
-    },
-    {
-      "id": "1409-server-voice-settings",
-      "bug": 1409,
-      "file": "patches/own/1409-server-voice-settings.patch",
-      "title": "Phone dictation server settings",
-      "summary": "Uses server dictionary words and cleanup for phone dictation and keeps recording through usage refreshes.",
-      "check": "With a Project dictionary alias and a cleanup model on the server, phone dictation inserts the dictionary term and cleaned text. A recording keeps going through the usage refresh of the server (Shell issue 1453). Steps: own-patches/1409-server-voice-settings/report.md of Shell issue 1411.",
-      "dropWhen": "Upstream phone voice input sends speechProjectCustomWords and calls postProcess for an environment destination."
+      "file": "patches/own/1409-phone-dictation.patch",
+      "title": "Phone dictation language and server settings",
+      "summary": "Uses the selected language for remote and cloud dictation, applies server dictionary and cleanup settings, and keeps recording through usage refreshes.",
+      "check": "In apps/mobile run vp test run src/features/voice-input/voiceDestination.test.ts src/features/voice-input/voiceServerSettings.test.ts src/lib/storage.test.ts. Verify that Settings > Voice saves the selected transcription language for remote and cloud dictation. With a server dictionary alias and cleanup model set, confirm that a recording continues during a usage refresh and inserts the cleaned text with the alias applied. See Shell issues 1409 and 1453, including the language fix from closed upstream PR 36186.",
+      "dropWhen": "Upstream mobile saves and sends the selected language for remote and cloud dictation, sends speechProjectCustomWords and calls postProcess for environment dictation, and preserves recordings through usage refreshes. Remove each part as upstream covers it."
     },
     {
       "id": "1448-form-free-text-mic",
