@@ -15,10 +15,10 @@
       "id": "1578-antigravity-prompt-cleanup",
       "bug": 1578,
       "file": "patches/own/1578-antigravity-prompt-cleanup.patch",
-      "title": "Antigravity prompt cleanup",
-      "summary": "Cancels an orphaned Antigravity prompt if a question arrives during a steer. Upstream now handles questions already open before the send.",
-      "check": "In apps/server run vp test run src/orchestration-v2/Adapters/AntigravityAdapter.test.ts. A question already open declines the steer without a second prompt. When the question arrives during dispatch and the agent rejects the steer, the turn fails, the original prompt is cancelled once and the waiting question resolves as cancelled. Retained from closed upstream PR 45318 for Shell issue 1578.",
-      "dropWhen": "Upstream cancels the outstanding prompt and resolves pending questions on a failed steer, and both ordering tests pass without the adapter change."
+      "title": "Antigravity steer protection and ACP wedge recovery",
+      "summary": "Queues automatic wakes behind pending human requests, preserves running Antigravity turns when a racing steer is refused, and restarts wedged ACP runtimes on fatal blocked-prompt errors.",
+      "check": "In apps/server run vp test run src/orchestration-v2/CommandPolicy.test.ts src/orchestration-v2/ProjectionRecovery.test.ts src/orchestration-v2/AutomaticWakeHumanRequest.test.ts stories/SteeringAndStop.story.ts src/orchestration-v2/Adapters/AntigravityAdapter.test.ts src/orchestration-v2/Adapters/AcpAdapter.test.ts. Automatic wakes (delegated completions, notifications, scheduled wakes) queue behind pending live questions, approvals, or secret requests while explicit MCP steers still fail with OrchestratorSteerBlockedByQuestionError. An already-open question declines a steer without a second prompt; a racing steer refused with Antigravity's blocked-prompt AcpRequestError keeps the turn and question open, emits pending for requeue/redelivery (including plain notifications), preserves exact-once outcome checks and silent-prompt verification across overlapping refusals, and waits for in-flight auto-approved permissions. Fatal blocked-prompt or open-prompt AcpRequestError failures cancel orphaned prompts/requests and trigger a fresh ACP runtime with a retired callback generation so the next turn recovers via session/resume. Shell issue 1578.",
+      "dropWhen": "Upstream queues non-MCP automatic wakes behind pending human requests (including secret requests) with plain notification unread-steer redelivery, keeps running Antigravity turns and questions alive on blocked-prompt steer refusals (preserving exact-once outcome checks, silent-prompt recovery, and auto-permission ordering), and restarts wedged Antigravity ACP runtimes on fatal blocked-prompt or open-prompt AcpRequestError failures."
     },
     {
       "id": "1407-notice-link",
