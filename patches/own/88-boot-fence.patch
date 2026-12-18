@@ -1,0 +1,627 @@
+diff --git a/apps/server/src/orchestration-v2/BootFence.test.ts b/apps/server/src/orchestration-v2/BootFence.test.ts
+new file mode 100644
+index 0000000000..f0265b9276
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/BootFence.test.ts
+@@ -0,0 +1,29 @@
++import { assert, it } from "@effect/vitest";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Effect from "effect/Effect";
++
++import { makeTestBootFence } from "../../testkit/BootFence.ts";
++import { readBootFence } from "./BootFence.ts";
++
++it.effect("only a valid list clears a configured boot fence", () =>
++  Effect.gen(function* () {
++    const off = yield* readBootFence.pipe(Effect.provideService(HostProcess.Environment, {}));
++    assert.isFalse(off("parent"));
++    const file = yield* makeTestBootFence;
++    const read = readBootFence.pipe(file.provide);
++    yield* file.write('["parent","child"]');
++    const fenced = yield* read;
++    assert.isTrue(fenced("parent"));
++    assert.isTrue(fenced("child"));
++    assert.isFalse(fenced("other"));
++    assert.isFalse(fenced(null));
++    for (const contents of ['["*"]', '["parent",null]', "{"]) {
++      yield* file.write(contents);
++      assert.isTrue((yield* read)("other"));
++    }
++    yield* file.write("[]");
++    assert.isFalse((yield* read)("parent"));
++    yield* file.remove;
++    assert.isTrue((yield* read)("parent"));
++  }),
++);
+diff --git a/apps/server/src/orchestration-v2/BootFence.ts b/apps/server/src/orchestration-v2/BootFence.ts
+new file mode 100644
+index 0000000000..64b7b2bde7
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/BootFence.ts
+@@ -0,0 +1,29 @@
++import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
++import { ThreadId } from "@t3tools/contracts";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Schema from "effect/Schema";
++
++const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(ThreadId)));
++
++// The handoff writes the complete list (including children) before startup, then
++// atomically replaces it after settlement. Never treat a failed read as a clear.
++export const readBootFence = Effect.gen(function* () {
++  const path = (yield* HostProcess.Environment).T3CODE_BOOT_FENCE_FILE?.trim();
++  if (!path) return () => false;
++  const ids = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(path)).pipe(
++    Effect.provide(NodeFileSystem.layer),
++    Effect.flatMap(decode),
++    Effect.orElseSucceed(() => null),
++  );
++  if (ids === null) {
++    yield* Effect.logWarning("Cannot read T3CODE_BOOT_FENCE_FILE. Holding automatic wakes.");
++    return () => true;
++  }
++  const fenced = new Set<string>(ids);
++  return (id: string | null) => fenced.has("*") || (id !== null && fenced.has(id));
++});
++
++export const isBootFenced = (threadId: string | null) =>
++  Effect.map(readBootFence, (fenced) => fenced(threadId));
+diff --git a/apps/server/src/orchestration-v2/EffectWorker.test.ts b/apps/server/src/orchestration-v2/EffectWorker.test.ts
+index b8b1f38ae0..958f756490 100644
+--- a/apps/server/src/orchestration-v2/EffectWorker.test.ts
++++ b/apps/server/src/orchestration-v2/EffectWorker.test.ts
+@@ -39,6 +39,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
+ import * as RunFinalizationService from "./RunFinalizationService.ts";
+ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
+ import * as ThreadManagementService from "./ThreadManagementService.ts";
++import { makeTestBootFence } from "../../testkit/BootFence.ts";
+ import { makePersistenceLayers } from "../../testkit/PersistenceFixtures.ts";
+ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+
+@@ -285,6 +286,11 @@ it.effect("settles a delegated child once its restart continuation fails for goo
+     };
+     yield* Effect.gen(function* () {
+       const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
++      const file = yield* makeTestBootFence;
++      yield* file.write(JSON.stringify([threadId]));
++      // Fencing an existing outbox entry skips the failing provider read but still cleans up.
++      yield* executor.execute(effect).pipe(file.provide);
++      assert.deepEqual(yield* Ref.getAndSet(recovered, []), [threadId]);
+       assert.isTrue(
+         Exit.isFailure(yield* Effect.exit(executor.execute(effect, { willRetry: true }))),
+       );
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index 57232cf27a..125c065df3 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -154,6 +154,7 @@ import {
+   isCheckpointRestoreIsolated,
+   SHARED_WORKSPACE_RESTORE_MESSAGE,
+ } from "./CheckpointRestoreSafety.ts";
++import { isBootFenced, readBootFence } from "./BootFence.ts";
+ import { CheckpointServiceV2 } from "./CheckpointService.ts";
+ import {
+   CanRememberProjectApproval,
+@@ -2464,6 +2465,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       parentRunId: RunId,
+       releaseHold = false,
+     ): Effect.fn.Return<void, ProjectionStoreV2Error> {
++      // Record child results normally so the parent can archive. Hold just the wake.
++      if (yield* isBootFenced(threadId)) return;
+       const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+         runIds: [parentRunId],
+       });
+@@ -2973,6 +2976,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       },
+     ) {
+       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
++      if (!options?.userStarted && (yield* isBootFenced(threadId))) return;
+       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
+         omitOlderCompletedRuns: true,
+         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
+@@ -4241,6 +4245,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     });
+     const unread = turnItems.filter((item) => item.type === "notification" || isUnreadSteer(item));
+     if (unread.length === 0) return;
++    if (yield* isBootFenced(threadId)) return;
+     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
+       messageRunIds: [
+         ...new Set(unread.flatMap((item) => (item.runId === null ? [] : [item.runId]))),
+@@ -4389,8 +4394,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+
+   const resumeQueuedRuns = Effect.gen(function* () {
+     const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
++    const fenced = yield* readBootFence;
+     let resumed = 0;
+     for (const threadId of threadIds) {
++      if (fenced(threadId)) continue;
+       const resumedThread = yield* Effect.gen(function* () {
+         if (!(yield* projectionStore.canStartQueuedRun(threadId))) return false;
+         yield* threadDispatch.withLock(threadId, startNextQueuedRun(threadId));
+diff --git a/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts b/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
+index 90f7a65df4..40c0bee728 100644
+--- a/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
++++ b/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
+@@ -26,6 +26,7 @@ import * as SqlClient from "effect/sql/SqlClient";
+ import * as Stream from "effect/Stream";
+ import * as TestClock from "effect/testing/TestClock";
+ import * as Statement from "effect/sql/Statement";
++import { makeTestBootFence } from "../../testkit/BootFence.ts";
+ import * as SqlitePersistence from "../persistence/Sqlite.ts";
+ import * as ServerSettings from "../serverSettings.ts";
+ import * as EffectOutbox from "./EffectOutbox.ts";
+@@ -1133,8 +1134,9 @@ it.effect("bounds runtime provider-thread reads by ownership and preserves recov
+ );
+
+ it.effect.each([
+-  ["a wake cut before it started", { status: "starting", startedAt: null }],
+-] as const)("wakes the run whose subagent lost its shell, past %s", ([, later]) =>
++  ["unclaimed", false],
++  ["boot fence", true],
++] as const)("recovers a lost subagent shell past an unstarted wake: %s", ([, fenced]) =>
+   Effect.gen(function* () {
+     const projections = yield* ProjectionStore.ProjectionStoreV2;
+     const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+@@ -1164,11 +1166,11 @@ it.effect.each([
+       },
+     });
+     const settledRun = yield* createRun(threadId, "completed", { providerThreadId });
+-    yield* createRun(threadId, later.status, {
++    yield* createRun(threadId, "starting", {
+       ordinal: 2,
+       providerThreadId,
+       completedAt: null,
+-      ...later,
++      startedAt: null,
+     });
+     yield* projections.apply({
+       id: EventId.make(`event:${threadId}:roster`),
+@@ -1199,12 +1201,17 @@ it.effect.each([
+       },
+     });
+
+-    yield* recovery.reconcile("startup");
++    const file = yield* makeTestBootFence;
++    yield* file.write(JSON.stringify([fenced ? threadId : "another-thread"]));
++    yield* recovery.reconcile("startup").pipe(file.provide);
+
+     const effects = yield* sql<{ readonly effect_id: string }>`
+       SELECT effect_id FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}
+     `;
+-    assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
++    assert.deepEqual(
++      effects,
++      fenced ? [] : [{ effect_id: `effect:restart-continuation:${settledRun}` }],
++    );
+     const projection = yield* projections.getThreadProjection(threadId);
+     assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
+       { kind: "subagent", label: "sleep 150 (subagent agent)", id: "agent" },
+diff --git a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
+index e35a7c0421..6eb283b703 100644
+--- a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
++++ b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
+@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
+ import * as Option from "effect/Option";
+ import * as Schema from "effect/Schema";
+
++import { readBootFence } from "./BootFence.ts";
+ import * as DelegateLaunches from "./DelegateLaunches.ts";
+ import * as EffectOutbox from "./EffectOutbox.ts";
+ import * as EventSink from "./EventSink.ts";
+@@ -1142,6 +1143,7 @@ export const make = Effect.gen(function* () {
+       }
+     }
+     const continueAfterRestart = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
++    const fenced = yield* readBootFence;
+     const threadIds = yield* projections
+       .getRecoveryThreadIds("runtime")
+       .pipe(
+@@ -1174,6 +1176,7 @@ export const make = Effect.gen(function* () {
+           );
+           const enabled =
+             continueAfterRestart !== null &&
++            !fenced(threadId) &&
+             resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
+               .continueThreadsAfterServerUpdate;
+           const result = yield* reconcileProjection(projection, trigger, enabled, stoppedThisPass);
+@@ -1228,6 +1231,7 @@ export const make = Effect.gen(function* () {
+   const prepareForShutdown = Effect.gen(function* () {
+     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+     if (!enabled) return;
++    const fenced = yield* readBootFence;
+     const enabledProjects = Object.entries(enabled.projectSettingsOverrides)
+       .filter(([, overrides]) => overrides.continueThreadsAfterServerUpdate === true)
+       .map(([id]) => id);
+@@ -1242,7 +1246,7 @@ export const make = Effect.gen(function* () {
+         : { include: enabledProjects },
+     );
+     yield* Effect.forEach(
+-      threadIds,
++      threadIds.filter((threadId) => !fenced(threadId)),
+       (threadId) =>
+         Effect.gen(function* () {
+           const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
+diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
+index 690c1a4965..dd516141ca 100644
+--- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
++++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
+@@ -35,6 +35,7 @@ import * as Orchestrator from "./Orchestrator.ts";
+ import * as ProjectStore from "./ProjectStore.ts";
+ import * as ProjectionStore from "./ProjectionStore.ts";
+ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
++import { makeTestBootFence } from "../../testkit/BootFence.ts";
+ import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
+ import * as RuntimeLayer from "./runtimeLayer.ts";
+ import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
+@@ -632,7 +633,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
+
+       headSha = "bbbbbbbbbb";
+       yield* TestClock.adjust("10 minutes");
+-      yield* restarted.sweep;
++      const file = yield* makeTestBootFence;
++      yield* file.write(JSON.stringify([threadId]));
++      yield* restarted.sweep.pipe(file.provide);
++      yield* worker.drain();
++      assert.deepEqual(yield* summaries, []);
++      yield* file.write("[]");
++      yield* restarted.sweep.pipe(file.provide);
+       yield* worker.drain();
+       assert.deepEqual(yield* summaries, ["#12: checks passed"]);
+
+diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
+index b92643951d..f20b548429 100644
+--- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
++++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
+@@ -46,6 +46,7 @@ import {
+ } from "@t3tools/source-control-core/server/PullRequestProvider";
+ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+ import { forkParked } from "../serverActivation.ts";
++import { readBootFence } from "./BootFence.ts";
+ import * as Orchestrator from "./Orchestrator.ts";
+ import * as ProjectionStore from "./ProjectionStore.ts";
+ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
+@@ -967,7 +968,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+     }
+     const byPullRequest = new Map<string, Array<WatchTarget>>();
+     const ending: Array<readonly [WatchTarget, WatchEndReason]> = [];
++    const fenced = yield* readBootFence;
+     for (const target of targets) {
++      if (fenced(target.thread.id)) continue;
+       // Group by project because checkout access differs; one failure must not end another project's watches.
+       const key = `${target.thread.projectId} ${threadPullRequestKeyOf(target.link)}`;
+       if (trigger === "checks") {
+diff --git a/apps/server/src/orchestration-v2/RestartContinuation.ts b/apps/server/src/orchestration-v2/RestartContinuation.ts
+index 9799a8716b..150e423385 100644
+--- a/apps/server/src/orchestration-v2/RestartContinuation.ts
++++ b/apps/server/src/orchestration-v2/RestartContinuation.ts
+@@ -19,6 +19,7 @@ import type {
+ } from "./ProjectionStore.ts";
+
+ import * as ServerSettings from "../serverSettings.ts";
++import { isBootFenced } from "./BootFence.ts";
+ import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+ import * as ThreadManagementService from "./ThreadManagementService.ts";
+ import {
+@@ -255,6 +256,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
+     const ids = { threadId: input.threadId, sourceRunId: input.sourceRunId };
+     const skip = (reason: string) =>
+       Effect.logInfo("orchestration-v2.restart-continuation.skipped", { ...ids, reason });
++    if (yield* isBootFenced(input.threadId)) return yield* skip("boot-fence");
+     const settings = yield* ServerSettings.ServerSettingsService;
+     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+     if (!enabled) return yield* skip("settings-unavailable");
+diff --git a/apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts b/apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts
+index 0f8d6a19f5..56263b9022 100644
+--- a/apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts
++++ b/apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts
+@@ -7,6 +7,7 @@ import * as DueHint from "../scheduling/DueHint.ts";
+ import * as Scheduler from "../scheduling/Scheduler.ts";
+ import { forkParked } from "../serverActivation.ts";
+ import * as ServerSettings from "../serverSettings.ts";
++import { isBootFenced } from "./BootFence.ts";
+ import * as ProjectionStore from "./ProjectionStore.ts";
+ import * as Orchestrator from "./Orchestrator.ts";
+ import * as ThreadManagement from "./ThreadManagementService.ts";
+@@ -54,7 +55,9 @@ const makeSweep = Effect.gen(function* () {
+         preferences.snoozeLimitedThreads,
+       );
+       if (command === null) continue;
++      // A held candidate also needs another tick when the file clears.
+       acted = true;
++      if (yield* isBootFenced(thread.id)) continue;
+       yield* Effect.gen(function* () {
+         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
+           yield* orchestrator.autoArmLimitRecovery({
+diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
+index a8c0000260..b03cd0baf3 100644
+--- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
++++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
+@@ -75,6 +75,8 @@ import { createAttachmentId } from "../attachmentStore.ts";
+ import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+ import * as GitWorkflow from "../git/GitWorkflowService.ts";
+ import * as ServerConfig from "../config.ts";
++import { makeTestBootFence } from "../../testkit/BootFence.ts";
++import { makeMessage } from "../../testkit/PersistenceFixtures.ts";
+ import * as SqlitePersistence from "../persistence/Sqlite.ts";
+ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+ import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+@@ -6366,6 +6368,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
+     return { orchestrator, sink, now, threadId, runId, children, offer, complete, deliver };
+   });
+
++it.effect("boot fence holds a child queue and parent wake but permits settlement", () =>
++  Effect.gen(function* () {
++    const file = yield* makeTestBootFence;
++    yield* file.write('["thread:claimed","thread:claimed-0"]');
++    yield* Effect.gen(function* () {
++      const test = yield* seedNoticeHold("claimed", 1);
++      const child = test.children[0]!.childThreadId;
++      const threads = yield* ThreadManagementService.ThreadManagementService;
++      const projections = yield* ProjectionStore.ProjectionStoreV2;
++      yield* Effect.gen(function* () {
++        yield* test.complete(0);
++        yield* test.orchestrator.recoverDelegatedTasks;
++        assert.equal(test.offer.mock.calls.length, 0);
++        const queued = runEvent({
++          threadId: child,
++          runId: RunId.make("run:claimed-0:2"),
++          ordinal: 2,
++          status: "queued",
++          now: test.now,
++        });
++        yield* test.sink.write({
++          commandId: reconcileCommandId("claimed-queue"),
++          events: [
++            { ...queued, payload: { ...queued.payload, startedAt: null, completedAt: null } },
++            {
++              id: EventId.make("event:claimed-queue-message"),
++              type: "message.updated",
++              threadId: child,
++              runId: queued.runId,
++              occurredAt: test.now,
++              payload: makeMessage(child, queued.payload.userMessageId, test.now, {
++                role: "user",
++                createdBy: "agent",
++                creationSource: "server",
++                runId: queued.runId,
++              }),
++            },
++          ],
++        });
++        assert.isTrue(yield* projections.canStartQueuedRun(child));
++        assert.equal(yield* test.orchestrator.resumeQueuedRuns, 0);
++        const held = yield* test.orchestrator.getThreadProjection(child);
++        assert.equal(held.runs[1]?.status, "queued");
++        for (const threadId of [child, test.threadId]) {
++          yield* threads.dispatch({
++            type: "thread.settle",
++            commandId: CommandId.make(`settle:${threadId}`),
++            threadId,
++          });
++          const projection = yield* test.orchestrator.getThreadProjection(threadId);
++          assert.equal(projection.thread.settledOverride, "settled");
++          yield* threads.dispatch({
++            type: "thread.archive",
++            commandId: CommandId.make(`archive:${threadId}`),
++            threadId,
++          });
++          const archived = yield* test.orchestrator.getThreadProjection(threadId);
++          assert.isNotNull(archived.thread.archivedAt);
++        }
++        assert.equal(test.offer.mock.calls.length, 0);
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }).pipe(Effect.provide(layerTest), file.provide);
++  }),
++);
++
+ it.layer(layerTest)(
+   "idle parent notice hold",
+   (it) => {
+diff --git a/apps/server/src/peer/RemoteDelegation.test.ts b/apps/server/src/peer/RemoteDelegation.test.ts
+index f8b51cb14d..9bf44332cd 100644
+--- a/apps/server/src/peer/RemoteDelegation.test.ts
++++ b/apps/server/src/peer/RemoteDelegation.test.ts
+@@ -41,11 +41,13 @@ import * as Result from "effect/Result";
+ import * as Schedule from "effect/Schedule";
+ import * as Stream from "effect/Stream";
+ import * as SubscriptionRef from "effect/SubscriptionRef";
++import * as TestClock from "effect/testing/TestClock";
+ import * as Tracer from "effect/Tracer";
+ import * as FetchHttpClient from "effect/http/FetchHttpClient";
+ import * as SqlClient from "effect/sql/SqlClient";
+ import { McpSchema, McpServer } from "effect/ai";
+
++import { makeTestBootFence } from "../../testkit/BootFence.ts";
+ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+@@ -2251,7 +2253,12 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
+ it.effect("a linked question wakes its parent once and an answer withdraws the queued wake", () =>
+   Effect.scoped(
+     Effect.gen(function* () {
+-      const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
++      const file = yield* makeTestBootFence;
++      yield* file.write("[]");
++      const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true).pipe(
++        file.provide,
++      );
++      yield* file.write(JSON.stringify([parentThreadId]));
+       const run = (yield* a.orchestrator.getThreadProjection(remoteThreadId)).runs[0]!;
+       const now = yield* DateTime.now;
+       const request = {
+@@ -2277,6 +2284,17 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
+         payload: request,
+       } as const;
+       yield* a.sink.write({ events: [event] });
++      // Wait until the linked peer has replied and the follower has deferred the wake.
++      const clock = yield* TestClock.testClockWith(Effect.succeed);
++      yield* Effect.promise(() =>
++        expect
++          .poll(() => clock.stateUnsafe().sleeps.map(([at]) => at), { timeout: 5000 })
++          .toContain(clock.currentTimeMillisUnsafe() + 15_000),
++      );
++      const held = yield* a.orchestrator.getThreadProjection(parentThreadId);
++      expect(held.messages.some((message) => message.text.includes(request.id))).toBe(false);
++      yield* file.write("[]");
++      yield* TestClock.adjust("15 seconds");
+       const wakes = a.orchestrator.streamStoredEventsFrom({
+         threadId: parentThreadId,
+         afterSequence: 0,
+diff --git a/apps/server/src/peer/RemoteDelegation.ts b/apps/server/src/peer/RemoteDelegation.ts
+index 120ccbe2a4..1477339c7f 100644
+--- a/apps/server/src/peer/RemoteDelegation.ts
++++ b/apps/server/src/peer/RemoteDelegation.ts
+@@ -45,6 +45,7 @@ import {
+   taskPrompt,
+   withoutAgentModePicks,
+ } from "../mcp/delegatedTaskModes.ts";
++import { isBootFenced } from "../orchestration-v2/BootFence.ts";
+ import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
+ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+@@ -820,6 +821,9 @@ const make = Effect.gen(function* () {
+       known.delete(id);
+     }
+     if (!pending.some((id) => !known.has(id))) return;
++    // An unacknowledged question makes the peer return immediately. Retry at the
++    // pending cadence without marking it delivered while its parent is fenced.
++    if (yield* isBootFenced(parentThreadId)) return yield* Effect.sleep(PENDING_WAIT_MS);
+     const { thread, task } = yield* readTask(parentThreadId, taskId);
+     const remote = task?.remoteChild;
+     if (remote === undefined || task?.result !== null) return;
+diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts
+index 51bd2aa71a..87b767879c 100644
+--- a/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts
++++ b/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts
+@@ -42,6 +42,7 @@ import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+ import * as EventSink from "../orchestration-v2/EventSink.ts";
+ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
++import { makeTestBootFence } from "../../testkit/BootFence.ts";
+ import * as SqlitePersistence from "../persistence/Sqlite.ts";
+ import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+
+@@ -902,12 +903,14 @@ it.effect.each([
+   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+ );
+
+-it.effect("a one-time task is removed once its turn completes", () =>
++it.effect("a boot fence holds a due one-time task until cleared", () =>
+   Effect.gen(function* () {
+     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+     const sql = yield* SqlClient.SqlClient;
+     const projectId = ProjectId.make("project:test");
+     const threadId = ThreadId.make("thread:once");
++    const file = yield* makeTestBootFence;
++    yield* file.write(JSON.stringify([threadId]));
+     const layer = makeScheduledTaskServiceLayer({ sql });
+     yield* Effect.gen(function* () {
+       const eventSink = yield* EventSink.EventSinkV2;
+@@ -927,6 +930,12 @@ it.effect("a one-time task is removed once its turn completes", () =>
+         runtimeMode: "full-access",
+         interactionMode: "default",
+       });
++      yield* TestClock.adjust("2 minutes");
++      const held = (yield* service.list()).tasks[0]!;
++      assert.equal(held.nextRunAt, task.nextRunAt);
++      assert.equal(held.runCount, 0);
++      assert.isEmpty((yield* threadManagement.getThreadRecords(threadId, ["runs"])).runs);
++      yield* file.write("[]");
+       const dispatched = service.subscribeList().pipe(
+         Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+         Stream.filter((current) => current?.lastRunStatus === "succeeded"),
+@@ -957,7 +966,7 @@ it.effect("a one-time task is removed once its turn completes", () =>
+       });
+       yield* Fiber.join(gone);
+       assert.lengthOf((yield* service.list()).tasks, 0);
+-    }).pipe(Effect.provide(layer));
++    }).pipe(Effect.provide(layer), file.provide);
+   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+ );
+
+diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.ts
+index 391fa2854f..1b2922c9f4 100644
+--- a/apps/server/src/scheduledTasks/ScheduledTaskService.ts
++++ b/apps/server/src/scheduledTasks/ScheduledTaskService.ts
+@@ -55,6 +55,7 @@ import * as Semaphore from "effect/Semaphore";
+ import * as Stream from "effect/Stream";
+ import * as SqlClient from "effect/sql/SqlClient";
+
++import { isBootFenced } from "../orchestration-v2/BootFence.ts";
+ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+ import * as Metrics from "../observability/Metrics.ts";
+@@ -1385,6 +1386,7 @@ export const layer = Layer.effect(
+         if (
+           trigger === "scheduled" &&
+           (!active.enabled ||
++            (yield* isBootFenced(active.threadId)) ||
+             Option.isNone(parsedNextRunAt) ||
+             DateTime.toEpochMillis(parsedNextRunAt.value) > DateTime.toEpochMillis(startedAt) ||
+             // The clock can step back after the poll picked a later slot for a missed one.
+@@ -3220,6 +3222,7 @@ export const layer = Layer.effect(
+                 continue;
+               }
+               const { task, taskJson, rendered } = prepared.value;
++              if (yield* isBootFenced(task.threadId)) return;
+               if (rendered.prompt.trim().length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
+                 yield* markDeliveryFailed(entry.delivery_id, PROMPT_TOO_LONG);
+                 yield* releaseFailedDelivery(entry.delivery_id);
+diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.webhook.test.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.webhook.test.ts
+index 88a301a647..9ec5b54519 100644
+--- a/apps/server/src/scheduledTasks/ScheduledTaskService.webhook.test.ts
++++ b/apps/server/src/scheduledTasks/ScheduledTaskService.webhook.test.ts
+@@ -19,6 +19,7 @@ import * as TestClock from "effect/testing/TestClock";
+ import * as Tracer from "effect/Tracer";
+
+ import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
++import { makeTestBootFence } from "../../testkit/BootFence.ts";
+ import {
+   makeScheduledTaskServiceLayer,
+   makeStubLaunchResult,
+@@ -641,12 +642,21 @@ it.effect("recovers a persisted coalescing window after restarting the service",
+               yield* restartedWorkers.get("webhook-coalescing")!;
+               assert.equal(yield* Queue.size(launches), 0);
+               yield* TestClock.adjust("6 seconds");
+-              yield* restartedWorkers.get("webhook-coalescing")!;
++              const file = yield* makeTestBootFence;
++              yield* file.write('["*"]');
++              yield* waitForSpan(
++                restartedWorkers.get("webhook-coalescing")!.pipe(file.provide),
++                "ScheduledTaskService.dispatchPendingWebhook",
++              );
++              assert.equal(yield* Queue.size(launches), 0);
++              assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_pending`).length, 1);
++              yield* file.write("[]");
++              yield* restartedWorkers.get("webhook-coalescing")!.pipe(file.provide);
+               yield* Queue.take(launches);
+               yield* restartedWorkers.get("webhook-coalescing")!;
+               assert.equal(yield* Queue.size(launches), 0);
+               assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_pending`).length, 0);
+-            }),
++            }).pipe(Effect.scoped),
+           { sql, workers: restartedWorkers },
+         );
+       }),
+diff --git a/apps/server/testkit/BootFence.ts b/apps/server/testkit/BootFence.ts
+new file mode 100644
+index 0000000000..074908eadc
+--- /dev/null
++++ b/apps/server/testkit/BootFence.ts
+@@ -0,0 +1,14 @@
++import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++
++export const makeTestBootFence = Effect.gen(function* () {
++  const fs = yield* FileSystem.FileSystem;
++  const path = yield* fs.makeTempFileScoped();
++  return {
++    write: (contents: string) => fs.writeFileString(path, contents),
++    remove: fs.remove(path),
++    provide: Effect.provideService(HostProcess.Environment, { T3CODE_BOOT_FENCE_FILE: path }),
++  };
++}).pipe(Effect.provide(NodeFileSystem.layer));

@@ -199,6 +199,15 @@
       "summary": "Adds direct Google Gemini 3.8 Flash and Flash-Lite TTS as a hosted Read Aloud provider on server, desktop/web, and mobile.",
       "check": "Run vp test run src/speech/synthesis.test.ts src/speech/CloudSpeech.test.ts src/speech/synthesisStreams.test.ts src/speech/http.test.ts src/serverSettings.test.ts in apps/server and vp test run src/features/settings/ReadAloudSection.test.tsx in apps/mobile. Settings > Voice > Read aloud lists Google Gemini TTS (with gemini-3.8-flash-tts recommended, gemini-3.8-flash-lite-tts, and 30 official voices), stores its API key encrypted in cloudSpeechCredentials.google, sends x-goog-api-key to generativelanguage.googleapis.com, decodes WAV/L16 PCM/MP3 responses with word-timing PCM chunks, maps 400 API_KEY_INVALID to rejected-key, and keeps Google out of cloud STT dictation pickers. Morgan authorized this feature exception on 2026-12-18.",
       "dropWhen": "Upstream T3 Code ships native Google Gemini TTS in CloudSpeechSynthesisProvider and Read Aloud settings (switch Read Aloud off google before dropping on unpatched clients so decoding readAloud.provider does not fail)."
+    },
+    {
+      "id": "88-boot-fence",
+      "bug": 88,
+      "file": "patches/own/88-boot-fence.patch",
+      "title": "Startup fence for handed-off threads",
+      "summary": "Uses T3CODE_BOOT_FENCE_FILE to hold automatic recovery and timed wakes for claimed thread trees while the server accepts settlement and archive commands.",
+      "check": "In apps/server run vp test run src/orchestration-v2/{BootFence,ProjectionRecovery,runtimeLayer,UsageLimitRecoveryWorker,PullRequestWatchReactor,EffectWorker}.test.ts src/peer/RemoteDelegation.test.ts src/scheduledTasks/ScheduledTaskService{,.webhook}.test.ts. Fenced threads skip restarts, queue starts, child wakes, PR watch notifications, due tasks and webhook replay. Unclaimed threads recover normally. thread.settle and thread.archive work while fenced and a valid replacement list clears the hold. Tracked in t3code-patches issue 88.",
+      "dropWhen": "Upstream can hold restart continuations, queued work, child completion delivery and scheduled wakes for selected threads before startup recovery while allowing settlement and archive through the API."
     }
   ]
 }
