@@ -9,10 +9,11 @@ decisions.
 
 - `patches.json` is the list. Upstream PRs come first, each pinned to a head
   SHA with its saved diff in `patches/upstream/`. Own patches follow, each with
-  its Shell bug, its check and a `dropWhen` line, in `patches/own/`. At most 21
+  its Shell bug, its check and a `dropWhen` line, in `patches/own/`. At most 22
   own patches, bug fixes only. Morgan allowed these exceptions:
   - `1448-form-free-text-mic`, the mic button in the free-text answer of a
-    question form, in Shell issue 1448.
+    question form (and raw-audio form attachments on web and mobile), in Shell
+    issue 1448 and extended on 2026-12-18.
   - `1456-notice-hold`, the child end notice hold, on 2026-11-16 in
     [Shell issue 1456](https://github.com/Mgdev-25/shell/issues/1456).
   - `1474-cleanup-fallback-model`, the fallback model of the voice cleanup,
@@ -38,6 +39,10 @@ decisions.
     desktop, web, and mobile clients with server revision conflict handling and
     atomic JSON persistence (without a database migration), on 2026-12-06 in
     [t3code-patches issue 80](https://github.com/Mgdev-25/t3code-patches/issues/80#issuecomment-7453324099).
+  - `104-google-gemini-tts`, direct Google Gemini TTS (`gemini-3.8-flash-tts`,
+    `gemini-3.8-flash-lite-tts`) as a hosted Read Aloud provider across server,
+    web/desktop, and mobile (without a database migration), authorized by Morgan
+    on 2026-12-18.
 - `.github/workflows/nightly.yml` runs with no model. Its cron asks for a run
   every 30 minutes, but GitHub drops most of these runs. So the Shell timer
   `patch-store-gate` on Morgan's PC also starts it for each new nightly with no
@@ -86,7 +91,7 @@ closes the remaining three gaps without exceeding the 21-patch cap:
    `session/resume`.
 
 The two phone dictation fixes share a single patch under Shell issue 1409,
-keeping the total at 21 own patches.
+keeping the total at 22 own patches.
 
 The store retired [#49346](https://github.com/pingdotgg/t3code/pull/49346)
 after [#53053](https://github.com/pingdotgg/t3code/pull/53053) and
