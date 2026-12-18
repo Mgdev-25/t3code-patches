@@ -1,0 +1,1462 @@
+diff --git a/apps/mobile-nitro/src/features/settings/VoiceScreens.tsx b/apps/mobile-nitro/src/features/settings/VoiceScreens.tsx
+index 7d45902c..bfd70075 100644
+--- a/apps/mobile-nitro/src/features/settings/VoiceScreens.tsx
++++ b/apps/mobile-nitro/src/features/settings/VoiceScreens.tsx
+@@ -19,7 +19,7 @@ import {
+   CLOUD_SPEECH_PROVIDER_NAMES,
+   CloudSpeechApiKey,
+   CloudSpeechModelId,
+-  CloudSpeechProvider,
++  CloudSpeechTranscriptionProvider,
+   isSecretReference,
+   type CloudSpeechModel,
+   type EnvironmentId,
+@@ -589,7 +589,7 @@ function EnvironmentMethodSections(props: {
+   readonly cloudCapable: boolean;
+   readonly activeKind: "environment" | "cloud" | null;
+   readonly activeCloud: {
+-    readonly provider: CloudSpeechProvider;
++    readonly provider: CloudSpeechTranscriptionProvider;
+     readonly model?: CloudSpeechModelId;
+   } | null;
+   readonly onSelectLocal: () => void;
+@@ -1029,7 +1029,7 @@ export function CloudVoiceScreen() {
+   const canUseReferences = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+ 
+   const [editing, setEditing] = useState<{
+-    readonly provider: CloudSpeechProvider;
++    readonly provider: CloudSpeechTranscriptionProvider;
+     readonly enable: boolean;
+   } | null>(null);
+   const catalogAtom = cloudVoiceModelsAtom(
+@@ -1071,7 +1071,7 @@ export function CloudVoiceScreen() {
+     }
+   };
+ 
+-  const beginEdit = (provider: CloudSpeechProvider, enable: boolean) => {
++  const beginEdit = (provider: CloudSpeechTranscriptionProvider, enable: boolean) => {
+     const stored = serverConfig?.settings.cloudSpeechCredentials?.[provider];
+     const ref =
+       isSecretReference(stored) && sources.some((candidate) => candidate.id === stored.provider)
+@@ -1084,7 +1084,7 @@ export function CloudVoiceScreen() {
+   };
+ 
+   const changeKey = async (
+-    provider: CloudSpeechProvider,
++    provider: CloudSpeechTranscriptionProvider,
+     value: SettingsSecretValue | null,
+     chosen?: CloudSpeechModelId,
+   ) => {
+@@ -1140,7 +1140,7 @@ export function CloudVoiceScreen() {
+         <GroupedSection
+           footer={m(msg`Audio is sent through ${{ environment: envLabel }} using its API key.`)}
+         >
+-          {CloudSpeechProvider.literals.map((provider) => {
++          {CloudSpeechTranscriptionProvider.literals.map((provider) => {
+             const label = CLOUD_SPEECH_LABELS[provider];
+             const routed = provider === "openrouter";
+             const key = saved[provider];
+diff --git a/apps/mobile-nitro/src/state/voice.ts b/apps/mobile-nitro/src/state/voice.ts
+index a4beeb1e..b78b1db0 100644
+--- a/apps/mobile-nitro/src/state/voice.ts
++++ b/apps/mobile-nitro/src/state/voice.ts
+@@ -21,6 +21,7 @@ import {
+   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+   type CloudSpeechModelId,
+   type CloudSpeechProvider,
++  type CloudSpeechTranscriptionProvider,
+   type EnvironmentId,
+   type SettingsSecretValue,
+   type VoiceTranscriptionDestination,
+@@ -73,7 +74,7 @@ export type CloudVoiceDestination = Extract<VoiceTranscriptionDestination, { kin
+ 
+ function cloudVoiceDestination(
+   environmentId: EnvironmentId,
+-  provider: CloudSpeechProvider,
++  provider: CloudSpeechTranscriptionProvider,
+   model?: CloudSpeechModelId,
+ ): CloudVoiceDestination | null {
+   if (provider === "openrouter") {
+@@ -84,7 +85,7 @@ function cloudVoiceDestination(
+ 
+ export async function chooseVoiceDestination(
+   environmentId: EnvironmentId | null,
+-  provider?: CloudSpeechProvider,
++  provider?: CloudSpeechTranscriptionProvider,
+   model?: CloudSpeechModelId,
+ ): Promise<void> {
+   choiceRevision++;
+@@ -103,7 +104,7 @@ export async function chooseVoiceDestination(
+ 
+ export function pendingCloudVoiceChoice(
+   id: EnvironmentId,
+-  provider: CloudSpeechProvider,
++  provider: CloudSpeechTranscriptionProvider,
+   model?: CloudSpeechModelId,
+ ): () => Promise<void> {
+   const revision = ++choiceRevision;
+diff --git a/apps/mobile/src/components/ProviderIcon.tsx b/apps/mobile/src/components/ProviderIcon.tsx
+index af741b55..e0f26c3d 100644
+--- a/apps/mobile/src/components/ProviderIcon.tsx
++++ b/apps/mobile/src/components/ProviderIcon.tsx
+@@ -82,7 +82,8 @@ export function ProviderIcon(props: ProviderIconProps) {
+   const size = props.size ?? 16;
+   const mono = isDarkMode ? "#e5e5e5" : "#171717";
+ 
+-  if (props.provider?.trim().toLowerCase() === "antigravity") {
++  const normalizedProvider = props.provider?.trim().toLowerCase();
++  if (normalizedProvider === "antigravity" || normalizedProvider === "google") {
+     return (
+       <Image
+         source={require("../../assets/antigravity.png")}
+diff --git a/apps/mobile/src/features/settings/CloudVoiceSection.tsx b/apps/mobile/src/features/settings/CloudVoiceSection.tsx
+index 8233de1d..a69c6724 100644
+--- a/apps/mobile/src/features/settings/CloudVoiceSection.tsx
++++ b/apps/mobile/src/features/settings/CloudVoiceSection.tsx
+@@ -15,7 +15,7 @@ import {
+   AuthSettingsWriteScope,
+   CLOUD_SPEECH_LABELS,
+   CLOUD_SPEECH_PROVIDER_NAMES,
+-  CloudSpeechProvider,
++  CloudSpeechTranscriptionProvider,
+   CloudSpeechApiKey,
+   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
+   type CloudSpeechModelId,
+@@ -157,7 +157,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
+   const canManage = useEnvironmentScope(id, AuthSettingsWriteScope);
+   const canUseReferences = useEnvironmentScope(id, AuthProvidersManageScope);
+   const [editing, setEditing] = useState<{
+-    provider: CloudSpeechProvider;
++    provider: CloudSpeechTranscriptionProvider;
+     enable: boolean;
+   } | null>(null);
+   const catalogAtom = cloudVoiceModelsAtom(active?.provider === "openrouter" ? id : null);
+@@ -192,7 +192,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
+       );
+     }
+   };
+-  const edit = (provider: CloudSpeechProvider, enable: boolean) => {
++  const edit = (provider: CloudSpeechTranscriptionProvider, enable: boolean) => {
+     const stored = environment.serverConfig?.settings.cloudSpeechCredentials?.[provider];
+     const ref =
+       isSecretReference(stored) && sources.some((candidate) => candidate.id === stored.provider)
+@@ -207,7 +207,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
+     setEditing(null);
+   };
+   const changeKey = async (
+-    provider: CloudSpeechProvider,
++    provider: CloudSpeechTranscriptionProvider,
+     value: SettingsSecretValue | null,
+     chosen?: CloudSpeechModelId,
+   ) => {
+@@ -257,7 +257,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
+           <ListSection
+             footer={gt`Audio is sent through ${{ environment: environment.label }} using its API key.`}
+           >
+-            {CloudSpeechProvider.literals.map((provider, index) => {
++            {CloudSpeechTranscriptionProvider.literals.map((provider, index) => {
+               const label = CLOUD_SPEECH_LABELS[provider];
+               const routed = provider === "openrouter";
+               const key = saved[provider];
+diff --git a/apps/mobile/src/features/settings/ReadAloudSection.test.tsx b/apps/mobile/src/features/settings/ReadAloudSection.test.tsx
+index 30e834d1..1bef5385 100644
+--- a/apps/mobile/src/features/settings/ReadAloudSection.test.tsx
++++ b/apps/mobile/src/features/settings/ReadAloudSection.test.tsx
+@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
+   failures: 0,
+   pendingKey: null as Promise<void> | null,
+   catalogError: "",
++  apiKeyProvider: "xai" as "xai" | "google",
++  confirmMessages: [] as string[],
++  iconProviders: [] as string[],
+   connection: { environmentId: "voice-host" },
+   playback: { id: null, status: "idle" },
+ }));
+@@ -25,6 +28,12 @@ vi.mock("@effect/atom-react", () => ({
+ }));
+ // Its provider logo loads Expo's image module, which this test environment does not run.
+ vi.mock("./OpenRouterSignIn", () => ({ OpenRouterSignIn: () => null }));
++vi.mock("../../components/ProviderIcon", () => ({
++  ProviderIcon: ({ provider }: { provider: string }) => {
++    mocks.iconProviders.push(provider);
++    return <span data-provider-icon={provider} />;
++  },
++}));
+ vi.mock("../../state/preferences", () => ({
+   mobilePreferencesAtom: {},
+   saveMobilePreferences: {},
+@@ -71,7 +80,12 @@ vi.mock("../../components/ui/AppText", () => ({
+   }) => <p role={accessibilityRole}>{children}</p>,
+ }));
+ vi.mock("../../components/ui/ListSection", () => ({
+-  ListSection: (props: { children?: ReactNode }) => <section>{props.children}</section>,
++  ListSection: (props: { children?: ReactNode; footer?: string }) => (
++    <section>
++      {props.children}
++      {props.footer ? <p>{props.footer}</p> : null}
++    </section>
++  ),
+ }));
+ vi.mock("../../components/ui/ListActionRow", () => ({
+   ListActionRow: ({ label, onPress }: { label: string; onPress(): void }) => (
+@@ -79,8 +93,19 @@ vi.mock("../../components/ui/ListActionRow", () => ({
+   ),
+ }));
+ vi.mock("../../components/ui/ListChoiceRow", () => ({
+-  ListChoiceRow: ({ label, onPress }: { label: string; onPress(): void }) => (
+-    <button onClick={onPress}>{label}</button>
++  ListChoiceRow: ({
++    label,
++    leading,
++    onPress,
++  }: {
++    label: string;
++    leading?: ReactNode;
++    onPress(): void;
++  }) => (
++    <button onClick={onPress}>
++      {leading}
++      {label}
++    </button>
+   ),
+ }));
+ vi.mock("../../components/ui/ListToggleRow", () => ({ ListToggleRow: () => null }));
+@@ -112,17 +137,20 @@ vi.mock("@t3tools/client-runtime/voice-input", () => ({
+ }));
+ // Confirms at once, as if the user accepted every dialog.
+ vi.mock("../../components/ui/Dialog", () => ({
+-  confirm: (request: { onConfirm(): void }) => request.onConfirm(),
++  confirm: (request: { message?: string; onConfirm(): void }) => {
++    if (request.message) mocks.confirmMessages.push(request.message);
++    request.onConfirm();
++  },
+ }));
+ vi.mock("../voice-input/voiceDestination", () => ({
+   runSpeech: async (operation: string) => {
+     if (operation === "catalog")
+       return {
+         ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+-        apiKeyProvider: "xai",
++        apiKeyProvider: mocks.apiKeyProvider,
+         error: mocks.catalogError,
+       };
+-    if (operation === "keys") return { openai: false, xai: true, elevenlabs: true };
++    if (operation === "keys") return { openai: false, xai: true, elevenlabs: true, google: true };
+     if (mocks.pendingKey) return mocks.pendingKey;
+     if (mocks.failures-- > 0) throw new Error("key operation failed");
+   },
+@@ -222,3 +250,37 @@ it.each(["save", "remove"])(
+     expect(screen.host.querySelector('[role="alert"]')).toBeNull();
+   },
+ );
++
++it("offers Google Gemini TTS with its provider icon and omits dictation-sharing copy", async () => {
++  mocks.settings = {
++    ...DEFAULT_READ_ALOUD_SETTINGS,
++    provider: "google",
++    environmentId: EnvironmentId.make("voice-host"),
++  };
++  mocks.apiKeyProvider = "google";
++  mocks.failures = 0;
++  mocks.pendingKey = null;
++  mocks.catalogError = "";
++  mocks.confirmMessages = [];
++  mocks.iconProviders = [];
++  try {
++    await using screen = await mount();
++    expect(screen.host.textContent).not.toContain("dictation");
++    expect(
++      [...screen.host.querySelectorAll("button")].some(
++        (button) => button.textContent === "Remove API key",
++      ),
++    ).toBe(true);
++    await click(screen.host, "Remove API key");
++    expect(mocks.confirmMessages.at(-1)).not.toContain("dictation");
++    await click(screen.host, "Speech provider");
++    expect(mocks.iconProviders).toContain("google");
++    expect(
++      [...screen.host.querySelectorAll("button")].some(
++        (button) => button.textContent === READ_ALOUD_LABELS.google,
++      ),
++    ).toBe(true);
++  } finally {
++    mocks.apiKeyProvider = "xai";
++  }
++});
+diff --git a/apps/mobile/src/features/settings/ReadAloudSection.tsx b/apps/mobile/src/features/settings/ReadAloudSection.tsx
+index 5b915c61..9d335ac5 100644
+--- a/apps/mobile/src/features/settings/ReadAloudSection.tsx
++++ b/apps/mobile/src/features/settings/ReadAloudSection.tsx
+@@ -38,6 +38,7 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
+ import { Sheet } from "../../components/ui/Sheet";
+ import { Button } from "../../components/ui/Button";
+ import * as Dialog from "../../components/ui/Dialog";
++import { ProviderIcon } from "../../components/ProviderIcon";
+ import { OpenRouterSignIn } from "./OpenRouterSignIn";
+ import { CatalogPicker } from "./CatalogPicker";
+ import { runSpeech } from "../voice-input/voiceDestination";
+@@ -234,7 +235,10 @@ export function ReadAloudSection() {
+     if (settings.provider === provider && settings.environmentId === environmentId) return;
+     Dialog.confirm({
+       title: gt`Read replies aloud with ${{ name: READ_ALOUD_LABELS[provider] }}?`,
+-      message: gt`Replies you play are sent to ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[provider] }} through ${{ environment: label ?? gt`this environment` }}, which bills its API key. The key is shared with dictation.`,
++      message:
++        provider === "google"
++          ? gt`Replies you play are sent to ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[provider] }} through ${{ environment: label ?? gt`this environment` }}, which bills its API key.`
++          : gt`Replies you play are sent to ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[provider] }} through ${{ environment: label ?? gt`this environment` }}, which bills its API key. The key is shared with dictation.`,
+       confirmText: gt`Use ${{ provider: READ_ALOUD_LABELS[provider] }}`,
+       onConfirm: () => change({ provider, environmentId, model: "", voice: "" }),
+     });
+@@ -260,7 +264,7 @@ export function ReadAloudSection() {
+     <>
+       <ListSection
+         title={gt`Read aloud`}
+-        footer={gt`Hosted providers receive response text through your selected environment, use API billing, and share keys with dictation. A local model runs on that environment. Playback stops when you leave the thread.`}
++        footer={gt`Hosted providers receive response text through your selected environment and use API billing. A local model runs on that environment. Playback stops when you leave the thread.`}
+       >
+         <ListActionRow
+           label={gt`Speech provider`}
+@@ -418,7 +422,9 @@ export function ReadAloudSection() {
+           title={gt`Speech API key`}
+           footer={
+             keySaved
+-              ? gt`Leave this empty to keep using the key already saved for dictation.`
++              ? keyProvider === "google"
++                ? gt`Leave this empty to keep using the saved API key.`
++                : gt`Leave this empty to keep using the key already saved for dictation.`
+               : undefined
+           }
+         >
+@@ -467,12 +473,15 @@ export function ReadAloudSection() {
+             />
+             {keySaved && keyProvider && (
+               <Button
+-                label={gt`Remove shared API key`}
++                label={keyProvider === "google" ? gt`Remove API key` : gt`Remove shared API key`}
+                 size="compact"
+                 onPress={() =>
+                   Dialog.confirm({
+                     title: gt`Remove the ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} key?`,
+-                    message: gt`Everyone using ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} for dictation or read aloud on ${{ environment: providerEnvironment?.label ?? gt`this environment` }} will lose access.`,
++                    message:
++                      keyProvider === "google"
++                        ? gt`Everyone using ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} for read aloud on ${{ environment: providerEnvironment?.label ?? gt`this environment` }} will lose access.`
++                        : gt`Everyone using ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} for dictation or read aloud on ${{ environment: providerEnvironment?.label ?? gt`this environment` }} will lose access.`,
+                     confirmText: gt`Remove key`,
+                     destructive: true,
+                     onConfirm: removeKey,
+@@ -557,6 +566,7 @@ export function ReadAloudSection() {
+                       <ListChoiceRow
+                         key={provider}
+                         label={READ_ALOUD_LABELS[provider]}
++                        leading={<ProviderIcon provider={provider} size={20} />}
+                         selected={
+                           settings.provider === provider &&
+                           settings.environmentId === environment.environmentId
+diff --git a/apps/mobile/src/features/voice-input/voiceDestination.ts b/apps/mobile/src/features/voice-input/voiceDestination.ts
+index 47694b1f..50327f34 100644
+--- a/apps/mobile/src/features/voice-input/voiceDestination.ts
++++ b/apps/mobile/src/features/voice-input/voiceDestination.ts
+@@ -4,7 +4,7 @@ import { msg } from "gt-react-native";
+ import {
+   AuthOrchestrationOperateScope,
+   type CloudSpeechModelId,
+-  type CloudSpeechProvider,
++  type CloudSpeechTranscriptionProvider,
+   type EnvironmentId,
+   type SpeechCustomWords,
+   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+@@ -54,7 +54,7 @@ type CloudDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }
+ /** OpenRouter has no default model, so a cloud choice without one is no choice at all. */
+ function cloudVoiceDestination(
+   environmentId: EnvironmentId,
+-  provider: CloudSpeechProvider,
++  provider: CloudSpeechTranscriptionProvider,
+   model?: CloudSpeechModelId,
+ ): CloudDestination | null {
+   if (provider === "openrouter")
+@@ -64,7 +64,7 @@ function cloudVoiceDestination(
+ 
+ export function chooseVoiceDestination(
+   environmentId: EnvironmentId | null,
+-  provider?: CloudSpeechProvider,
++  provider?: CloudSpeechTranscriptionProvider,
+   model?: CloudSpeechModelId,
+ ) {
+   choiceRevision++;
+@@ -83,7 +83,7 @@ export function chooseVoiceDestination(
+ 
+ export function pendingCloudVoiceChoice(
+   id: EnvironmentId,
+-  provider: CloudSpeechProvider,
++  provider: CloudSpeechTranscriptionProvider,
+   model?: CloudSpeechModelId,
+ ) {
+   const revision = ++choiceRevision;
+diff --git a/apps/server/src/serverSettings.test.ts b/apps/server/src/serverSettings.test.ts
+index 4376a9b5..56b386ed 100644
+--- a/apps/server/src/serverSettings.test.ts
++++ b/apps/server/src/serverSettings.test.ts
+@@ -1059,6 +1059,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
+           xai: SECRET_REDACTED,
+           openrouter: "",
+           elevenlabs: SECRET_REDACTED,
++          google: "",
+         });
+         assert.equal(legacy.sourceControlHosts.bitbucket?.accessToken, SECRET_REDACTED);
+         assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
+@@ -1104,6 +1105,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
+           xai: "literal-fixture",
+           openrouter: "",
+           elevenlabs: usageReference,
++          google: "",
+         });
+         assert.deepEqual(echoed.easDeviceHosts[0]?.accessToken, easReference);
+         assert.deepEqual(echoed.simlockDeviceHosts[0]?.agentToken, simlockReference);
+@@ -1344,6 +1346,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
+         xai: work,
+         openrouter: "",
+         elevenlabs: "",
++        google: "",
+       });
+       assert.equal(removed.easDeviceHosts[0]?.accessToken, "");
+       assert.deepEqual(Object.keys(removed.secretProviders), ["work"]);
+@@ -1358,6 +1361,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
+         "cloudSpeechCredentials.xai",
+         "cloudSpeechCredentials.openrouter",
+         "cloudSpeechCredentials.elevenlabs",
++        "cloudSpeechCredentials.google",
+         "easDeviceHosts.[].accessToken",
+         "simlockDeviceHosts.[].agentToken",
+         "usageLimitSources.*.managementKey",
+diff --git a/apps/server/src/sourceControl/sourceControlHostSecrets.test.ts b/apps/server/src/sourceControl/sourceControlHostSecrets.test.ts
+index f6e6cb9e..aecda3b8 100644
+--- a/apps/server/src/sourceControl/sourceControlHostSecrets.test.ts
++++ b/apps/server/src/sourceControl/sourceControlHostSecrets.test.ts
+@@ -154,6 +154,7 @@ it.effect("reads a collected reference again once it is invalidated", () =>
+           xai: "",
+           openrouter: "",
+           elevenlabs: "",
++          google: "",
+         },
+         usageLimitSources,
+         textGenerators: {},
+diff --git a/apps/server/src/speech/CloudSpeech.test.ts b/apps/server/src/speech/CloudSpeech.test.ts
+index aefbccfc..f547333a 100644
+--- a/apps/server/src/speech/CloudSpeech.test.ts
++++ b/apps/server/src/speech/CloudSpeech.test.ts
+@@ -74,6 +74,7 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
+         xai: provider !== "elevenlabs",
+         openrouter: false,
+         elevenlabs: provider === "elevenlabs",
++        google: false,
+       });
+       yield* Effect.flip(transcribe(new Uint8Array(3)));
+       expect(upstream).not.toHaveBeenCalled();
+diff --git a/apps/server/src/speech/CloudSpeech.ts b/apps/server/src/speech/CloudSpeech.ts
+index 6fdefb92..c7a361c3 100644
+--- a/apps/server/src/speech/CloudSpeech.ts
++++ b/apps/server/src/speech/CloudSpeech.ts
+@@ -135,6 +135,205 @@ const decodeElevenLabsVoices = Schema.decodeUnknownEffect(
+   ),
+ );
+ 
++const decodeGoogleSynthesisResponse = Schema.decodeUnknownEffect(
++  Schema.fromJsonString(
++    Schema.Struct({
++      candidates: Schema.optionalKey(
++        Schema.Array(
++          Schema.Struct({
++            content: Schema.optionalKey(
++              Schema.Struct({
++                parts: Schema.optionalKey(
++                  Schema.Array(
++                    Schema.Struct({
++                      inlineData: Schema.optionalKey(
++                        Schema.Struct({
++                          mimeType: Schema.optionalKey(Schema.String),
++                          data: Schema.String,
++                        }),
++                      ),
++                    }),
++                  ),
++                ),
++              }),
++            ),
++          }),
++        ),
++      ),
++    }),
++  ),
++);
++
++const GOOGLE_GEMINI_TTS_API = "https://generativelanguage.googleapis.com/v1beta/models";
++const GOOGLE_DEFAULT_SYNTHESIS_MODEL = "gemini-3.8-flash-tts";
++const GOOGLE_DEFAULT_VOICE = "Kore";
++const GOOGLE_MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,159}$/i;
++const GOOGLE_TTS_VOICES = [
++  "Kore",
++  "Puck",
++  "Charon",
++  "Zephyr",
++  "Fenrir",
++  "Aoede",
++  "Leda",
++  "Orus",
++  "Callirrhoe",
++  "Autonoe",
++  "Enceladus",
++  "Iapetus",
++  "Umbriel",
++  "Algieba",
++  "Despina",
++  "Erinome",
++  "Algenib",
++  "Rasalgethi",
++  "Laomedeia",
++  "Achernar",
++  "Alnilam",
++  "Schedar",
++  "Gacrux",
++  "Pulcherrima",
++  "Achird",
++  "Zubenelgenubi",
++  "Vindemiatrix",
++  "Sadachbia",
++  "Sadaltager",
++  "Sulafat",
++] as const;
++const GOOGLE_SYNTHESIS_MODELS: SpeechSynthesisCatalog["models"] = [
++  {
++    id: GOOGLE_DEFAULT_SYNTHESIS_MODEL,
++    name: "Gemini 3.8 Flash TTS",
++    recommended: true,
++    voices: [...GOOGLE_TTS_VOICES],
++  },
++  {
++    id: "gemini-3.8-flash-lite-tts",
++    name: "Gemini 3.8 Flash-Lite TTS",
++    voices: [...GOOGLE_TTS_VOICES],
++  },
++];
++
++function hasRiffWaveHeader(bytes: Uint8Array) {
++  return (
++    bytes.byteLength >= 12 &&
++    bytes[0] === 0x52 &&
++    bytes[1] === 0x49 &&
++    bytes[2] === 0x46 &&
++    bytes[3] === 0x46 &&
++    bytes[8] === 0x57 &&
++    bytes[9] === 0x41 &&
++    bytes[10] === 0x56 &&
++    bytes[11] === 0x45
++  );
++}
++
++function decodeWavPcm16(bytes: Uint8Array) {
++  if (!hasRiffWaveHeader(bytes)) return null;
++  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
++  let channels = 0;
++  let sampleRate = 0;
++  let bits = 0;
++  let audioFormat = 0;
++  for (let at = 12; at + 8 <= bytes.byteLength; ) {
++    const id = String.fromCharCode(bytes[at]!, bytes[at + 1]!, bytes[at + 2]!, bytes[at + 3]!);
++    const size = view.getUint32(at + 4, true);
++    const dataStart = at + 8;
++    if (size > bytes.byteLength - dataStart) return null;
++    if (id === "fmt ") {
++      if (size < 16) return null;
++      audioFormat = view.getUint16(dataStart, true);
++      channels = view.getUint16(dataStart + 2, true);
++      sampleRate = view.getUint32(dataStart + 4, true);
++      bits = view.getUint16(dataStart + 14, true);
++    } else if (id === "data") {
++      if (audioFormat !== 1 || bits !== 16 || !channels || !sampleRate || size === 0) return null;
++      return {
++        pcm: bytes.subarray(dataStart, dataStart + size),
++        rate: sampleRate,
++        channels,
++      };
++    }
++    at = dataStart + size + (size & 1);
++  }
++  return null;
++}
++
++const readBoundedErrorSnippet = (response: HttpClientResponse.HttpClientResponse, limit: number) =>
++  Effect.gen(function* () {
++    const chunks: Uint8Array[] = [];
++    let size = 0;
++    yield* response.stream.pipe(
++      Stream.takeUntil(() => size >= limit),
++      Stream.runForEach((chunk) => {
++        const remaining = limit - size;
++        if (remaining > 0) {
++          const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
++          chunks.push(slice);
++          size += slice.byteLength;
++        }
++        return Effect.void;
++      }),
++    );
++    const bytes = new Uint8Array(size);
++    let offset = 0;
++    for (const chunk of chunks) {
++      bytes.set(chunk, offset);
++      offset += chunk.byteLength;
++    }
++    return new TextDecoder().decode(bytes);
++  }).pipe(
++    Effect.timeout("2 seconds"),
++    Effect.orElseSucceed(() => ""),
++  );
++
++const decodeGoogleAudio = Effect.fn("CloudSpeech.decodeGoogleAudio")(function* (
++  response: HttpClientResponse.HttpClientResponse,
++) {
++  const unavailable = (cause?: unknown) =>
++    isSynthesisError(cause)
++      ? cause
++      : new SpeechSynthesisError({ provider: "google", reason: "unavailable", cause });
++  const body = yield* readSynthesisBody(response, "google", MAX_SYNTHESIS_BYTES);
++  const decoded = yield* decodeGoogleSynthesisResponse(new TextDecoder().decode(body)).pipe(
++    Effect.mapError(unavailable),
++  );
++  const inlineData = decoded.candidates
++    ?.flatMap((candidate) => candidate.content?.parts ?? [])
++    .map((part) => part.inlineData)
++    .find((entry): entry is NonNullable<typeof entry> => Boolean(entry && entry.data.trim()));
++  if (!inlineData) return yield* unavailable();
++  const bytes = Buffer.from(inlineData.data, "base64");
++  if (bytes.byteLength === 0 || bytes.byteLength > MAX_SYNTHESIS_BYTES)
++    return yield* unavailable();
++  const mimeType = (inlineData.mimeType ?? "").trim();
++  if (/^audio\/(?:x-)?wav\b/i.test(mimeType) || hasRiffWaveHeader(bytes)) {
++    const wav = decodeWavPcm16(bytes);
++    if (
++      !wav ||
++      wav.pcm.byteLength === 0 ||
++      wav.pcm.byteLength > MAX_SYNTHESIS_BYTES ||
++      wav.pcm.byteLength % (wav.channels * 2) !== 0 ||
++      !isEncodableFormat(wav.rate, wav.channels)
++    ) {
++      return yield* unavailable();
++    }
++    return { audio: wav.pcm, pcmFormat: { rate: wav.rate, channels: wav.channels } };
++  }
++  if (mimeType === "" || /^audio\/(?:pcm|l16)\b/i.test(mimeType)) {
++    const rate = Number(/(?:^|;)\s*rate\s*=([^;]*)/i.exec(mimeType)?.[1] ?? "24000");
++    const channels = Number(/(?:^|;)\s*channels\s*=([^;]*)/i.exec(mimeType)?.[1] ?? "1");
++    if (bytes.byteLength % (channels * 2) !== 0 || !isEncodableFormat(rate, channels)) {
++      return yield* unavailable();
++    }
++    return { audio: bytes, pcmFormat: { rate, channels } };
++  }
++  if (/^audio\/mpeg\b/i.test(mimeType)) {
++    return { audio: bytes };
++  }
++  return yield* unavailable();
++});
++
+ const endpoints = {
+   openai: { url: "https://api.openai.com/v1/audio/transcriptions", model: "gpt-transcribe" },
+   xai: { url: "https://api.x.ai/v1/stt", model: "grok-voice-transcribe-2.0" },
+@@ -145,11 +344,13 @@ const ELEVENLABS_API = "https://api.elevenlabs.io";
+ const ELEVENLABS_DEFAULT_MODEL = "eleven_multilingual_v2";
+ // George, a premade voice every account has, as in ElevenLabs' own examples.
+ const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
+-// ElevenLabs authenticates with its own header rather than a bearer token.
++// ElevenLabs and Google authenticate with their own headers rather than a bearer token.
+ const authorize = (provider: CloudSpeechProvider, key: string) =>
+   provider === "elevenlabs"
+     ? HttpClientRequest.setHeader("xi-api-key", key)
+-    : HttpClientRequest.bearerToken(Redacted.make(key));
++    : provider === "google"
++      ? HttpClientRequest.setHeader("x-goog-api-key", key)
++      : HttpClientRequest.bearerToken(Redacted.make(key));
+ const OPENROUTER_CATALOG_URL =
+   "https://openrouter.ai/api/v1/models?output_modalities=transcription&zdr=true";
+ const isApiKey = Schema.is(CloudSpeechApiKey);
+@@ -187,6 +388,21 @@ type SynthesisBackend = {
+     input: SpeechSynthesisRequest,
+   ) => { readonly rate: number; readonly channels: number } | undefined;
+   errorReason: (status: number) => SpeechSynthesisError["reason"];
++  /** Optional async error classifier when a status code (such as Google 400) needs body inspection. */
++  readErrorReason?: (
++    response: HttpClientResponse.HttpClientResponse,
++  ) => Effect.Effect<SpeechSynthesisError["reason"]>;
++  /** Optional unary response decoder for JSON-wrapped audio such as Google Gemini TTS. */
++  decodeAudio?: (
++    response: HttpClientResponse.HttpClientResponse,
++    input: SpeechSynthesisRequest,
++  ) => Effect.Effect<
++    {
++      readonly audio: Uint8Array;
++      readonly pcmFormat?: { readonly rate: number; readonly channels: number };
++    },
++    unknown
++  >;
+   /** Responses that interleave audio with timings for each character of the request text. */
+   alignedAudio?: (
+     response: HttpClientResponse.HttpClientResponse,
+@@ -360,12 +576,13 @@ export const layer = Layer.effect(
+       (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
+     );
+     const configured = Effect.fn("CloudSpeech.configured")(function* (warm?: CloudSpeechProvider) {
+-      const { openai, xai, openrouter, elevenlabs } = yield* credentials;
++      const { openai, xai, openrouter, elevenlabs, google } = yield* credentials;
+       const keys: CloudSpeechKeys = {
+         openai: Boolean(openai),
+         xai: Boolean(xai),
+         openrouter: Boolean(openrouter),
+         elevenlabs: Boolean(elevenlabs),
++        google: Boolean(google),
+       };
+       // Warm the public ZDR catalog while the user records so stopping does not wait on a cold fetch.
+       if (warm === "openrouter" && keys.openrouter) {
+@@ -374,7 +591,7 @@ export const layer = Layer.effect(
+       return keys;
+     });
+     const loadSynthesisModels = Effect.fn("CloudSpeech.synthesisModels")(
+-      function* (provider: CloudSpeechSynthesisProvider) {
++      function* (provider: "xai" | "openrouter" | "elevenlabs") {
+         if (provider === "xai" || provider === "elevenlabs") {
+           const source = (yield* credentials)[provider];
+           const key = yield* resolveKey(
+@@ -587,11 +804,70 @@ export const layer = Layer.effect(
+             })),
+           ),
+       },
++      google: {
++        catalog: {
++          defaultModel: GOOGLE_DEFAULT_SYNTHESIS_MODEL,
++          apiKeyProvider: "google",
++          supportsModelSelection: true,
++          supportsVoiceSelection: true,
++          speedAppliedByProvider: false,
++        },
++        models: Effect.succeed({ models: GOOGLE_SYNTHESIS_MODELS }),
++        request: (input) => {
++          const model = input.model || GOOGLE_DEFAULT_SYNTHESIS_MODEL;
++          if (!GOOGLE_MODEL_ID_PATTERN.test(model)) {
++            return Effect.fail(
++              new SpeechSynthesisError({
++                provider: "google",
++                reason: "model-unavailable",
++              }),
++            );
++          }
++          return Effect.succeed(
++            HttpClientRequest.post(
++              `${GOOGLE_GEMINI_TTS_API}/${encodeURIComponent(model)}:generateContent`,
++            ).pipe(
++              HttpClientRequest.bodyJsonUnsafe({
++                contents: [{ parts: [{ text: input.text }] }],
++                generationConfig: {
++                  responseModalities: ["AUDIO"],
++                  speechConfig: {
++                    voiceConfig: {
++                      prebuiltVoiceConfig: {
++                        voiceName: input.voice || GOOGLE_DEFAULT_VOICE,
++                      },
++                    },
++                  },
++                },
++              }),
++            ),
++          );
++        },
++        decodeAudio: (response) => decodeGoogleAudio(response),
++        errorReason: (status) =>
++          status === 404 ? "model-unavailable" : synthesisErrorReason(status),
++        readErrorReason: (response) => {
++          if (response.status === 401 || response.status === 403)
++            return Effect.succeed("rejected-key" as const);
++          if (response.status === 404) return Effect.succeed("model-unavailable" as const);
++          if (response.status === 429) return Effect.succeed("rate-limit" as const);
++          if (response.status === 400) {
++            return readBoundedErrorSnippet(response, 4096).pipe(
++              Effect.map((snippet) =>
++                /API_KEY_INVALID|API key not valid/i.test(snippet)
++                  ? ("rejected-key" as const)
++                  : ("unavailable" as const),
++              ),
++            );
++          }
++          return Effect.succeed("unavailable" as const);
++        },
++      },
+     } satisfies Record<CloudSpeechSynthesisProvider, SynthesisBackend>;
+     const synthesisModels = Effect.fn("CloudSpeech.synthesisCatalog")(function* (
+       provider: CloudSpeechSynthesisProvider,
+     ) {
+-      const backend = synthesisBackends[provider];
++      const backend: SynthesisBackend = synthesisBackends[provider];
+       return yield* backend.models.pipe(
+         Effect.map(({ models }) => ({
+           ...backend.catalog,
+@@ -629,11 +905,44 @@ export const layer = Layer.effect(
+         const response = yield* execute(synthesisRequest.pipe(authorize(provider, key))).pipe(
+           Effect.mapError(unavailable),
+         );
+-        if (response.status < 200 || response.status >= 300)
++        if (response.status < 200 || response.status >= 300) {
++          const reason = backend.readErrorReason
++            ? yield* backend.readErrorReason(response)
++            : backend.errorReason(response.status);
+           return yield* new SpeechSynthesisError({
+             provider,
+-            reason: backend.errorReason(response.status),
++            reason,
+           });
++        }
++        if (backend.decodeAudio) {
++          const decoded = yield* backend
++            .decodeAudio(response, input)
++            .pipe(Effect.mapError(unavailable));
++          if (decoded.pcmFormat) {
++            if (!isEncodableFormat(decoded.pcmFormat.rate, decoded.pcmFormat.channels))
++              return yield* unavailable();
++            const encoder = yield* Effect.promise(() =>
++              streamingMp3Encoder(decoded.pcmFormat!.rate, decoded.pcmFormat!.channels),
++            );
++            const { pcm, mp3 } = encoder.push(decoded.audio);
++            const tail = encoder.flush();
++            const parts: SpeechSynthesisPart[] = [];
++            if (pcm.length) {
++              parts.push({
++                pcm,
++                rate: decoded.pcmFormat.rate,
++                startSeconds: 0,
++                span: { start: 0, end: input.text.length },
++              });
++            }
++            if (mp3.length) parts.push(mp3);
++            if (tail.length) parts.push(tail);
++            return Stream.fromIterable(parts);
++          }
++          return Stream.fromIterable<SpeechSynthesisPart>(
++            decoded.audio.byteLength > 0 ? [decoded.audio] : [],
++          );
++        }
+         const format = backend.pcmFormat?.(response, input);
+         let size = 0;
+         const limited = <A extends Uint8Array>(chunks: Stream.Stream<A, unknown>) =>
+@@ -797,6 +1106,9 @@ export const layer = Layer.effect(
+         model?: string,
+         encoding: SpeechAudioEncoding = "float32",
+       ) {
++        if (provider === "google") {
++          return yield* new CloudSpeechError({ provider, reason: "unavailable" });
++        }
+         const source = (yield* credentials)[provider];
+         if (!source) return yield* new CloudSpeechError({ provider, reason: "missing-key" });
+         if (provider === "openrouter" && (!model || !isModelId(model)))
+diff --git a/apps/server/src/speech/http.test.ts b/apps/server/src/speech/http.test.ts
+index d2f1f547..3aafa716 100644
+--- a/apps/server/src/speech/http.test.ts
++++ b/apps/server/src/speech/http.test.ts
+@@ -80,6 +80,7 @@ const makeCloudSpeech = (overrides: Partial<CloudSpeech.CloudSpeech["Service"]>
+           xai: false,
+           openrouter: false,
+           elevenlabs: false,
++          google: false,
+         }),
+       models: Effect.succeed([]),
+       setKey: () => Effect.void,
+diff --git a/apps/server/src/speech/synthesis.test.ts b/apps/server/src/speech/synthesis.test.ts
+index 0985c491..e5d00a9b 100644
+--- a/apps/server/src/speech/synthesis.test.ts
++++ b/apps/server/src/speech/synthesis.test.ts
+@@ -1,3 +1,4 @@
++import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import { it } from "@effect/vitest";
+@@ -643,3 +644,244 @@ it.effect.each(["xai", "openrouter"] as const)(
+       );
+     }),
+ );
++
++function pcm16Wav(samples: Int16Array, sampleRate: number, channels = 1) {
++  const dataBytes = samples.byteLength;
++  const bytes = new Uint8Array(44 + dataBytes);
++  const view = new DataView(bytes.buffer);
++  const tag = (at: number, id: string) => bytes.set(new TextEncoder().encode(id), at);
++  tag(0, "RIFF");
++  view.setUint32(4, 36 + dataBytes, true);
++  tag(8, "WAVE");
++  tag(12, "fmt ");
++  view.setUint32(16, 16, true);
++  view.setUint16(20, 1, true);
++  view.setUint16(22, channels, true);
++  view.setUint32(24, sampleRate, true);
++  view.setUint32(28, sampleRate * channels * 2, true);
++  view.setUint16(32, channels * 2, true);
++  view.setUint16(34, 16, true);
++  tag(36, "data");
++  view.setUint32(40, dataBytes, true);
++  bytes.set(new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength), 44);
++  return bytes;
++}
++
++it.effect(
++  "synthesizes with Google Gemini TTS across WAV, L16 PCM, and MP3 responses and maps errors",
++  () =>
++    Effect.gen(function* () {
++      const wavBytes = pcm16Wav(Int16Array.from({ length: 2400 }, (_, i) => (i % 60) * 200), 24_000);
++      const rawPcmBytes = new Uint8Array(
++        Int16Array.from({ length: 2400 }, (_, i) => (i % 40) * 300).buffer,
++      );
++      const mp3Bytes = new Uint8Array([73, 68, 51, 1]);
++      const upstream = vi.fn<typeof fetch>(async () =>
++        Response.json({
++          candidates: [
++            {
++              content: {
++                parts: [
++                  {
++                    inlineData: {
++                      mimeType: "audio/wav",
++                      data: Buffer.from(wavBytes).toString("base64"),
++                    },
++                  },
++                ],
++              },
++            },
++          ],
++        }),
++      );
++      yield* Effect.gen(function* () {
++        const service = yield* CloudSpeech.CloudSpeech;
++        const collectParts = (request: Parameters<typeof service.stream>[1]) =>
++          service.stream("google", request).pipe(Stream.runCollect);
++        const collectMp3 = (parts: ReadonlyArray<CloudSpeech.SpeechSynthesisPart>) =>
++          Uint8Array.from(parts.flatMap((part) => (part instanceof Uint8Array ? [...part] : [])));
++        const request = {
++          text: "Hello from Gemini TTS.",
++          model: "",
++          voice: "",
++          speed: 1.25,
++          language: "en",
++        };
++        const catalog = yield* service.synthesisModels("google");
++        expect(catalog).toMatchObject({
++          apiKeyProvider: "google",
++          defaultModel: "gemini-3.8-flash-tts",
++          supportsModelSelection: true,
++          supportsVoiceSelection: true,
++          speedAppliedByProvider: false,
++        });
++        expect(catalog.models.map((m) => ({ id: m.id, recommended: m.recommended }))).toEqual([
++          { id: "gemini-3.8-flash-tts", recommended: true },
++          { id: "gemini-3.8-flash-lite-tts", recommended: undefined },
++        ]);
++        expect(catalog.models[0]?.voices).toHaveLength(30);
++        expect(catalog.models[0]?.voices[0]).toBe("Kore");
++        expect(upstream).not.toHaveBeenCalled();
++
++        expect(yield* Effect.flip(collectParts(request))).toMatchObject({ reason: "missing-key" });
++        expect(upstream).not.toHaveBeenCalled();
++
++        yield* service.setKey("google", Redacted.make("google-speech-key"));
++        expect((yield* service.configured()).google).toBe(true);
++
++        // Rejects transcription calls for Google (read-aloud only).
++        expect(
++          yield* Effect.flip(
++            service.transcribe("google", new Uint8Array(8), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
++          ),
++        ).toMatchObject({ provider: "google", reason: "unavailable" });
++        expect(upstream).not.toHaveBeenCalled();
++
++        // 1. Default audio/wav response from gemini-3.8-flash-tts -> MP3 + PCM timing chunks.
++        const wavParts = yield* collectParts(request);
++        expect(mp3SampleRate(collectMp3(wavParts))).toBe(24_000);
++        expect(wavParts.some((part) => !(part instanceof Uint8Array) && "pcm" in part)).toBe(true);
++        const [url, init] = upstream.mock.calls[0]!;
++        expect(String(url)).toBe(
++          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent",
++        );
++        expect(new Headers(init?.headers).get("x-goog-api-key")).toBe("google-speech-key");
++        expect(new Headers(init?.headers).has("authorization")).toBe(false);
++        expect(init?.redirect).toBe("error");
++        expect(JSON.parse(String(init?.body))).toEqual({
++          contents: [{ parts: [{ text: "Hello from Gemini TTS." }] }],
++          generationConfig: {
++            responseModalities: ["AUDIO"],
++            speechConfig: {
++              voiceConfig: {
++                prebuiltVoiceConfig: {
++                  voiceName: "Kore",
++                },
++              },
++            },
++          },
++        });
++
++        // 2. Raw audio/L16;codec=pcm;rate=24000 response -> MP3 + PCM timing chunks.
++        upstream.mockResolvedValueOnce(
++          Response.json({
++            candidates: [
++              {
++                content: {
++                  parts: [
++                    {
++                      inlineData: {
++                        mimeType: "audio/L16;codec=pcm;rate=24000",
++                        data: Buffer.from(rawPcmBytes).toString("base64"),
++                      },
++                    },
++                  ],
++                },
++              },
++            ],
++          }),
++        );
++        const pcmParts = yield* collectParts({
++          ...request,
++          model: "gemini-3.8-flash-lite-tts",
++          voice: "Puck",
++        });
++        expect(mp3SampleRate(collectMp3(pcmParts))).toBe(24_000);
++        expect(pcmParts.some((part) => !(part instanceof Uint8Array) && "pcm" in part)).toBe(true);
++        const [liteUrl, liteInit] = upstream.mock.calls.at(-1)!;
++        expect(String(liteUrl)).toBe(
++          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent",
++        );
++        expect(
++          JSON.parse(String(liteInit?.body)).generationConfig.speechConfig.voiceConfig
++            .prebuiltVoiceConfig.voiceName,
++        ).toBe("Puck");
++
++        // 3. audio/mpeg passthrough.
++        upstream.mockResolvedValueOnce(
++          Response.json({
++            candidates: [
++              {
++                content: {
++                  parts: [
++                    {
++                      inlineData: {
++                        mimeType: "audio/mpeg",
++                        data: Buffer.from(mp3Bytes).toString("base64"),
++                      },
++                    },
++                  ],
++                },
++              },
++            ],
++          }),
++        );
++        expect([...collectMp3(yield* collectParts(request))]).toEqual([73, 68, 51, 1]);
++
++        // 4. Malformed WAV fails cleanly with unavailable.
++        upstream.mockResolvedValueOnce(
++          Response.json({
++            candidates: [
++              {
++                content: {
++                  parts: [
++                    {
++                      inlineData: {
++                        mimeType: "audio/wav",
++                        data: Buffer.from("RIFF\x10\x00\x00\x00WAVEfmt \x04\x00\x00\x00", "latin1").toString(
++                          "base64",
++                        ),
++                      },
++                    },
++                  ],
++                },
++              },
++            ],
++          }),
++        );
++        expect(yield* Effect.flip(collectParts(request))).toMatchObject({ reason: "unavailable" });
++
++        // 5. Invalid model ID rejected before any network call.
++        const beforeInvalid = upstream.mock.calls.length;
++        expect(
++          yield* Effect.flip(collectParts({ ...request, model: "../bad/model" })),
++        ).toMatchObject({ reason: "model-unavailable" });
++        expect(upstream.mock.calls.length).toBe(beforeInvalid);
++
++        // 6. Error mapping: 400 API_KEY_INVALID -> rejected-key, 400 other -> unavailable, 404 -> model-unavailable, 429 -> rate-limit.
++        upstream.mockResolvedValueOnce(
++          new Response(
++            JSON.stringify({
++              error: { status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] },
++            }),
++            { status: 400 },
++          ),
++        );
++        expect(yield* Effect.flip(collectParts(request))).toMatchObject({ reason: "rejected-key" });
++
++        upstream.mockResolvedValueOnce(
++          new Response(JSON.stringify({ error: { message: "bad request" } }), { status: 400 }),
++        );
++        expect(yield* Effect.flip(collectParts(request))).toMatchObject({ reason: "unavailable" });
++
++        upstream.mockResolvedValueOnce(new Response("not found", { status: 404 }));
++        expect(yield* Effect.flip(collectParts(request))).toMatchObject({
++          reason: "model-unavailable",
++        });
++
++        upstream.mockResolvedValueOnce(new Response("quota exceeded", { status: 429 }));
++        expect(yield* Effect.flip(collectParts(request))).toMatchObject({ reason: "rate-limit" });
++      }).pipe(
++        Effect.provide(
++          CloudSpeech.layer.pipe(
++            Layer.provide(SecretResolverLayer.layer),
++            Layer.provide(NodeCrypto.layerSecureRandom),
++            Layer.provide(NodeServices.layer),
++            Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
++            Layer.provide(FetchHttpClient.layer),
++          ),
++        ),
++        Effect.provideService(FetchHttpClient.Fetch, upstream),
++      );
++    }),
++);
+diff --git a/apps/server/src/speech/synthesisStreams.test.ts b/apps/server/src/speech/synthesisStreams.test.ts
+index f8fc0c8a..01ce5ee5 100644
+--- a/apps/server/src/speech/synthesisStreams.test.ts
++++ b/apps/server/src/speech/synthesisStreams.test.ts
+@@ -59,6 +59,7 @@ const withSource = (
+               xai: false,
+               openrouter: false,
+               elevenlabs: false,
++              google: false,
+             }),
+           models: Effect.succeed([]),
+           setKey: () => Effect.void,
+diff --git a/apps/web/src/components/settings/CloudVoiceConfiguration.tsx b/apps/web/src/components/settings/CloudVoiceConfiguration.tsx
+index 50b9feed..55287aa1 100644
+--- a/apps/web/src/components/settings/CloudVoiceConfiguration.tsx
++++ b/apps/web/src/components/settings/CloudVoiceConfiguration.tsx
+@@ -21,7 +21,7 @@ import {
+   CLOUD_SPEECH_PROVIDER_NAMES,
+   isSecretReference,
+   type CloudSpeechModel,
+-  type CloudSpeechProvider,
++  type CloudSpeechTranscriptionProvider,
+   type SecretProviderId,
+   type SettingsSecretValue,
+   type VoiceTranscriptionDestination,
+@@ -171,7 +171,7 @@ export function CloudVoiceConfiguration({
+   close,
+ }: {
+   environment: Pick<EnvironmentPresentation, "environmentId" | "label" | "serverConfig">;
+-  provider: CloudSpeechProvider;
++  provider: CloudSpeechTranscriptionProvider;
+   active: boolean;
+   close: () => void;
+ }) {
+diff --git a/apps/web/src/components/settings/ReadAloudKeyDialog.tsx b/apps/web/src/components/settings/ReadAloudKeyDialog.tsx
+index 0d97094d..6c206f5f 100644
+--- a/apps/web/src/components/settings/ReadAloudKeyDialog.tsx
++++ b/apps/web/src/components/settings/ReadAloudKeyDialog.tsx
+@@ -126,12 +126,30 @@ export function ReadAloudKeyDialog({
+           </DialogTitle>
+           <DialogDescription>
+             {remove ? (
++              provider === "google" ? (
++                <T>
++                  Everyone using <Var>{company}</Var> for read aloud on{" "}
++                  <strong className="font-medium text-foreground">
++                    <Var>{environment.label}</Var>
++                  </strong>{" "}
++                  will lose access.
++                </T>
++              ) : (
++                <T>
++                  Everyone using <Var>{company}</Var> for dictation or read aloud on{" "}
++                  <strong className="font-medium text-foreground">
++                    <Var>{environment.label}</Var>
++                  </strong>{" "}
++                  will lose access.
++                </T>
++              )
++            ) : provider === "google" ? (
+               <T>
+-                Everyone using <Var>{company}</Var> for dictation or read aloud on{" "}
++                Replies you play are sent to <Var>{company}</Var> through{" "}
+                 <strong className="font-medium text-foreground">
+                   <Var>{environment.label}</Var>
+-                </strong>{" "}
+-                will lose access.
++                </strong>
++                , which bills its API key.
+               </T>
+             ) : (
+               <T>
+diff --git a/apps/web/src/components/settings/SpeechProviderIcon.tsx b/apps/web/src/components/settings/SpeechProviderIcon.tsx
+index 4c2fdae5..26662f40 100644
+--- a/apps/web/src/components/settings/SpeechProviderIcon.tsx
++++ b/apps/web/src/components/settings/SpeechProviderIcon.tsx
+@@ -2,6 +2,7 @@ import { elevenLabsIcon, openRouterIcon, xaiIcon } from "@t3tools/client-runtime
+ import {
+   CLOUD_SPEECH_LABELS,
+   ProviderDriverKind,
++  READ_ALOUD_LABELS,
+   type CloudSpeechProvider,
+   type ReadAloudSettings,
+ } from "@t3tools/contracts";
+@@ -23,6 +24,14 @@ export function SpeechProviderIcon({
+     return <ProviderPackageIcon icon={elevenLabsIcon} aria-hidden className="size-4 shrink-0" />;
+   if (provider === "xai")
+     return <ProviderPackageIcon icon={xaiIcon} aria-hidden className="size-4 shrink-0" />;
++  if (provider === "google")
++    return (
++      <ProviderInstanceIcon
++        driverKind={ProviderDriverKind.make("antigravity")}
++        displayName={READ_ALOUD_LABELS.google}
++        iconClassName="size-4"
++      />
++    );
+   return (
+     <ProviderInstanceIcon
+       driverKind={ProviderDriverKind.make("codex")}
+diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
+index a243bf7e..88c029c3 100644
+--- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
++++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
+@@ -19,7 +19,7 @@ import {
+   AuthFilesystemReadScope,
+   AuthSettingsWriteScope,
+   CLOUD_SPEECH_LABELS,
+-  CloudSpeechProvider,
++  CloudSpeechTranscriptionProvider,
+   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
+   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
+   type EnvironmentId,
+@@ -1446,7 +1446,7 @@ export function VoiceSettingsPanel() {
+     : gt`Apple Speech (unavailable)`;
+   const canManageKey = useEnvironmentScope(destination.environmentId, AuthSettingsWriteScope);
+   const [pendingCloud, setPendingCloud] = useState<{
+-    provider: CloudSpeechProvider;
++    provider: CloudSpeechTranscriptionProvider;
+     environmentId: EnvironmentId;
+   } | null>(null);
+   const { environments } = useEnvironments();
+@@ -1502,7 +1502,7 @@ export function VoiceSettingsPanel() {
+     )
+     .map((environment) => ({
+       environment,
+-      choices: CloudSpeechProvider.literals.map((provider) => ({
++      choices: CloudSpeechTranscriptionProvider.literals.map((provider) => ({
+         environment,
+         provider,
+         value: JSON.stringify(["cloud", environment.environmentId, provider]),
+diff --git a/apps/web/src/speech/browserVoiceInput.ts b/apps/web/src/speech/browserVoiceInput.ts
+index 39d5676c..2da65888 100644
+--- a/apps/web/src/speech/browserVoiceInput.ts
++++ b/apps/web/src/speech/browserVoiceInput.ts
+@@ -21,7 +21,7 @@ import type {
+   SpeechStreamText,
+   EnvironmentSpeechStatus,
+ } from "@t3tools/contracts";
+-import type { CloudSpeechModelId, CloudSpeechProvider } from "@t3tools/contracts";
++import type { CloudSpeechModelId, CloudSpeechTranscriptionProvider } from "@t3tools/contracts";
+ import * as Schema from "effect/Schema";
+ 
+ import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
+@@ -34,7 +34,7 @@ const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+ 
+ export function createBrowserVoiceInputPlatform(input: {
+   readonly prepared: PreparedConnection;
+-  readonly cloudProvider?: CloudSpeechProvider | undefined;
++  readonly cloudProvider?: CloudSpeechTranscriptionProvider | undefined;
+   /** The exact OpenRouter model the grant names; required with that provider. */
+   readonly cloudModel?: CloudSpeechModelId | undefined;
+   readonly hasAudioConsent: () => boolean;
+diff --git a/apps/web/src/speech/voiceInputSession.ts b/apps/web/src/speech/voiceInputSession.ts
+index a7cb8924..5cde78f5 100644
+--- a/apps/web/src/speech/voiceInputSession.ts
++++ b/apps/web/src/speech/voiceInputSession.ts
+@@ -12,7 +12,7 @@ import {
+ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+ import type {
+   CloudSpeechModelId,
+-  CloudSpeechProvider,
++  CloudSpeechTranscriptionProvider,
+   ClientSettings,
+   EnvironmentId,
+   EnvironmentSpeechStatus,
+@@ -99,7 +99,7 @@ type SessionKey = {
+   /** Apple Speech and attachment-only sessions don't need an environment. */
+   readonly prepared: PreparedConnection | null;
+   readonly grantId: string | null;
+-  readonly cloudProvider: CloudSpeechProvider | undefined;
++  readonly cloudProvider: CloudSpeechTranscriptionProvider | undefined;
+   readonly cloudModel: CloudSpeechModelId | undefined;
+ };
+ 
+@@ -527,7 +527,7 @@ export function useRetainedVoiceInputSession(input: {
+   readonly prepared: PreparedConnection | null;
+   readonly grantId: string | null;
+   readonly onDevice?: boolean | undefined;
+-  readonly cloudProvider?: CloudSpeechProvider | undefined;
++  readonly cloudProvider?: CloudSpeechTranscriptionProvider | undefined;
+   readonly cloudModel?: CloudSpeechModelId | undefined;
+ }) {
+   const [rawAudio] = useRawAudioChoice();
+diff --git a/packages/client-runtime/src/voice-input/environment.ts b/packages/client-runtime/src/voice-input/environment.ts
+index 9ea7670d..f7eb5232 100644
+--- a/packages/client-runtime/src/voice-input/environment.ts
++++ b/packages/client-runtime/src/voice-input/environment.ts
+@@ -18,6 +18,7 @@ import {
+ import type {
+   CloudSpeechModelId,
+   CloudSpeechProvider,
++  CloudSpeechTranscriptionProvider,
+   EnvironmentSpeechModelDownload,
+   SettingsSecretValue,
+   SpeechAcceleration,
+@@ -203,7 +204,7 @@ const uploadablePcm = (prepared: PreparedConnection, pcm: SpeechPcm) =>
+ 
+ export const transcribeCloudPcm = (
+   prepared: PreparedConnection,
+-  provider: CloudSpeechProvider,
++  provider: CloudSpeechTranscriptionProvider,
+   pcm: SpeechPcm,
+   options: SpeechTranscriptionOptions,
+   canSend: () => boolean,
+diff --git a/packages/contracts/src/environmentHttp.ts b/packages/contracts/src/environmentHttp.ts
+index 7f41dae0..b11b24d4 100644
+--- a/packages/contracts/src/environmentHttp.ts
++++ b/packages/contracts/src/environmentHttp.ts
+@@ -75,6 +75,7 @@ import {
+   CloudSpeechModelId,
+   CloudSpeechModels,
+   CloudSpeechProvider,
++  CloudSpeechTranscriptionProvider,
+   OpenRouterSignIn,
+   OpenRouterSignInCode,
+   OpenRouterSignInError,
+@@ -1078,7 +1079,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
+   .add(
+     HttpApiEndpoint.post("transcribeCloud", "/api/voice/cloud/:provider/transcribe", {
+       headers: OptionalBearerHeaders,
+-      params: Schema.Struct({ provider: CloudSpeechProvider }),
++      params: Schema.Struct({ provider: CloudSpeechTranscriptionProvider }),
+       query: Schema.Struct({ model: Schema.optionalKey(CloudSpeechModelId) }),
+       payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
+       success: EnvironmentSpeechTranscriptionResult,
+diff --git a/packages/contracts/src/readAloud.ts b/packages/contracts/src/readAloud.ts
+index 94edba70..7ffaa14b 100644
+--- a/packages/contracts/src/readAloud.ts
++++ b/packages/contracts/src/readAloud.ts
+@@ -4,7 +4,12 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
+ import { EnvironmentId, NonNegativeInt } from "./baseSchemas.ts";
+ import { CloudSpeechProvider } from "./speech.ts";
+ /** Hosted read-aloud APIs. OpenAI is left out: its speech models shut down on 6 January 2027. */
+-export const CloudSpeechSynthesisProvider = Schema.Literals(["xai", "openrouter", "elevenlabs"]);
++export const CloudSpeechSynthesisProvider = Schema.Literals([
++  "xai",
++  "openrouter",
++  "elevenlabs",
++  "google",
++]);
+ export type CloudSpeechSynthesisProvider = typeof CloudSpeechSynthesisProvider.Type;
+ /** `local` runs a downloaded model on the selected environment; the rest are hosted APIs. */
+ export const SpeechSynthesisProvider = Schema.Union([
+@@ -19,6 +24,7 @@ export const READ_ALOUD_LABELS = {
+   xai: "Grok TTS",
+   openrouter: "OpenRouter",
+   elevenlabs: "ElevenLabs",
++  google: "Google Gemini TTS",
+ } as const;
+ 
+ export const ReadAloudSettings = Schema.Struct({
+@@ -31,9 +37,10 @@ export const ReadAloudSettings = Schema.Struct({
+     "xai",
+     "openrouter",
+     "elevenlabs",
++    "google",
+   ]).pipe(
+     Schema.decodeTo(
+-      Schema.Literals(["off", "system", "local", "xai", "openrouter", "elevenlabs"]),
++      Schema.Literals(["off", "system", "local", "xai", "openrouter", "elevenlabs", "google"]),
+       SchemaTransformation.transform({
+         decode: (value) => (value === "chatgpt" || value === "openai" ? ("off" as const) : value),
+         encode: (value) => value,
+diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
+index a2737463..745e1d2e 100644
+--- a/packages/contracts/src/settings.ts
++++ b/packages/contracts/src/settings.ts
+@@ -1460,6 +1460,7 @@ export const CloudSpeechCredentials = Schema.Struct({
+   xai: CloudSpeechCredential,
+   openrouter: CloudSpeechCredential,
+   elevenlabs: CloudSpeechCredential,
++  google: CloudSpeechCredential,
+ });
+ 
+ export const CodexMcpToolApproval = Schema.Struct({
+@@ -1515,7 +1516,7 @@ export const ServerSettings = Schema.Struct({
+   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
+     Schema.withDecodingDefault(
+-      Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "" }),
++      Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "", google: "" }),
+     ),
+   ),
+   speechModelId: Schema.String.pipe(
+@@ -2334,6 +2335,7 @@ export const ServerSettingsPatch = Schema.Struct({
+       xai: Schema.optionalKey(SettingsSecretValue),
+       openrouter: Schema.optionalKey(SettingsSecretValue),
+       elevenlabs: Schema.optionalKey(SettingsSecretValue),
++      google: Schema.optionalKey(SettingsSecretValue),
+     }),
+   ),
+   speechModelId: Schema.optionalKey(Schema.String),
+diff --git a/packages/contracts/src/speech.ts b/packages/contracts/src/speech.ts
+index 7a5dfc36..501fe4d8 100644
+--- a/packages/contracts/src/speech.ts
++++ b/packages/contracts/src/speech.ts
+@@ -9,19 +9,34 @@ export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
+   Schema.isPattern(/^(?![a-z][a-z\d+.-]*:\/\/)[!-~]+$/i),
+ );
+ 
+-export const CloudSpeechProvider = Schema.Literals(["openai", "xai", "openrouter", "elevenlabs"]);
++export const CloudSpeechTranscriptionProvider = Schema.Literals([
++  "openai",
++  "xai",
++  "openrouter",
++  "elevenlabs",
++]);
++export type CloudSpeechTranscriptionProvider = typeof CloudSpeechTranscriptionProvider.Type;
++export const CloudSpeechProvider = Schema.Literals([
++  "openai",
++  "xai",
++  "openrouter",
++  "elevenlabs",
++  "google",
++]);
+ export type CloudSpeechProvider = typeof CloudSpeechProvider.Type;
+ export const CLOUD_SPEECH_LABELS = {
+   openai: "OpenAI",
+   xai: "Grok Voice Transcribe",
+   openrouter: "OpenRouter",
+   elevenlabs: "ElevenLabs",
++  google: "Google Gemini",
+ } as const;
+ export const CLOUD_SPEECH_PROVIDER_NAMES = {
+   openai: "OpenAI",
+   xai: "xAI",
+   openrouter: "OpenRouter",
+   elevenlabs: "ElevenLabs",
++  google: "Google",
+ } as const;
+ /** Servers that predate OpenRouter report only the first two providers. */
+ export const CloudSpeechKeys = Schema.Struct({
+@@ -29,6 +44,7 @@ export const CloudSpeechKeys = Schema.Struct({
+   xai: Schema.Boolean,
+   openrouter: Schema.optionalKey(Schema.Boolean),
+   elevenlabs: Schema.optionalKey(Schema.Boolean),
++  google: Schema.optionalKey(Schema.Boolean),
+ });
+ export type CloudSpeechKeys = typeof CloudSpeechKeys.Type;
+ 

@@ -42,10 +42,10 @@
       "id": "1448-form-free-text-mic",
       "bug": 1448,
       "file": "patches/own/1448-form-free-text-mic.patch",
-      "title": "Question form mic button",
-      "summary": "Shows the mic button and recording bar inside free-text question form boxes on mobile.",
-      "check": "A T3 question form with a free-text answer shows the composer mic button inside the answer box, and the recording bar takes its place inside the box during dictation. A dictated answer lands in the field with the dictionary word and cleanup of the composer. The one feature in this list: Morgan allowed it on 2026-11-16 in Shell issue 1448.",
-      "dropWhen": "The upstream QuestionAttachments of the tag already calls useVoiceInputController for the free-text answer."
+      "title": "Question form mic button and raw audio",
+      "summary": "Shows the mic button and recording bar inside free-text question form boxes on mobile and enables raw audio attachments in question forms on web and mobile.",
+      "check": "Run vp test run src/features/threads/QuestionAttachments.voice.test.tsx src/features/threads/PendingUserInputCard.voice.test.tsx in apps/mobile and vp test run src/components/chat/ComposerPrimaryActions.rawAudio.browser.test.tsx in apps/web. A T3 question form with a free-text answer shows the composer mic button inside the answer box on mobile; when Raw Audio is enabled and the selected model sets supportsAudioInput, recording on web or mobile attaches the WAV clip to that question's draft (sent to the agent as a file path reference, matching question attachments) and web blocks Submit, Next, Previous, and option auto-advance while a raw-audio recording is active. Morgan allowed the original mobile form mic feature on 2026-11-16 in Shell issue 1448 and extended it to raw audio on 2026-12-18.",
+      "dropWhen": "Upstream QuestionAttachments on mobile already calls useVoiceInputController with attachVoiceRecording for raw audio AND upstream web ChatComposer already enables question-form raw audio attachments while blocking submission and question navigation during an active raw-audio recording."
     },
     {
       "id": "1456-notice-hold",
@@ -199,6 +199,15 @@
       "summary": "Hides IO-only severe host overload warnings on linked remote hosts that have zero active T3 threads.",
       "check": "Run vp test run packages/client-runtime/src/hostPressureDismissals.test.ts packages/client-runtime/src/state/threadShell.test.ts and apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx: linked remote hosts with zero active T3 threads hide IO-only severe warnings, show them when one or more T3 threads are active (including awaited background commands), keep memory, CPU, and disk severe warnings visible at zero threads, and leave local primary host warnings unchanged. Tracked in t3code-patches issue 87.",
       "dropWhen": "Upstream shownHostPressureKinds and host pressure warning views suppress IO-only severe warnings on linked remote hosts with zero active T3 threads."
+    },
+    {
+      "id": "104-google-gemini-tts",
+      "bug": 104,
+      "file": "patches/own/104-google-gemini-tts.patch",
+      "title": "Google Gemini TTS read-aloud provider",
+      "summary": "Adds direct Google Gemini 3.8 Flash and Flash-Lite TTS as a hosted Read Aloud provider on server, desktop/web, and mobile.",
+      "check": "Run vp test run src/speech/synthesis.test.ts src/speech/CloudSpeech.test.ts src/speech/synthesisStreams.test.ts src/speech/http.test.ts src/serverSettings.test.ts in apps/server and vp test run src/features/settings/ReadAloudSection.test.tsx in apps/mobile. Settings > Voice > Read aloud lists Google Gemini TTS (with gemini-3.8-flash-tts recommended, gemini-3.8-flash-lite-tts, and 30 official voices), stores its API key encrypted in cloudSpeechCredentials.google, sends x-goog-api-key to generativelanguage.googleapis.com, decodes WAV/L16 PCM/MP3 responses with word-timing PCM chunks, maps 400 API_KEY_INVALID to rejected-key, and keeps Google out of cloud STT dictation pickers. Morgan authorized this feature exception on 2026-12-18.",
+      "dropWhen": "Upstream T3 Code ships native Google Gemini TTS in CloudSpeechSynthesisProvider and Read Aloud settings (switch Read Aloud off google before dropping on unpatched clients so decoding readAloud.provider does not fail)."
     }
   ]
 }

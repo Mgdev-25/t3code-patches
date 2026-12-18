@@ -1,5 +1,5 @@
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
-index 34a07eafd7..2e08bd3e6a 100644
+index 34a07eaf..2e08bd3e 100644
 --- a/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 @@ -42,6 +42,8 @@ import {
@@ -60,7 +60,7 @@ index 34a07eafd7..2e08bd3e6a 100644
          </View>
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx
 new file mode 100644
-index 0000000000..1c266848b9
+index 00000000..1c266848
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx
 @@ -0,0 +1,212 @@
@@ -277,7 +277,7 @@ index 0000000000..1c266848b9
 +  harness.voice = { isBusy: false, ownerKey: null };
 +});
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.tsx b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-index 7a20bdcd23..edd15930d8 100644
+index 7a20bdcd..5587f2b5 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.tsx
 @@ -12,7 +12,7 @@ import {
@@ -289,17 +289,21 @@ index 7a20bdcd23..edd15930d8 100644
  import { useEffect, useEffectEvent, useRef, useState } from "react";
  import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
  import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
-@@ -34,12 +34,21 @@ import {
+@@ -34,12 +34,25 @@ import {
    pickQuestionAttachments,
    startQuestionImagePreparation,
  } from "../../state/question-attachment-preparation";
 +import type { ComposerEditorSelection } from "../../components/ComposerEditor";
++import { findSelectedModel } from "../../lib/modelOptions";
 +import {
 +  ComposerDictationButton,
 +  ComposerDictationError,
 +  VoiceWaveform,
 +} from "../voice-input/ComposerDictationControl";
++import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
++import { attachVoiceRecording } from "../voice-input/rawAudio";
 +import { useVoiceInputController } from "../voice-input/useVoiceInputController";
++import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
 +import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
  
  export function QuestionAttachments(props: {
@@ -311,7 +315,52 @@ index 7a20bdcd23..edd15930d8 100644
    value: string;
    onChangeText: (value: string) => void;
    onInputFocusChange?: ((focused: boolean) => void) | undefined;
-@@ -72,16 +81,75 @@ export function QuestionAttachments(props: {
+@@ -52,6 +65,44 @@ export function QuestionAttachments(props: {
+   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
+   const configs = useServerConfigs();
+   const drafts = useAtomValue(composerDraftsAtom);
++  const rawAudioEnabled = useAtomValue(rawAudioChoiceAtom);
++  const serverConfig = selectedThread ? configs.get(selectedThread.environmentId) : undefined;
++  const capabilities = serverConfig?.environment.capabilities;
++  const maxAudioBytes = capabilities?.fileAttachments?.maxUploadBytes;
++  const modelSelection = selectedThread?.modelSelection;
++  const selectedProviderStatus = modelSelection
++    ? serverConfig?.providers.find((provider) => provider.instanceId === modelSelection.instanceId)
++    : undefined;
++  const selectedModel = modelSelection
++    ? findSelectedModel(selectedProviderStatus, modelSelection.model)
++    : undefined;
++  const ownerKey =
++    selectedThread && props.question.allowCustomAnswer !== false
++      ? questionAttachmentDraftKey(
++          selectedThread.environmentId,
++          selectedThread.id,
++          props.requestId,
++          props.question.id,
++        )
++      : null;
++  const acceptsAudio =
++    hasEnvironmentVoiceCapture &&
++    maxAudioBytes !== undefined &&
++    selectedModel?.supportsAudioInput === true;
++  const rawAudio = acceptsAudio && rawAudioEnabled === true;
++  const countOtherQuestionAttachments = (targetKey: string) => {
++    if (!selectedThread) return 0;
++    const current = appAtomRegistry.get(composerDraftsAtom);
++    return props.questions.reduce((count, question) => {
++      const target = questionAttachmentDraftKey(
++        selectedThread.environmentId,
++        selectedThread.id,
++        props.requestId,
++        question.id,
++      );
++      return target === targetKey ? count : count + (current[target]?.attachments.length ?? 0);
++    }, 0);
++  };
+   const focusedRef = useRef(false);
+   const onInputFocusChange = props.onInputFocusChange;
+   // The caller keys this component by request and question, so unmounting ends any open
+@@ -72,32 +123,86 @@ export function QuestionAttachments(props: {
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases keyboard ownership on unmount, since an unmounted native input never emits blur
    useEffect(() => () => releaseFocus(), []);
    // A controlled value makes Fabric rebuild the native text on every keystroke, which discards
@@ -327,18 +376,22 @@ index 7a20bdcd23..edd15930d8 100644
 +    start: props.value.length,
 +    end: props.value.length,
 +  }));
-+  // The same mic, voice route, dictionary and cleanup as the thread composer.
++  // The same mic, voice route, dictionary, raw audio, and cleanup as the thread composer.
 +  const voice = useVoiceInputController({
-+    ownerKey:
-+      selectedThread && props.question.allowCustomAnswer !== false
-+        ? questionAttachmentDraftKey(
-+            selectedThread.environmentId,
-+            selectedThread.id,
-+            props.requestId,
-+            props.question.id,
-+          )
-+        : null,
++    ownerKey,
 +    label: props.question.header,
++    recordingHandler:
++      ownerKey !== null && selectedThread && rawAudio && maxAudioBytes !== undefined
++        ? (uri, { signal }) =>
++            attachVoiceRecording({
++              draftKey: ownerKey,
++              uri,
++              signal,
++              maxBytes: maxAudioBytes,
++              readExistingCount: () =>
++                pickerScope.current.active ? countOtherQuestionAttachments(ownerKey) : null,
++            })
++        : null,
 +    selection,
 +    // An unmounted answer field takes no transcript.
 +    readDraftMessage: () => (pickerScope.current.active ? nativeText.current : null),
@@ -357,7 +410,7 @@ index 7a20bdcd23..edd15930d8 100644
 +    disabled: props.disabled,
 +    hidden: props.hidden,
 +  });
-+  const voicePresentation = resolveVoiceComposerPresentation(voice.state, m);
++  const voicePresentation = resolveVoiceComposerPresentation(voice.state, m, voice.rawAudio);
 +  const showsDictation = voice.isBusy;
 +  // Blur any focused answer before hiding this input or changing sibling mic rows so Android
 +  // does not move focus to an earlier question and scroll the form back to the top.
@@ -390,7 +443,32 @@ index 7a20bdcd23..edd15930d8 100644
    }, [props.value]);
    const append = (
      key: string,
-@@ -196,29 +264,54 @@ export function QuestionAttachments(props: {
+     attachments: Parameters<typeof appendComposerDraftAttachments>[1],
+   ) => {
+     if (!selectedThread) return 0;
+-    const current = appAtomRegistry.get(composerDraftsAtom);
+-    const otherCount = props.questions.reduce((count, question) => {
+-      const target = questionAttachmentDraftKey(
+-        selectedThread.environmentId,
+-        selectedThread.id,
+-        props.requestId,
+-        question.id,
+-      );
+-      return target === key ? count : count + (current[target]?.attachments.length ?? 0);
+-    }, 0);
++    const otherCount = countOtherQuestionAttachments(key);
+     return appendComposerDraftAttachments(key, attachments, {
+       maxAttachments: Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - otherCount),
+     });
+@@ -134,7 +239,6 @@ export function QuestionAttachments(props: {
+   });
+   if (!selectedThread || props.question.allowCustomAnswer === false) return null;
+   const { environmentId, id: threadId } = selectedThread;
+-  const capabilities = configs.get(environmentId)?.environment.capabilities;
+   const canAttach = capabilities !== undefined;
+   const key = questionAttachmentDraftKey(
+     environmentId,
+@@ -196,29 +300,55 @@ export function QuestionAttachments(props: {
        />
        <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
        <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
@@ -453,6 +531,7 @@ index 7a20bdcd23..edd15930d8 100644
 +          <ComposerDictationButton
 +            state={voice.state}
 +            statusLabel={voicePresentation.statusLabel}
++            rawAudio={rawAudio}
 +            isAvailable={voice.isAvailable}
 +            disabled={props.disabled}
 +            onStart={startDictation}
@@ -470,10 +549,10 @@ index 7a20bdcd23..edd15930d8 100644
  }
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 new file mode 100644
-index 0000000000..d0059fc76e
+index 00000000..a0baabf8
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,477 @@
 +import type { UserInputQuestion } from "@t3tools/contracts";
 +import type { ReactNode } from "react";
 +import { act, forwardRef } from "react";
@@ -483,6 +562,9 @@ index 0000000000..d0059fc76e
 +type VoiceInput = {
 +  readonly ownerKey: string | null;
 +  readonly hidden?: boolean;
++  readonly recordingHandler?:
++    | ((uri: string, options: { readonly signal: AbortSignal }) => Promise<unknown>)
++    | null;
 +  readonly readDraftMessage: () => string | null;
 +  readonly selection: { start: number; end: number };
 +  readonly onChangeDraftMessage: (text: string) => void;
@@ -491,6 +573,28 @@ index 0000000000..d0059fc76e
 +const harness = vi.hoisted(() => ({
 +  voice: null as VoiceInput | null,
 +  phase: "idle" as "idle" | "recording",
++  rawAudioEnabled: false as boolean | undefined,
++  rawAudioActive: false,
++  buttonRawAudio: undefined as boolean | undefined,
++  presentationRawAudio: undefined as boolean | undefined,
++  hasEnvironmentVoiceCapture: true,
++  selectedThread: {
++    environmentId: "env-1",
++    id: "thread-1",
++    modelSelection: { instanceId: "antigravity", model: "gemini-4-neon" },
++  } as {
++    readonly environmentId: string;
++    readonly id: string;
++    readonly modelSelection?: { readonly instanceId: string; readonly model: string };
++  } | null,
++  serverConfigs: new Map<string, unknown>(),
++  drafts: {} as Record<string, { readonly attachments: ReadonlyArray<unknown> }>,
++  attachCalls: [] as Array<{
++    readonly draftKey: string;
++    readonly uri: string;
++    readonly maxBytes: number;
++    readonly existingCount: number | null;
++  }>,
 +  started: 0,
 +  stopped: 0,
 +  cancelled: 0,
@@ -545,7 +649,10 @@ index 0000000000..d0059fc76e
 +vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
 +vi.mock("../../lib/useNativePaste", () => ({ useNativePaste: () => () => {} }));
 +vi.mock("../../lib/composerImages", () => ({}));
-+vi.mock("@effect/atom-react", () => ({ useAtomValue: () => ({}) }));
++vi.mock("@effect/atom-react", () => ({
++  useAtomValue: (atom: unknown) =>
++    atom === "rawAudioChoiceAtom" ? harness.rawAudioEnabled : harness.drafts,
++}));
 +vi.mock("./ComposerAttachmentButton", () => ({ ComposerAttachmentButton: () => null }));
 +vi.mock("../../components/ComposerAttachmentStrip", () => ({
 +  ComposerAttachmentStrip: () => null,
@@ -554,14 +661,47 @@ index 0000000000..d0059fc76e
 +vi.mock("../../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
 +vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 +vi.mock("../../state/use-thread-selection", () => ({
-+  useThreadSelection: () => ({ selectedThread: { environmentId: "env-1", id: "thread-1" } }),
++  useThreadSelection: () => ({ selectedThread: harness.selectedThread }),
 +}));
-+vi.mock("../../state/entities", () => ({ useServerConfigs: () => new Map() }));
-+vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { get: () => ({}) } }));
++vi.mock("../../state/entities", () => ({ useServerConfigs: () => harness.serverConfigs }));
++vi.mock("../../state/atom-registry", () => ({
++  appAtomRegistry: {
++    get: (atom: unknown) => (atom === "composerDraftsAtom" ? harness.drafts : {}),
++  },
++}));
 +vi.mock("../../state/use-composer-drafts", () => ({
-+  composerDraftsAtom: {},
++  composerDraftsAtom: "composerDraftsAtom",
 +  appendComposerDraftAttachments: () => 0,
 +  removeComposerDraftAttachment: () => {},
++}));
++vi.mock("../voice-input/VoiceInputProvider", () => ({
++  rawAudioChoiceAtom: "rawAudioChoiceAtom",
++}));
++vi.mock("../voice-input/voiceDestination", () => ({
++  get hasEnvironmentVoiceCapture() {
++    return harness.hasEnvironmentVoiceCapture;
++  },
++}));
++vi.mock("../voice-input/rawAudio", () => ({
++  attachVoiceRecording: async (input: {
++    readonly draftKey: string;
++    readonly uri: string;
++    readonly maxBytes: number;
++    readonly readExistingCount: () => number | null;
++  }) => {
++    harness.attachCalls.push({
++      draftKey: input.draftKey,
++      uri: input.uri,
++      maxBytes: input.maxBytes,
++      existingCount: input.readExistingCount(),
++    });
++  },
++}));
++vi.mock("../../lib/modelOptions", () => ({
++  findSelectedModel: (
++    provider: { readonly models?: ReadonlyArray<{ readonly slug: string; readonly supportsAudioInput?: boolean }> } | undefined,
++    model: string,
++  ) => provider?.models?.find((entry) => entry.slug === model),
 +}));
 +vi.mock("../../state/question-attachments", () => ({
 +  questionAttachmentDraftKey: (...parts: string[]) => parts.join(":"),
@@ -574,8 +714,13 @@ index 0000000000..d0059fc76e
 +  }),
 +}));
 +vi.mock("../voice-input/voiceInputPresentation", () => ({
-+  resolveVoiceComposerPresentation: (state: { readonly phase: string }) =>
-+    state.phase === "recording"
++  resolveVoiceComposerPresentation: (
++    state: { readonly phase: string },
++    _messages?: unknown,
++    rawAudio?: boolean,
++  ) => {
++    harness.presentationRawAudio = rawAudio;
++    return state.phase === "recording"
 +      ? {
 +          leadingAction: "cancel",
 +          trailingAction: "confirm",
@@ -584,23 +729,28 @@ index 0000000000..d0059fc76e
 +          statusLabel: "Recording 0:02",
 +          confirmationEnabled: true,
 +        }
-+      : { statusKind: "idle" },
++      : { statusKind: "idle" };
++  },
 +}));
 +vi.mock("../voice-input/ComposerDictationControl", () => ({
 +  VoiceWaveform: () => <span>Waveform</span>,
 +  ComposerDictationButton: (props: {
 +    state: { phase: string };
++    rawAudio?: boolean;
 +    onStart: () => void;
 +    onCancel: () => void;
 +    onStop: () => void;
-+  }) => props.state.phase === "recording" ? (
-+    <>
-+      <button type="button" onClick={props.onCancel}>Cancel dictation</button>
-+      <button type="button" onClick={props.onStop}>Finish dictation</button>
-+    </>
-+  ) : (
-+    <button type="button" onClick={props.onStart}>Start voice input</button>
-+  ),
++  }) => {
++    harness.buttonRawAudio = props.rawAudio;
++    return props.state.phase === "recording" ? (
++      <>
++        <button type="button" onClick={props.onCancel}>Cancel dictation</button>
++        <button type="button" onClick={props.onStop}>Finish dictation</button>
++      </>
++    ) : (
++      <button type="button" onClick={props.onStart}>Start voice input</button>
++    );
++  },
 +  ComposerDictationError: () => null,
 +}));
 +vi.mock("../voice-input/useVoiceInputController", () => ({
@@ -609,6 +759,7 @@ index 0000000000..d0059fc76e
 +    return {
 +      isAvailable: true,
 +      isBusy: harness.phase === "recording",
++      rawAudio: harness.rawAudioActive,
 +      state:
 +        harness.phase === "recording"
 +          ? { phase: "recording", error: null, errorAction: null }
@@ -634,7 +785,10 @@ index 0000000000..d0059fc76e
 +
 +import { QuestionAttachments } from "./QuestionAttachments";
 +
-+function setup(options?: { readonly hidden?: boolean }) {
++function setup(options?: {
++  readonly hidden?: boolean;
++  readonly questions?: ReadonlyArray<UserInputQuestion>;
++}) {
 +  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 +  harness.voice = null;
 +  harness.started = 0;
@@ -642,6 +796,9 @@ index 0000000000..d0059fc76e
 +  harness.cancelled = 0;
 +  harness.keyboardDismissed = 0;
 +  harness.events = [];
++  harness.buttonRawAudio = undefined;
++  harness.presentationRawAudio = undefined;
++  harness.attachCalls = [];
 +  const question = {
 +    id: "question-1",
 +    header: "Answer",
@@ -649,6 +806,7 @@ index 0000000000..d0059fc76e
 +    options: [],
 +    multiSelect: false,
 +  } as UserInputQuestion;
++  const questions = options?.questions ?? [question];
 +  const changes: string[] = [];
 +  const focus: boolean[] = [];
 +  const container = document.body.appendChild(document.createElement("div"));
@@ -658,7 +816,7 @@ index 0000000000..d0059fc76e
 +      <QuestionAttachments
 +        requestId="request-1"
 +        question={question}
-+        questions={[question]}
++        questions={questions}
 +        disabled={false}
 +        hidden={options?.hidden}
 +        value=""
@@ -780,8 +938,100 @@ index 0000000000..d0059fc76e
 +
 +  screen.unmount();
 +});
++
++it("wires raw audio recordingHandler for audio-capable models and counts sibling attachments", async () => {
++  const sibling = {
++    id: "question-2",
++    header: "Details",
++    question: "More details",
++    options: [],
++    multiSelect: false,
++  } as UserInputQuestion;
++  harness.rawAudioEnabled = true;
++  harness.rawAudioActive = true;
++  harness.hasEnvironmentVoiceCapture = true;
++  harness.serverConfigs = new Map([
++    [
++      "env-1",
++      {
++        environment: { capabilities: { fileAttachments: { maxUploadBytes: 5_000_000 } } },
++        providers: [
++          {
++            instanceId: "antigravity",
++            models: [{ slug: "gemini-4-neon", supportsAudioInput: true }],
++          },
++        ],
++      },
++    ],
++  ]);
++  harness.drafts = {
++    "env-1:thread-1:request-1:question-1": { attachments: [{ id: "self" }] },
++    "env-1:thread-1:request-1:question-2": { attachments: [{ id: "sib-1" }, { id: "sib-2" }] },
++  };
++  const screen = setup({
++    questions: [
++      {
++        id: "question-1",
++        header: "Answer",
++        question: "Type your answer",
++        options: [],
++        multiSelect: false,
++      } as UserInputQuestion,
++      sibling,
++    ],
++  });
++  try {
++    expect(harness.buttonRawAudio).toBe(true);
++    expect(harness.presentationRawAudio).toBe(true);
++    const handler = screen.voice().recordingHandler;
++    expect(handler).toBeTypeOf("function");
++    await handler!("file:///tmp/rec.m4a", { signal: new AbortController().signal });
++    expect(harness.attachCalls).toEqual([
++      {
++        draftKey: "env-1:thread-1:request-1:question-1",
++        uri: "file:///tmp/rec.m4a",
++        maxBytes: 5_000_000,
++        existingCount: 2,
++      },
++    ]);
++
++    screen.unmount();
++    await handler!("file:///tmp/late.m4a", { signal: new AbortController().signal });
++    expect(harness.attachCalls[1]?.existingCount).toBeNull();
++  } finally {
++    harness.rawAudioEnabled = false;
++    harness.rawAudioActive = false;
++    harness.serverConfigs = new Map();
++    harness.drafts = {};
++  }
++});
++
++it("omits raw audio recordingHandler when disabled or model lacks audio support", () => {
++  harness.serverConfigs = new Map([
++    [
++      "env-1",
++      {
++        environment: { capabilities: { fileAttachments: { maxUploadBytes: 5_000_000 } } },
++        providers: [
++          {
++            instanceId: "antigravity",
++            models: [{ slug: "gemini-4-neon", supportsAudioInput: false }],
++          },
++        ],
++      },
++    ],
++  ]);
++  harness.rawAudioEnabled = true;
++  const unsupported = setup();
++  expect(unsupported.voice().recordingHandler).toBeNull();
++  expect(harness.buttonRawAudio).toBe(false);
++  unsupported.unmount();
++
++  harness.serverConfigs = new Map();
++  harness.rawAudioEnabled = false;
++});
 diff --git a/apps/mobile/vite.config.ts b/apps/mobile/vite.config.ts
-index 427f0fdfb7..faaf9b4aaf 100644
+index 427f0fdf..faaf9b4a 100644
 --- a/apps/mobile/vite.config.ts
 +++ b/apps/mobile/vite.config.ts
 @@ -41,6 +41,8 @@ const reactTests = [
@@ -793,3 +1043,322 @@ index 427f0fdfb7..faaf9b4aaf 100644
    "src/features/threads/NewTaskDraftRouteScreen.test.tsx",
    "src/native/NativeHeaderToolbar.test.tsx",
    "src/components/ComposerEditor.ios.test.tsx",
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index 2c9f110b..0505806b 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -2324,7 +2324,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+         })
+       : undefined;
+   const acceptsAudio =
+-    !activePendingProgress &&
++    (pendingUserInputs.length === 0 ||
++      (questionAttachmentTarget !== null && questionTakesSnapShots)) &&
+     fileStagingLimit !== null &&
+     multipleModelSelections === null &&
+     selectedProviderStatus !== null &&
+@@ -2381,6 +2382,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     },
+   });
+   const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
++  const rawAudioQuestionActive = Boolean(
++    activePendingProgress && speechInput.rawAudio && voiceInputActive,
++  );
+   // Another question in the same card may still be recording or transcribing while on the last question.
+   const otherQuestionVoiceActive =
+     speechInput.busyElsewhere &&
+@@ -2400,9 +2404,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+           activePendingProgress.canAdvance &&
+           !attachmentBlockReason &&
+           !(questionPreparations[attachmentTargetKey] ?? 0) &&
+-          !(activePendingProgress.isLastQuestion && otherQuestionVoiceActive),
++          !(activePendingProgress.isLastQuestion && otherQuestionVoiceActive) &&
++          !rawAudioQuestionActive,
+         isResponding: activePendingIsResponding,
+-        isComplete: Boolean(activePendingResolvedAnswers),
++        isComplete: Boolean(activePendingResolvedAnswers) && !rawAudioQuestionActive,
++        blockNavigation: rawAudioQuestionActive,
+       }
+     : null;
+   const citationVoiceDraft = createComposerCitationVoiceDraft({
+@@ -2444,7 +2450,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+   // The pending Submit button follows the answer's own blockers, matching submitComposer.
+   const primaryActionSendDisabledReason =
+     (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
+-    (speechInput.preparing ? gt`Preparing voice input` : null);
++    (speechInput.preparing
++      ? gt`Preparing voice input`
++      : rawAudioQuestionActive
++        ? gt`Stop recording to attach audio`
++        : null);
+   const primaryActionEnvironmentUnavailable =
+     environmentUnavailable !== null ||
+     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+@@ -2863,6 +2873,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       readonly ctrlEnter?: boolean;
+     },
+   ) => {
++    if (rawAudioQuestionActive) {
++      event?.preventDefault();
++      return false;
++    }
+     if (voiceInputActive && !options?.afterDictation) {
+       event?.preventDefault();
+       const queuedOwnerKey = attachmentTargetKey;
+@@ -3025,7 +3039,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       submitComposerStable(undefined, mode, intent, options);
+   }, [submitComposerStable]);
+   useDictationSubmissionShortcut({
+-    enabled: voiceInputActive && !speechInput.preparing,
++    enabled: voiceInputActive && !speechInput.preparing && !rawAudioQuestionActive,
+     onKeyDown: (event) => {
+       const intent = composerSubmissionIntentForKey({
+         event,
+@@ -4891,7 +4905,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+                     pendingUserInputs={pendingUserInputs}
+                     cwd={gitCwd ?? undefined}
+                     threadRef={routeThreadRef}
+-                    disabled={!canOperateThread}
++                    disabled={!canOperateThread || rawAudioQuestionActive}
+                     respondingRequestIds={
+                       activePendingIsResponding && activePendingUserInput
+                         ? [...respondingRequestIds, activePendingUserInput.requestId]
+@@ -5227,7 +5241,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+                       isPreparingWorktree={false}
+                       hasSendableContent={false}
+                       preserveComposerFocusOnPointerDown
+-                      onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
++                      onPreviousPendingQuestion={() => {
++                        if (!rawAudioQuestionActive) onPreviousActivePendingUserInputQuestion();
++                      }}
+                       onInterrupt={handleInterruptPrimaryActionStable}
+                     />
+                   </div>
+@@ -5310,7 +5326,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+                     canSteer={canSteer}
+                     alternateShortcutLabel={alternateSendShortcutLabel}
+                     stopShortcutLabel={stopShortcutLabel}
+-                    voiceInputActive={voiceInputActive}
++                    voiceInputActive={voiceInputActive && !rawAudioQuestionActive}
+                     isSendBusy={isSendBusy}
+                     isSendHeld={composerSendHeld}
+                     sendDisabledReason={primaryActionSendDisabledReason}
+@@ -5322,7 +5338,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+                     isEditingQueuedMessage={isEditingQueuedMessage}
+                     onSubmitMessage={handleSubmitMessageStable}
+                     onResume={onResume}
+-                    onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
++                    onPreviousPendingQuestion={() => {
++                      if (!rawAudioQuestionActive) onPreviousActivePendingUserInputQuestion();
++                    }}
+                     onInterrupt={handleInterruptPrimaryActionStable}
+                     stopRef={footerStopRef}
+                     compactBeforeSendTokens={props.resumeCompactionTokens}
+diff --git a/apps/web/src/components/chat/ComposerFooterControls.tsx b/apps/web/src/components/chat/ComposerFooterControls.tsx
+index 643216ee..77853bcb 100644
+--- a/apps/web/src/components/chat/ComposerFooterControls.tsx
++++ b/apps/web/src/components/chat/ComposerFooterControls.tsx
+@@ -204,6 +204,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
+     canAdvance: boolean;
+     isResponding: boolean;
+     isComplete: boolean;
++    blockNavigation?: boolean;
+   } | null;
+   isRunning: boolean;
+   canInterrupt: boolean;
+diff --git a/apps/web/src/components/chat/ComposerPrimaryActions.rawAudio.browser.test.tsx b/apps/web/src/components/chat/ComposerPrimaryActions.rawAudio.browser.test.tsx
+new file mode 100644
+index 00000000..3f09bcad
+--- /dev/null
++++ b/apps/web/src/components/chat/ComposerPrimaryActions.rawAudio.browser.test.tsx
+@@ -0,0 +1,160 @@
++import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
++import { expect, it, vi } from "vite-plus/test";
++import { userEvent } from "vite-plus/test/browser";
++
++import "~/index.css";
++
++import { render } from "../../../test/render";
++import type { PendingUserInput } from "../../session-logic";
++import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
++import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
++
++const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
++
++const prompt: PendingUserInput = {
++  requestId: RuntimeRequestId.make("raw-audio-question"),
++  createdAt: "2026-12-18T00:00:00.000Z",
++  dismissible: false,
++  responseCapability: "live",
++  questions: [
++    {
++      id: "q1",
++      header: "Choice",
++      question: "Pick one",
++      options: [{ label: "Option A", description: "First option" }],
++      multiSelect: false,
++    },
++    {
++      id: "q2",
++      header: "Follow-up",
++      question: "Anything else?",
++      options: [],
++      multiSelect: false,
++    },
++  ],
++};
++
++it.each([false, true])(
++  "disables Previous and Submit/Next during raw audio recording (compact=%s)",
++  async (compact) => {
++    const onPrevious = vi.fn();
++    await using screen = await render(
++      <ComposerPrimaryActions
++        compact={compact}
++        canOperateThread
++        pendingAction={{
++          questionIndex: 1,
++          isLastQuestion: true,
++          canAdvance: false,
++          isResponding: false,
++          isComplete: false,
++          blockNavigation: true,
++        }}
++        isRunning={false}
++        canInterrupt={false}
++        voiceInputActive={false}
++        isSendBusy={false}
++        sendDisabledReason="Stop recording to attach audio"
++        isEnvironmentUnavailable={false}
++        isPreparingWorktree={false}
++        hasSendableContent={false}
++        onPreviousPendingQuestion={onPrevious}
++        onInterrupt={vi.fn()}
++      />,
++    );
++
++    const prevButton = compact
++      ? screen.getByRole("button", { name: "Previous question" })
++      : screen.getByRole("button", { name: "Previous" });
++    const submitButton = screen.getByRole("button", { name: /Submit/ });
++
++    await expect.element(prevButton).toBeDisabled();
++    await expect.element(submitButton).toBeDisabled();
++    expect(onPrevious).not.toHaveBeenCalled();
++
++    // Even if a prior answer already made the form complete, sendDisabledReason still blocks Submit.
++    await screen.rerender(
++      <ComposerPrimaryActions
++        compact={compact}
++        canOperateThread
++        pendingAction={{
++          questionIndex: 1,
++          isLastQuestion: true,
++          canAdvance: true,
++          isResponding: false,
++          isComplete: true,
++          blockNavigation: true,
++        }}
++        isRunning={false}
++        canInterrupt={false}
++        voiceInputActive={false}
++        isSendBusy={false}
++        sendDisabledReason="Stop recording to attach audio"
++        isEnvironmentUnavailable={false}
++        isPreparingWorktree={false}
++        hasSendableContent={false}
++        onPreviousPendingQuestion={onPrevious}
++        onInterrupt={vi.fn()}
++      />,
++    );
++    await expect.element(prevButton).toBeDisabled();
++    await expect.element(submitButton).toBeDisabled();
++
++    // Stopping raw audio re-enables both Previous and Submit.
++    await screen.rerender(
++      <ComposerPrimaryActions
++        compact={compact}
++        canOperateThread
++        pendingAction={{
++          questionIndex: 1,
++          isLastQuestion: true,
++          canAdvance: true,
++          isResponding: false,
++          isComplete: true,
++          blockNavigation: false,
++        }}
++        isRunning={false}
++        canInterrupt={false}
++        voiceInputActive={false}
++        isSendBusy={false}
++        sendDisabledReason={null}
++        isEnvironmentUnavailable={false}
++        isPreparingWorktree={false}
++        hasSendableContent={false}
++        onPreviousPendingQuestion={onPrevious}
++        onInterrupt={vi.fn()}
++      />,
++    );
++    await expect.element(prevButton).toBeEnabled();
++    await expect.element(submitButton).toBeEnabled();
++  },
++);
++
++it("blocks single-choice option clicks and digit shortcuts while raw audio disables the panel", async () => {
++  const onToggleOption = vi.fn(() => true);
++  const onAdvance = vi.fn();
++  await using screen = await render(
++    <>
++      <button type="button" aria-label="Outside" />
++      <ComposerPendingUserInputPanel
++        pendingUserInputs={[prompt]}
++        cwd={undefined}
++        threadRef={threadRef}
++        disabled
++        respondingRequestIds={[]}
++        answers={{}}
++        questionIndex={0}
++        onToggleOption={onToggleOption}
++        onAdvance={onAdvance}
++        onDismiss={vi.fn()}
++      />
++    </>,
++  );
++
++  const optionButton = screen.getByRole("button", { name: /Option A/ });
++  await expect.element(optionButton).toBeDisabled();
++  screen.getByLabelText("Outside").element().focus();
++  await userEvent.keyboard("1");
++  expect(onToggleOption).not.toHaveBeenCalled();
++  expect(onAdvance).not.toHaveBeenCalled();
++});
+diff --git a/apps/web/src/components/chat/ComposerPrimaryActions.tsx b/apps/web/src/components/chat/ComposerPrimaryActions.tsx
+index 04dca316..3fab6f17 100644
+--- a/apps/web/src/components/chat/ComposerPrimaryActions.tsx
++++ b/apps/web/src/components/chat/ComposerPrimaryActions.tsx
+@@ -39,6 +39,7 @@ interface PendingActionState {
+   canAdvance: boolean;
+   isResponding: boolean;
+   isComplete: boolean;
++  blockNavigation?: boolean;
+ }
+ 
+ interface ComposerPrimaryActionsProps {
+@@ -361,7 +362,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
+               variant="outline"
+               {...pointerFocusProps}
+               onClick={onPreviousPendingQuestion}
+-              disabled={pendingAction.isResponding}
++              disabled={pendingAction.isResponding || pendingAction.blockNavigation === true}
+               aria-label={gt`Previous question`}
+             >
+               <ChevronLeftIcon className="size-3.5" />
+@@ -372,7 +373,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
+               variant="outline"
+               {...pointerFocusProps}
+               onClick={onPreviousPendingQuestion}
+-              disabled={pendingAction.isResponding}
++              disabled={pendingAction.isResponding || pendingAction.blockNavigation === true}
+             >
+               {gt({ context: "button that goes to the previous question" })`Previous`}
+             </Button>
