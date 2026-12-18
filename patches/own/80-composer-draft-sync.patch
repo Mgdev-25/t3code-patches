@@ -1,66 +1,67 @@
 diff --git a/apps/mobile-nitro/src/App.tsx b/apps/mobile-nitro/src/App.tsx
-index 2f84257dfb..05b0860d0f 100644
+index 538c8f902b..6cdce9a479 100644
 --- a/apps/mobile-nitro/src/App.tsx
 +++ b/apps/mobile-nitro/src/App.tsx
-@@ -56,6 +56,7 @@ import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
- import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
- import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
- import { beginNewChat } from "./state/newChat.ts";
-+import { installComposerDraftSync } from "./state/composerDraftSync.ts";
- import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
- import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
+@@ -60,6 +60,7 @@ import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
  import { appAtomRegistry } from "./state/registry.ts";
-@@ -165,6 +166,7 @@ export function App() {
-   useEffect(() => {
-     installAppLinks();
-     void startThreadOutbox();
+ import { workspaceConnections } from "./state/threadList.ts";
+ import { onAppStateChange } from "./platform/deviceSignals.ts";
++import { installComposerDraftSync } from "./state/composerDraftSync.ts";
+ import { flushComposerDrafts } from "./state/composerDrafts.ts";
+ import { useAppearanceTypography } from "./ui/fonts.ts";
+ import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
+@@ -169,6 +170,7 @@ export function App() {
+       if (state === "active") void restoreUnsentNewChats();
+       else void flushComposerDrafts();
+     });
 +    const stopDraftSync = installComposerDraftSync();
      const stopShortcuts = installAppShortcuts();
      const stopIntents = installAppIntents();
      const stopShares = installIncomingShareRuntime();
-@@ -172,6 +174,7 @@ export function App() {
+@@ -176,6 +178,7 @@ export function App() {
      const stopAgentRowLayout = installAgentThreadRowLayout();
      return () => {
-       stopAgentRowLayout();
+       stopDraftFlush();
 +      stopDraftSync();
+       stopAgentRowLayout();
        stopShortcuts();
        stopIntents();
-       stopShares();
 diff --git a/apps/mobile-nitro/src/features/thread/Composer.tsx b/apps/mobile-nitro/src/features/thread/Composer.tsx
-index f00335b7a6..9a8a48fa0c 100644
+index b71be8b315..7152fbe7ca 100644
 --- a/apps/mobile-nitro/src/features/thread/Composer.tsx
 +++ b/apps/mobile-nitro/src/features/thread/Composer.tsx
-@@ -122,6 +122,7 @@ import {
+@@ -124,6 +124,7 @@ import {
    setFreshSessionPending,
    setKeepFullHistory,
+   setSentOverSuggestion,
++  composerDraftsAtom,
    useComposerDraftsReady,
-+  useComposerDraftText,
  } from "../../state/composerDrafts.ts";
  import { environmentPresentations } from "../../state/environments.ts";
- import { projectEnvironment } from "../../state/projects.ts";
-@@ -771,11 +772,16 @@ export const Composer = memo(function Composer(props: {
+@@ -783,13 +784,12 @@ export const Composer = memo(function Composer(props: {
+     latestReplaceDraft.current = replaceDraft;
+   });
  
-   // A composer that opened before the saved drafts were read takes its own once they are.
+-  // A composer that opened before the saved drafts were read takes its own once they are.
++  // Keep the open editor in sync when a saved or remote draft arrives.
    const draftsReady = useComposerDraftsReady();
-+  const syncedDraftText = useComposerDraftText(composerKey);
++  const draftText = useAtomValue(composerDraftsAtom, (drafts) => drafts[draftKey]?.text ?? "");
    useEffect(() => {
-     if (!draftsReady || draftRef.current !== "") return;
-     const saved = readComposerDraft(composerKey).text;
-     if (saved !== "") latestReplaceDraft.current(saved);
-   }, [draftsReady, composerKey]);
-+  useEffect(() => {
-+    if (!draftsReady || syncedDraftText === draftRef.current) return;
-+    latestReplaceDraft.current(syncedDraftText);
-+  }, [draftsReady, syncedDraftText]);
-   const environmentId = props.threadRef.environmentId;
-   const freshSession = useAtomValue(freshSessionAtom(composerKey));
-   const connected = useAtomValue(
+-    if (!draftsReady || draftRef.current !== "") return;
+-    const saved = readComposerDraft(draftKey).text;
+-    if (saved !== "") latestReplaceDraft.current(saved);
+-  }, [draftsReady, draftKey]);
++    if (draftsReady && draftText !== draftRef.current) latestReplaceDraft.current(draftText);
++  }, [draftsReady, draftText]);
+   // The native editor holds its own text, so it takes the other draft's when an edit opens or ends.
+   const shownDraftKey = useRef(draftKey);
+   useLayoutEffect(() => {
 diff --git a/apps/mobile-nitro/src/state/composerDraftSync.ts b/apps/mobile-nitro/src/state/composerDraftSync.ts
 new file mode 100644
-index 0000000000..c8bf271916
+index 0000000000..ffe0a29617
 --- /dev/null
 +++ b/apps/mobile-nitro/src/state/composerDraftSync.ts
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,167 @@
 +import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 +import {
 +  createComposerDraftSyncController,
@@ -78,6 +79,7 @@ index 0000000000..c8bf271916
 +
 +import { t3Platform } from "../platform/native.ts";
 +import {
++  QUEUED_EDIT_MARKER,
 +  clearComposerDraft,
 +  composerDraftsStateAtom,
 +  readComposerDraft,
@@ -95,7 +97,8 @@ index 0000000000..c8bf271916
 +  const environmentIds = new Set<EnvironmentId>();
 +  const pendingNewChatThreadId = appAtomRegistry.get(newChatDraftAtom)?.threadId;
 +  const state = appAtomRegistry.get(composerDraftsStateAtom);
-+  for (const key of Object.keys(state.drafts)) {
++  for (const [key, draft] of Object.entries(state.drafts)) {
++    if (draft.newChat || key.includes(QUEUED_EDIT_MARKER)) continue;
 +    const threadRef = parseScopedThreadKey(key);
 +    if (!threadRef) continue;
 +    if (pendingNewChatThreadId !== undefined && threadRef.threadId === pendingNewChatThreadId) {
@@ -113,6 +116,7 @@ index 0000000000..c8bf271916
 +  const pendingNewChatThreadId = appAtomRegistry.get(newChatDraftAtom)?.threadId;
 +  const state = appAtomRegistry.get(composerDraftsStateAtom);
 +  for (const [key, draft] of Object.entries(state.drafts)) {
++    if (draft.newChat || key.includes(QUEUED_EDIT_MARKER)) continue;
 +    const threadRef = parseScopedThreadKey(key);
 +    if (!threadRef || threadRef.environmentId !== environmentId) continue;
 +    if (pendingNewChatThreadId !== undefined && threadRef.threadId === pendingNewChatThreadId) {
@@ -226,35 +230,26 @@ index 0000000000..c8bf271916
 +  };
 +}
 diff --git a/apps/mobile-nitro/src/state/composerDrafts.ts b/apps/mobile-nitro/src/state/composerDrafts.ts
-index 744b79b57c..31da5c0b49 100644
+index bb02a14072..946ebfbc2c 100644
 --- a/apps/mobile-nitro/src/state/composerDrafts.ts
 +++ b/apps/mobile-nitro/src/state/composerDrafts.ts
-@@ -36,10 +36,11 @@ const DraftsDocument = Schema.Struct({
- const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(DraftsDocument));
- const encodeDocument = Schema.encodeUnknownSync(Schema.fromJsonString(DraftsDocument));
+@@ -60,7 +60,7 @@ export interface ComposerDraft {
+
+ const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
  
--const state = Atom.make<{
-+export const composerDraftsStateAtom = Atom.make<{
-   readonly drafts: Readonly<Record<string, ComposerDraft>>;
+-const QUEUED_EDIT_MARKER = "~queued-edit~";
++export const QUEUED_EDIT_MARKER = "~queued-edit~";
+
+ /** A queued message is edited in a draft of its own, so the thread's unsent draft survives it. */
+ export function queuedEditDraftKey(threadKey: string, runId: string): string {
+@@ -90,6 +90,7 @@ const state = Atom.make<{
    readonly ready: boolean;
  }>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
-+const state = composerDraftsStateAtom;
+ 
++export { state as composerDraftsStateAtom };
+ export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
  
  let loading: Promise<void> | undefined;
- let writes: Promise<void> = Promise.resolve();
-@@ -120,6 +121,12 @@ export function useComposerDraftsReady(): boolean {
-   return useAtomValue(state, (value) => value.ready);
- }
- 
-+/** Reactive draft text for one composer key, so synced remote updates reach an open editor. */
-+export function useComposerDraftText(key: string): string {
-+  void load();
-+  return useAtomValue(state, (value) => value.drafts[key]?.text ?? "");
-+}
-+
- export function setComposerDraftText(key: string, text: string): void {
-   if (readComposerDraft(key).text === text) return;
-   update(key, (draft) => ({ ...draft, text }));
 diff --git a/apps/mobile/src/App.tsx b/apps/mobile/src/App.tsx
 index ec48cef2db..3822eb61bb 100644
 --- a/apps/mobile/src/App.tsx
@@ -2431,7 +2426,7 @@ index 0000000000..d5d560414c
 +  };
 +}
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index 35ad5c8a46..0502c9474c 100644
+index 8ff22cf858..a1b41c475f 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
 @@ -7,6 +7,7 @@ import {
@@ -2442,15 +2437,15 @@ index 35ad5c8a46..0502c9474c 100644
    type DesktopUpdateChannel,
    type EnvironmentId,
    type ProjectId,
-@@ -22,6 +23,7 @@ import {
-   type ServerProviderWorkspaceSnapshot,
-   ServerSelfUpdateError,
-   type ServerSelfUpdateOutcome,
+@@ -14,6 +15,7 @@ import {
+   type ServerConfig,
+   type ServerFeatureFlags,
+   type ServerLifecycleStreamReadyEvent,
 +  type SyncedComposerDraft,
+   ServerSelfUpdateError,
    applyWorkflowRunsUpdate,
    type ServerSelfUpdateProgressEvent,
-   type ServerSelfUpdateResult,
-@@ -2268,6 +2270,38 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1730,6 +1732,38 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:scheduled-tasks:live",
        tag: WS_METHODS.scheduledTasksSubscribe,
      }),
@@ -2489,7 +2484,7 @@ index 35ad5c8a46..0502c9474c 100644
      homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
        label: "environment-data:server:home-widgets:live",
        tag: WS_METHODS.homeWidgetsSubscribe,
-@@ -2619,6 +2653,14 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -2078,6 +2112,14 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:signal-process",
        tag: WS_METHODS.serverSignalProcess,
      }),

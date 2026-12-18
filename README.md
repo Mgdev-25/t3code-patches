@@ -18,8 +18,8 @@ decisions.
     [Shell issue 1456](https://github.com/Mgdev-25/shell/issues/1456).
   - `1474-cleanup-fallback-model`, the fallback model of the voice cleanup,
     on 2026-11-17 in [Shell issue 1210](https://github.com/Mgdev-25/shell/issues/1210#issuecomment-6951291746).
-  - `1652-pending-check-poll`, the sweep of watched pull requests every 30
-    seconds while a check runs, on 2026-11-24 in
+  - `1652-github-commit-status`, the 30-second check for GitHub commit
+    statuses that change without a check suite event, on 2026-11-24 in
     [Shell issue 1652](https://github.com/Mgdev-25/shell/issues/1652#issuecomment-7130382638).
   - `34-voice-retry`, keeping failed and backgrounded remote phone voice
     recordings with Send again and Discard, on 2026-11-24 in
@@ -75,7 +75,7 @@ decisions.
 [Upstream #55295](https://github.com/pingdotgg/t3code/pull/55295) defers a
 steer when a native ACP request is already open, and `#52085` blocks explicit
 MCP agent steers during a live question. Own patch `1578-antigravity-prompt-cleanup`
-closes the remaining three gaps without exceeding the 21-patch cap:
+closes the remaining three gaps.
 1. Queues non-MCP automatic wakes (delegated completions, notifications,
    scheduled wakes) behind pending live questions, approvals, and secret
    requests in `Orchestrator`/`CommandPolicy`, with unread plain-notification
@@ -90,8 +90,7 @@ closes the remaining three gaps without exceeding the 21-patch cap:
    open-prompt `AcpRequestError` failures so the next turn recovers cleanly via
    `session/resume`.
 
-The two phone dictation fixes share a single patch under Shell issue 1409,
-keeping the total at 22 own patches.
+The two phone dictation fixes share a single patch under Shell issue 1409.
 
 The store retired [#49346](https://github.com/pingdotgg/t3code/pull/49346)
 after [#53053](https://github.com/pingdotgg/t3code/pull/53053) and

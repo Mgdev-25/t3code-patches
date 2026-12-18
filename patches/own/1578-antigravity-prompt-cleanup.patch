@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
-index 8fc0e774..77e6fce8 100644
+index 88e48904..fc456eb9 100644
 --- a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
 @@ -374,6 +374,7 @@ interface OpenAgyOptions {
@@ -29,8 +29,8 @@ index 8fc0e774..77e6fce8 100644
        }),
    };
  
-@@ -3336,3 +3347,544 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
-     }).pipe(Effect.provide(layerSession)),
+@@ -3764,3 +3775,544 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
+       }).pipe(Effect.provide(layerSession)),
    );
  });
 +
@@ -996,10 +996,10 @@ index c50064df..e873c674 100644
    OrchestrationV2Command,
    { readonly type: "message.dispatch" }
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index bcc16c22..b68d6f8f 100644
+index 9b5c2916..8ff04a7e 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -156,9 +156,12 @@ import { CheckpointServiceV2 } from "./CheckpointService.ts";
+@@ -157,9 +157,12 @@ import { CheckpointServiceV2 } from "./CheckpointService.ts";
  import {
    CanRememberProjectApproval,
    CommandPolicyV2,
@@ -1012,7 +1012,7 @@ index bcc16c22..b68d6f8f 100644
    isNativeMaintenanceCommand,
    providerSwitchWaitsForTurn,
    providerTurnCapabilities,
-@@ -2596,15 +2599,59 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2636,15 +2639,59 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      return parentRun.id;
    });
  
@@ -1073,7 +1073,7 @@ index bcc16c22..b68d6f8f 100644
        for (const event of queuedRunCancellationEvents(input.projection, input.run, input.now)) {
          yield* emitEvent(event);
        }
-@@ -4079,45 +4126,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4126,49 +4173,56 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      runIds?: ReadonlyArray<RunId>,
    ) {
      const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
@@ -1085,12 +1085,20 @@ index bcc16c22..b68d6f8f 100644
 -    const unread = turnItems.filter(isUnreadSteer);
 +    const unread = turnItems.filter((item) => item.type === "notification" || isUnreadSteer(item));
      if (unread.length === 0) return;
+-    const messageIds = unread.flatMap((item) =>
+-      item.type === "user_message" ? [item.messageId] : [],
+-    );
      const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
--      messageIds: unread.flatMap((item) => (item.type === "user_message" ? [item.messageId] : [])),
+-      messageIds,
 +      messageRunIds: [
 +        ...new Set(unread.flatMap((item) => (item.runId === null ? [] : [item.runId]))),
 +      ],
      });
+-    const firstSteers = yield* effectOutbox.firstSteers(threadId, messageIds);
++    const firstSteers = yield* effectOutbox.firstSteers(
++      threadId,
++      projection.messages.map((message) => message.id),
++    );
      const placed = [];
      for (const item of unread) {
        const run = projection.runs.find((candidate) => candidate.id === item.runId);
@@ -1147,7 +1155,7 @@ index bcc16c22..b68d6f8f 100644
            {
              type: "turn-item.updated",
              threadId,
-@@ -7333,6 +7387,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -7389,6 +7443,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      }
    });
  
@@ -1174,7 +1182,7 @@ index bcc16c22..b68d6f8f 100644
    const dismissPendingSecretRequests = Effect.fn("Orchestrator.dismissPendingSecretRequests")(
      function* (input: {
        readonly command: Extract<
-@@ -8301,6 +8375,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -8358,6 +8432,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        }
      }
      if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
@@ -1193,7 +1201,7 @@ index bcc16c22..b68d6f8f 100644
        yield* emit(
          events,
          command,
-@@ -8524,10 +8610,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -8581,10 +8667,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      }
      // Background wakes, delegated completions and scheduled-task runs continue work the user
      // already snoozed, so only a message someone actually sent ends the snooze.
@@ -1205,7 +1213,7 @@ index bcc16c22..b68d6f8f 100644
      if (projection.thread.snoozedUntil != null && !automaticWake) {
        const now = yield* DateTime.now;
        const thread: OrchestrationV2AppThread = {
-@@ -8745,6 +8828,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -8813,6 +8896,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      ) {
        dispatchMode = { type: "queue_after_active" };
      }
@@ -1224,7 +1232,7 @@ index bcc16c22..b68d6f8f 100644
      let queuedRunStop:
        | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
        | undefined;
-@@ -8935,7 +9030,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -9003,7 +9098,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            Option.isSome(session) &&
            session.value.providerSession.capabilities.turns.supportsActiveSteering &&
            session.value.providerSession.capabilities.turns.activeSteeringInterruptsTools !== true &&
@@ -1234,7 +1242,7 @@ index bcc16c22..b68d6f8f 100644
          ) {
            dispatchMode = { type: "steer_active", targetRunId: active.id };
          }
-@@ -9278,17 +9374,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -9354,17 +9450,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          command.createdBy === "agent" &&
          command.creationSource === "provider" &&
          !(yield* stopReachedRun(command, command.threadId, activeRun.id));
@@ -1285,7 +1293,7 @@ index bcc16c22..b68d6f8f 100644
            ),
          );
          steerFollowUpQueuePosition =
-@@ -9299,7 +9420,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -9375,7 +9496,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                  (candidate) =>
                    candidate.status === "queued" &&
                    (candidate.ordinal <= afterRunOrdinal ||
@@ -1296,7 +1304,7 @@ index bcc16c22..b68d6f8f 100644
                )
                .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
            ) + 1;
-@@ -9488,10 +9611,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -9564,10 +9687,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          occurredAt: now,
          payload: message,
        });
@@ -1308,7 +1316,7 @@ index bcc16c22..b68d6f8f 100644
          yield* emitEvent({
            type: "turn-item.updated",
            threadId: command.threadId,
-@@ -9505,7 +9625,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -9581,7 +9701,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
              nodeId: rootNodeId,
              providerThreadId: queuedProviderThread.id,
              providerTurnId: null,
@@ -1319,7 +1327,7 @@ index bcc16c22..b68d6f8f 100644
              status: "pending",
              startedAt: null,
              completedAt: null,
-@@ -13710,6 +13832,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -13790,6 +13912,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        commandType: command.type,
        cause: "The current turn can't take this message as is, so it stays queued.",
      });

@@ -366,11 +366,11 @@ index f3e8309047..ba8ca5ae37 100644
 +  });
 +}
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-index 5bf56fc528..c56fa5e13a 100644
+index 03f69e077a..dd4321c5de 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-@@ -372,6 +372,8 @@ interface LiveSessionEntry {
-   readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, SessionSubscriber>>;
+@@ -375,6 +375,8 @@ interface LiveSessionEntry {
+   readonly readyCompactions: Ref.Ref<ReadonlySet<string>>;
    readonly requestEventPermit: Semaphore.Semaphore;
    readonly scope: Scope.Closeable;
 +  /** Suppresses late exit/cancellation events emitted while this session tears down for server shutdown. */
@@ -378,7 +378,7 @@ index 5bf56fc528..c56fa5e13a 100644
    /** Increases with every open, so a late release can tell a replacement took its session id. */
    readonly openGeneration: number;
    readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
-@@ -1750,6 +1752,7 @@ export const layerWithOptions = (
+@@ -1756,6 +1758,7 @@ export const layerWithOptions = (
          function* (input: {
            readonly providerSessionId: ProviderSessionId;
            readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
@@ -386,7 +386,7 @@ index 5bf56fc528..c56fa5e13a 100644
            readonly keepIfBusyOtherThan?: OwnBusyTurns;
            readonly keepIf?: Effect.Effect<boolean>;
          }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
-@@ -1758,6 +1761,9 @@ export const layerWithOptions = (
+@@ -1764,6 +1767,9 @@ export const layerWithOptions = (
            if (candidate === undefined) {
              return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
            }
@@ -396,7 +396,7 @@ index 5bf56fc528..c56fa5e13a 100644
            const remove = (keepRequested: boolean) =>
              Effect.zip(
                Ref.modify(sessions, (current) => {
-@@ -3324,7 +3330,7 @@ export const layerWithOptions = (
+@@ -3382,7 +3388,7 @@ export const layerWithOptions = (
            // Several adapters never end their event stream, and a parked pump retains the whole session.
            Stream.interruptWhen(Deferred.await(sessionClosed)),
            Stream.runForEach((nativeEvent) => {
@@ -405,7 +405,7 @@ index 5bf56fc528..c56fa5e13a 100644
              // Live output bypasses persistence and subscribers so floods cannot delay domain events.
              if (nativeEvent.type === "command_output.delta") {
                return refreshPinnedIdle(entry).pipe(
-@@ -3477,7 +3483,7 @@ export const layerWithOptions = (
+@@ -3535,7 +3541,7 @@ export const layerWithOptions = (
            Effect.exit,
            Effect.flatMap((exit) =>
              Effect.gen(function* () {
@@ -414,7 +414,7 @@ index 5bf56fc528..c56fa5e13a 100644
                const current = (yield* Ref.get(sessions)).get(
                  sessionKey(entry.runtime.providerSessionId),
                );
-@@ -3554,6 +3560,7 @@ export const layerWithOptions = (
+@@ -3612,6 +3618,7 @@ export const layerWithOptions = (
        // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
        const sessionScopes = yield* Scope.make("parallel");
        const shutdown = Effect.gen(function* () {
@@ -422,14 +422,14 @@ index 5bf56fc528..c56fa5e13a 100644
          const activeSessions = [...(yield* Ref.get(sessions)).values()];
          yield* Effect.forEach(
            activeSessions,
-@@ -3768,6 +3775,7 @@ export const layerWithOptions = (
-                 eventSubscribers,
+@@ -3854,6 +3861,7 @@ export const layerWithOptions = (
+                 readyCompactions,
                  requestEventPermit: yield* Semaphore.make(1),
                  scope: sessionScope,
 +                dropEvents: { active: false },
                  openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                  requestIdleRelease,
-                 busyTurns: new Set(),
+                 superseded,
 diff --git a/apps/server/src/orchestration-v2/RestartContinuation.ts b/apps/server/src/orchestration-v2/RestartContinuation.ts
 index f4352c323c..9799a8716b 100644
 --- a/apps/server/src/orchestration-v2/RestartContinuation.ts

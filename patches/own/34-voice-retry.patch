@@ -1147,7 +1147,7 @@ index 00000000..f062e667
 +  }
 +});
 diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
-index 2e4c9e0d..e2d858f0 100644
+index 5a0ea832..755a4887 100644
 --- a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
 +++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
 @@ -1,4 +1,5 @@
@@ -1157,15 +1157,15 @@ index 2e4c9e0d..e2d858f0 100644
  import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
  import { useAtomValue } from "@effect/atom-react";
  import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
-@@ -37,6 +38,7 @@ import {
-   voiceSpeechStatusAtom,
- } from "./voiceDestination";
- import { subscribeAppActive } from "../../lib/appState";
+@@ -18,6 +19,7 @@ import {
+ } from "../../lib/microphonePriority";
+ import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
+ import { createVoiceRecorder } from "../../native/voiceRecorder";
 +import { composerDraftResetEventAtom } from "../../state/composer-draft-reset-signal";
- import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
+ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+ import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
  import {
-   acquireAudioSession,
-@@ -126,6 +128,7 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -133,6 +135,7 @@ export const voiceInputAtom = Atom.make((get) => {
    let keepAwakeSequence = 0;
    let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
    let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
@@ -1173,7 +1173,7 @@ index 2e4c9e0d..e2d858f0 100644
    const permission = createVoiceRecordingPermission(() => {
      void session.controller.appMovedToBackground();
    });
-@@ -161,6 +164,8 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -168,6 +171,8 @@ export const voiceInputAtom = Atom.make((get) => {
      },
    });
    const session: VoiceInputSession = new VoiceInputSession({
@@ -1182,7 +1182,7 @@ index 2e4c9e0d..e2d858f0 100644
      recorder,
      canStart: (rawAudio) =>
        rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
-@@ -206,16 +211,23 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -213,16 +218,23 @@ export const voiceInputAtom = Atom.make((get) => {
      deleteRecording: (uri) => new File(uri).delete(),
      sampleRecording: () => {
        const status = recorder.getStatus();
@@ -1212,7 +1212,7 @@ index 2e4c9e0d..e2d858f0 100644
    get.subscribe(rawAudioChoiceAtom, (enabled) => {
      const { rawAudio, state } = session.getSnapshot();
      if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
-@@ -231,6 +243,15 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -238,6 +250,15 @@ export const voiceInputAtom = Atom.make((get) => {
        session.controller.cancel();
      }
    });
