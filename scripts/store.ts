@@ -18,7 +18,17 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, unlinkSync, readdirSync, renameSync, statSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  unlinkSync,
+  readdirSync,
+  renameSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -75,6 +85,7 @@ export interface Skipped {
 export interface ApplyResult {
   readonly applied: ReadonlyArray<Applied>;
   readonly skipped: ReadonlyArray<Skipped>;
+  readonly failed?: ReadonlyArray<Skipped>;
   readonly server: boolean;
   readonly mobile: boolean;
 }
@@ -441,6 +452,7 @@ export function buildReport(input: {
     notices: input.notices,
     needsRepair:
       input.apply.skipped.length > 0 ||
+      (input.apply.failed?.length ?? 0) > 0 ||
       input.server === "failed" ||
       input.serverArm64 === "failed" ||
       input.android === "failed" ||
@@ -894,10 +906,31 @@ function tagHolds(tag: string, commit: string): boolean {
   return status === "behind" || status === "identical";
 }
 
+export function parseSkipInput(raw?: string): ReadonlySet<string> {
+  return new Set(
+    (raw ?? "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter((id) => id !== ""),
+  );
+}
+
+export function formatApplyFailureSummary(failed: ReadonlyArray<Skipped>): string {
+  const noun = failed.length === 1 ? "patch" : "patches";
+  return [
+    `### Patch apply failed closed (${failed.length} active ${noun})`,
+    "",
+    "No build or release will proceed while an active patch fails to apply. Rebase the failing patch(es) or pass an explicit manual `--skip` override on `workflow_dispatch`.",
+    "",
+    ...failed.map((item) => `- \`${item.id}\`: ${item.reason}`),
+  ].join("\n");
+}
+
 function applyList(src: string, skip: ReadonlySet<string>): ApplyResult {
   const list = loadList();
   const applied: Applied[] = [];
   const skipped: Skipped[] = [];
+  const failed: Skipped[] = [];
   for (const entry of applyOrder(list)) {
     const id = entryId(entry);
     const patchFile = join(process.cwd(), entry.file);
@@ -907,12 +940,16 @@ function applyList(src: string, skip: ReadonlySet<string>): ApplyResult {
       skipped.push({ id, reason: "left out by the run input", ...(parts !== undefined ? { parts } : {}), ...meta });
       continue;
     }
+    if (!existsSync(patchFile)) {
+      failed.push({ id, reason: `patch file is missing: ${entry.file}`, ...meta });
+      continue;
+    }
     const content = readFileSync(patchFile, "utf8");
     const paths = patchPaths(content);
     const parts = partsOf(paths);
     const refusal = refusalOf(paths);
     if (refusal !== undefined) {
-      skipped.push({ id, reason: refusal, parts, ...meta });
+      failed.push({ id, reason: refusal, parts, ...meta });
       continue;
     }
     const result = tryRun("git", ["apply", "--whitespace=nowarn", patchFile], src);
@@ -920,14 +957,15 @@ function applyList(src: string, skip: ReadonlySet<string>): ApplyResult {
       const sha256 = createHash("sha256").update(content).digest("hex").slice(0, 12);
       applied.push({ id, parts, sha256, ...meta });
     } else {
-      skipped.push({ id, reason: `does not apply: ${result.out}`, parts, ...meta });
+      failed.push({ id, reason: `does not apply: ${result.out}`, parts, ...meta });
     }
   }
   return {
     applied,
     skipped,
-    server: applied.some((item) => item.parts.includes("server")),
-    mobile: applied.some((item) => item.parts.includes("mobile")),
+    failed,
+    server: failed.length === 0 && applied.some((item) => item.parts.includes("server")),
+    mobile: failed.length === 0 && applied.some((item) => item.parts.includes("mobile")),
   };
 }
 
@@ -999,15 +1037,23 @@ function main(argv: ReadonlyArray<string>) {
       return;
     }
     case "apply": {
-      const skip = new Set(
-        (argValue(args, "--skip") ?? "")
-          .split(",")
-          .map((id) => id.trim())
-          .filter((id) => id !== ""),
-      );
+      const skip = parseSkipInput(argValue(args, "--skip"));
       const result = applyList(required(args, "--src"), skip);
       writeJson(required(args, "--out"), result);
       console.log(JSON.stringify(result));
+      const failed = result.failed ?? [];
+      if (failed.length > 0) {
+        for (const item of failed) {
+          console.error(`::error::Patch ${item.id} failed to apply: ${item.reason}`);
+        }
+        const summary = formatApplyFailureSummary(failed);
+        console.error(summary);
+        const stepSummary = process.env.GITHUB_STEP_SUMMARY;
+        if (stepSummary) {
+          appendFileSync(stepSummary, `${summary}\n`);
+        }
+        process.exitCode = 1;
+      }
       return;
     }
     case "marker": {
@@ -1096,10 +1142,16 @@ function main(argv: ReadonlyArray<string>) {
         previousReport,
         plan.tag,
       );
+      const apply = readJson<ApplyResult>(required(args, "--apply"));
+      if ((apply.failed?.length ?? 0) > 0) {
+        throw new Error(
+          `refusing to build release report with failed patches: ${apply.failed!.map((item) => item.id).join(", ")}`,
+        );
+      }
       const serverArm64 = argValue(args, "--server-arm64") as BuildState | undefined;
       const report = buildReport({
         plan,
-        apply: readJson<ApplyResult>(required(args, "--apply")),
+        apply,
         notices,
         server: required(args, "--server") as BuildState,
         serverArm64: serverArm64 || undefined,

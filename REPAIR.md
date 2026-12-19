@@ -7,12 +7,16 @@ hour after it came out. The wake message names the release and the reason.
 Read the release's `PATCHES.json` and the last run of the `Nightly` workflow
 first. Then act on each fault:
 
-- A patch is left out, "does not apply". Rebase that one patch on the new
-  nightly tag in a scratch copy of upstream. Keep its meaning, add no feature.
-  For an upstream PR, check first if its author pushed a new head that applies,
-  and move the pin to it. Run the tests of the touched package. Open a PR on
-  this repo with the new patch file, then run the workflow with the tag and
-  `replace` after the merge.
+- An active patch fails to apply (or is refused). The `Nightly` workflow fails
+  closed in `plan` (`Try each patch`) and publishes no release for that nightly,
+  so a degraded build never ships. Read the failing patch ID(s) and exact
+  reasons from the `Nightly` run logs or step summary. Rebase each failing patch
+  on the new nightly tag in a scratch copy of upstream. Keep its meaning, add no
+  feature. For an upstream PR, check first if its author pushed a new head that
+  applies, and move the pin to it. Run the tests of the touched package. Open a
+  PR on this repo with the new patch file, then run the workflow with the tag
+  after the merge (use `replace` only if a release for that tag already exists,
+  for example after an explicit manual `--skip` override).
 - A build failed. Read the failed step. Repair the workflow when upstream
   changed a build step. Never publish a release by hand. After a failed
   desktop build, the release keeps the desktop files of the release that
