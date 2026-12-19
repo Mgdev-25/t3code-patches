@@ -17,8 +17,8 @@ Mgdev-25/t3code-patches issue 48.
 ---
  apps/mobile/app.config.ts                     |   1 +
  .../withAndroidNavigationConfigChanges.cjs    |  22 ++++
- ...ithAndroidNavigationConfigChanges.test.mjs | 100 ++++++++++++++++++
- 3 files changed, 123 insertions(+)
+ ...ithAndroidNavigationConfigChanges.test.mjs | 102 ++++++++++++++++++
+ 3 files changed, 125 insertions(+)
  create mode 100644 apps/mobile/plugins/withAndroidNavigationConfigChanges.cjs
  create mode 100644 apps/mobile/plugins/withAndroidNavigationConfigChanges.test.mjs
 
@@ -64,10 +64,10 @@ index 0000000000..1e8608965a
 +};
 diff --git a/apps/mobile/plugins/withAndroidNavigationConfigChanges.test.mjs b/apps/mobile/plugins/withAndroidNavigationConfigChanges.test.mjs
 new file mode 100644
-index 0000000000..35e2f36eda
+index 0000000000..ea2f84d9e7
 --- /dev/null
 +++ b/apps/mobile/plugins/withAndroidNavigationConfigChanges.test.mjs
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,102 @@
 +import * as NodeChildProcess from "node:child_process";
 +import * as NodeFS from "node:fs";
 +import * as NodeModule from "node:module";
@@ -132,7 +132,9 @@ index 0000000000..35e2f36eda
 +
 +describe("withAndroidNavigationConfigChanges", () => {
 +  it("adds navigation to MainActivity android:configChanges without dropping existing entries", async () => {
-+    const beforeEntries = (await readMainActivityConfigChanges(template)).split("|").filter(Boolean);
++    const beforeEntries = (await readMainActivityConfigChanges(template))
++      .split("|")
++      .filter(Boolean);
 +    expect(beforeEntries).not.toContain("navigation");
 +
 +    const result = await prebuildManifest(template, { composed: true });

@@ -1,12 +1,11 @@
 diff --git a/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts b/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts
-index f7e2335743..ff1c1cf8de 100644
+index 83e916d18d..caf3c92734 100644
 --- a/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts
 +++ b/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts
-@@ -538,6 +538,97 @@ describe("watchAntigravityPromptOutcome", () => {
+@@ -546,6 +546,96 @@ describe("watchAntigravityPromptOutcome", () => {
      }).pipe(Effect.provide(NodeServices.layer)),
    );
  
-+
 +  it.effect(
 +    "resumes mid-turn unknown model key errors and fails cleanly before the model answers",
 +    () =>

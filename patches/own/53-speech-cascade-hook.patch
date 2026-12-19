@@ -1,23 +1,24 @@
 diff --git a/apps/server/src/speech/SpeechService.test.ts b/apps/server/src/speech/SpeechService.test.ts
-index c1ddd609bc..7960ec6492 100644
+index 6063e8b18d..e8ef98b7a6 100644
 --- a/apps/server/src/speech/SpeechService.test.ts
 +++ b/apps/server/src/speech/SpeechService.test.ts
-@@ -1,3 +1,9 @@
-+import * as fs from "node:fs";
-+import * as http from "node:http";
-+import * as os from "node:os";
-+import * as path from "node:path";
+@@ -1,3 +1,10 @@
++// oxlint-disable effecttsgo/node-builtin-import -- Exercise a real loopback server and temporary token file.
++import * as NodeFS from "node:fs";
++import * as NodeHttp from "node:http";
++import * as NodeOS from "node:os";
++import * as NodePath from "node:path";
 +import { resetSpeechCascadeTokenCacheForTests } from "./cascade.ts";
 +
  import { expect, vi } from "vite-plus/test";
  import { it } from "@effect/vitest";
  import * as NodeServices from "@effect/platform-node/NodeServices";
-@@ -764,3 +770,196 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
+@@ -824,3 +831,209 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
      expect(cpu.dispose).toHaveBeenCalledOnce();
    }).pipe(Effect.provide(layer));
  });
 +
-+type CascadeHandler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
++type CascadeHandler = (req: NodeHttp.IncomingMessage, res: NodeHttp.ServerResponse) => void;
 +
 +const withCascadeEnv = <A, E, R>(
 +  effect: (setHandler: (fn: CascadeHandler) => void) => Effect.Effect<A, E, R>,
@@ -25,168 +26,181 @@ index c1ddd609bc..7960ec6492 100644
 +  Effect.acquireUseRelease(
 +    Effect.promise(async () => {
 +      resetSpeechCascadeTokenCacheForTests();
-+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t3-speech-svc-cascade-"));
-+      const tokenFile = path.join(dir, "laptop.token");
-+      fs.writeFileSync(tokenFile, "svc-secret\n", { mode: 0o600 });
++      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-speech-svc-cascade-"));
++      const tokenFile = NodePath.join(dir, "laptop.token");
++      NodeFS.writeFileSync(tokenFile, "svc-secret\n", { mode: 0o600 });
 +      let handler: CascadeHandler = (_req, res) => {
 +        res.writeHead(503);
 +        res.end("unconfigured");
 +      };
-+      const server = http.createServer((req, res) => handler(req, res));
++      const server = NodeHttp.createServer((req, res) => handler(req, res));
 +      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 +      const port = (server.address() as { port: number }).port;
-+      const prevUrl = process.env.T3CODE_SPEECH_CASCADE_URL;
-+      const prevToken = process.env.T3CODE_SPEECH_CASCADE_TOKEN_FILE;
-+      process.env.T3CODE_SPEECH_CASCADE_URL = `http://127.0.0.1:${port}/transcribe`;
-+      process.env.T3CODE_SPEECH_CASCADE_TOKEN_FILE = tokenFile;
++      vi.stubEnv("T3CODE_SPEECH_CASCADE_URL", `http://127.0.0.1:${port}/transcribe`);
++      vi.stubEnv("T3CODE_SPEECH_CASCADE_TOKEN_FILE", tokenFile);
 +      return {
 +        dir,
 +        server,
-+        prevUrl,
-+        prevToken,
 +        setHandler: (fn: CascadeHandler) => {
 +          handler = fn;
 +        },
 +      };
 +    }),
 +    ({ setHandler }) => effect(setHandler),
-+    ({ dir, server, prevUrl, prevToken }) =>
++    ({ dir, server }) =>
 +      Effect.promise(async () => {
-+        if (prevUrl === undefined) delete process.env.T3CODE_SPEECH_CASCADE_URL;
-+        else process.env.T3CODE_SPEECH_CASCADE_URL = prevUrl;
-+        if (prevToken === undefined) delete process.env.T3CODE_SPEECH_CASCADE_TOKEN_FILE;
-+        else process.env.T3CODE_SPEECH_CASCADE_TOKEN_FILE = prevToken;
++        vi.unstubAllEnvs();
 +        resetSpeechCascadeTokenCacheForTests();
 +        server.closeAllConnections();
 +        await new Promise<void>((resolve) => server.close(() => resolve()));
-+        fs.rmSync(dir, { recursive: true, force: true });
++        NodeFS.rmSync(dir, { recursive: true, force: true });
 +      }),
 +  );
 +
-+it.effect("disables streaming flags and skips local prepareModel when speech cascade is configured", () => {
-+  const { loadNative, layer } = makeHarness();
-+  return withCascadeEnv(() =>
-+    Effect.gen(function* () {
-+      const speech = yield* SpeechService.SpeechService;
-+      const status = yield* speech.status;
-+      expect(status).toMatchObject({
-+        supported: true,
-+        state: "ready",
-+        supportsStreaming: false,
-+        supportsBufferedStreaming: false,
-+      });
-+      yield* speech.prepareModel;
-+      expect(loadNative).not.toHaveBeenCalled();
-+    }),
-+  ).pipe(Effect.provide(layer));
-+});
-+
-+it.effect("uses cascade output with fuzzy corrector and correction cue without loading native model", () => {
-+  const { loadNative, layer } = makeHarness();
-+  return withCascadeEnv((setHandler) =>
-+    Effect.gen(function* () {
-+      let hits = 0;
-+      const chunks: Buffer[] = [];
-+      setHandler((req, res) => {
-+        hits += 1;
-+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
-+        req.on("end", () => {
-+          res.writeHead(200, { "Content-Type": "application/json" });
-+          res.end(
-+            JSON.stringify({
-+              text: "ah use selkis um Del City please",
-+              tier: "omarchy-cloud",
-+              speechDetected: true,
-+              usedVocabulary: false,
-+            }),
-+          );
++it.effect(
++  "disables streaming flags and skips local prepareModel when speech cascade is configured",
++  () => {
++    const { loadNative, layer } = makeHarness();
++    return withCascadeEnv(() =>
++      Effect.gen(function* () {
++        const speech = yield* SpeechService.SpeechService;
++        const status = yield* speech.status;
++        expect(status).toMatchObject({
++          supported: true,
++          state: "ready",
++          supportsStreaming: false,
++          supportsBufferedStreaming: false,
 +        });
-+      });
-+      const speech = yield* SpeechService.SpeechService;
-+      const text = yield* speech.transcribe(new Uint8Array(new Int16Array([8192]).buffer), {
-+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-+        speechLanguage: "en",
-+        speechCorrectionWord: "um",
-+        speechCustomWords: [
-+          { term: "Selkies", aliases: [] },
-+          { term: "Delicity", aliases: ["Del City"] },
-+        ],
-+      }, "pcm16");
-+      expect(hits).toBe(1);
-+      const body = Buffer.concat(chunks);
-+      expect(body.subarray(4 + body.readUInt32BE(0))).toEqual(Buffer.from(new Float32Array([0.25]).buffer));
-+      expect(loadNative).not.toHaveBeenCalled();
-+      expect(text).toContain("Selkies");
-+      expect(text).toContain("Delicity");
-+      expect(text).toContain("um");
-+      expect(text).not.toContain("ah");
-+    }),
-+  ).pipe(Effect.provide(layer));
-+});
++        yield* speech.prepareModel;
++        expect(loadNative).not.toHaveBeenCalled();
++      }),
++    ).pipe(Effect.provide(layer));
++  },
++);
 +
-+it.effect("short-circuits all-zero PCM and accepts explicit speechDetected false without Tier 3", () => {
-+  const { loadNative, layer } = makeHarness();
-+  return withCascadeEnv((setHandler) =>
-+    Effect.gen(function* () {
-+      let hits = 0;
-+      setHandler((req, res) => {
-+        hits += 1;
-+        req.resume();
-+        req.on("end", () => {
-+          res.writeHead(200, { "Content-Type": "application/json" });
-+          res.end(
-+            JSON.stringify({
-+              text: "",
-+              tier: "gemini-3.5-transcribe",
-+              speechDetected: false,
-+              usedVocabulary: true,
-+            }),
-+          );
++it.effect(
++  "uses cascade output with fuzzy corrector and correction cue without loading native model",
++  () => {
++    const { loadNative, layer } = makeHarness();
++    return withCascadeEnv((setHandler) =>
++      Effect.gen(function* () {
++        let hits = 0;
++        const chunks: Buffer[] = [];
++        setHandler((req, res) => {
++          hits += 1;
++          req.on("data", (chunk: Buffer) => chunks.push(chunk));
++          req.on("end", () => {
++            res.writeHead(200, { "Content-Type": "application/json" });
++            res.end(
++              JSON.stringify({
++                text: "ah use selkis um Del City please",
++                tier: "omarchy-cloud",
++                speechDetected: true,
++                usedVocabulary: false,
++              }),
++            );
++          });
 +        });
-+      });
-+      const speech = yield* SpeechService.SpeechService;
-+      const zeros = new Uint8Array(new Float32Array([0, 0, 0, 0]).buffer);
-+      expect(yield* speech.transcribe(zeros, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("");
-+      expect(hits).toBe(0);
-+      const quietNonZero = new Uint8Array(new Float32Array([0, 1e-6, 0, -1e-6]).buffer);
-+      expect(yield* speech.transcribe(quietNonZero, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("");
-+      expect(hits).toBe(1);
-+      expect(loadNative).not.toHaveBeenCalled();
-+    }),
-+  ).pipe(Effect.provide(layer));
-+});
++        const speech = yield* SpeechService.SpeechService;
++        const text = yield* speech.transcribe(
++          new Uint8Array(new Int16Array([8192]).buffer),
++          {
++            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
++            speechLanguage: "en",
++            speechCorrectionWord: "um",
++            speechCustomWords: [
++              { term: "Selkies", aliases: [] },
++              { term: "Delicity", aliases: ["Del City"] },
++            ],
++          },
++          "pcm16",
++        );
++        expect(hits).toBe(1);
++        const body = Buffer.concat(chunks);
++        expect(body.subarray(4 + body.readUInt32BE(0))).toEqual(
++          Buffer.from(new Float32Array([0.25]).buffer),
++        );
++        expect(loadNative).not.toHaveBeenCalled();
++        expect(text).toContain("Selkies");
++        expect(text).toContain("Delicity");
++        expect(text).toContain("um");
++        expect(text).not.toContain("ah");
++      }),
++    ).pipe(Effect.provide(layer));
++  },
++);
 +
-+it.effect("falls back to local native inference on cascade 503 and skips cascade for translation", () => {
-+  const { native, loadNative, layer } = makeHarness(FALLBACK_MODEL_ID);
-+  return withCascadeEnv((setHandler) =>
-+    Effect.gen(function* () {
-+      let hits = 0;
-+      setHandler((req, res) => {
-+        hits += 1;
-+        req.resume();
-+        req.on("end", () => {
-+          res.writeHead(503);
-+          res.end("unavailable");
++it.effect(
++  "short-circuits all-zero PCM and accepts explicit speechDetected false without Tier 3",
++  () => {
++    const { loadNative, layer } = makeHarness();
++    return withCascadeEnv((setHandler) =>
++      Effect.gen(function* () {
++        let hits = 0;
++        setHandler((req, res) => {
++          hits += 1;
++          req.resume();
++          req.on("end", () => {
++            res.writeHead(200, { "Content-Type": "application/json" });
++            res.end(
++              JSON.stringify({
++                text: "",
++                tier: "gemini-3.5-transcribe",
++                speechDetected: false,
++                usedVocabulary: true,
++              }),
++            );
++          });
 +        });
-+      });
-+      native.transcribe.mockResolvedValue({ text: "local fallback text" });
-+      const speech = yield* SpeechService.SpeechService;
-+      const fallback = yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-+      expect(hits).toBe(1);
-+      expect(loadNative).toHaveBeenCalledOnce();
-+      expect(fallback).toBe("local fallback text");
++        const speech = yield* SpeechService.SpeechService;
++        const zeros = new Uint8Array(new Float32Array([0, 0, 0, 0]).buffer);
++        expect(yield* speech.transcribe(zeros, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("");
++        expect(hits).toBe(0);
++        const quietNonZero = new Uint8Array(new Float32Array([0, 1e-6, 0, -1e-6]).buffer);
++        expect(yield* speech.transcribe(quietNonZero, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe(
++          "",
++        );
++        expect(hits).toBe(1);
++        expect(loadNative).not.toHaveBeenCalled();
++      }),
++    ).pipe(Effect.provide(layer));
++  },
++);
 +
-+      hits = 0;
-+      const translated = yield* speech.transcribe(pcm(), {
-+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-+        speechLanguage: "fr",
-+        speechTranslateToEnglish: true,
-+      });
-+      expect(hits).toBe(0);
-+      expect(translated).toBe("local fallback text");
-+    }),
-+  ).pipe(Effect.provide(layer));
-+});
++it.effect(
++  "falls back to local native inference on cascade 503 and skips cascade for translation",
++  () => {
++    const { native, loadNative, layer } = makeHarness(FALLBACK_MODEL_ID);
++    return withCascadeEnv((setHandler) =>
++      Effect.gen(function* () {
++        let hits = 0;
++        setHandler((req, res) => {
++          hits += 1;
++          req.resume();
++          req.on("end", () => {
++            res.writeHead(503);
++            res.end("unavailable");
++          });
++        });
++        native.transcribe.mockResolvedValue({ text: "local fallback text" });
++        const speech = yield* SpeechService.SpeechService;
++        const fallback = yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
++        expect(hits).toBe(1);
++        expect(loadNative).toHaveBeenCalledOnce();
++        expect(fallback).toBe("local fallback text");
++
++        hits = 0;
++        const translated = yield* speech.transcribe(pcm(), {
++          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
++          speechLanguage: "fr",
++          speechTranslateToEnglish: true,
++        });
++        expect(hits).toBe(0);
++        expect(translated).toBe("local fallback text");
++      }),
++    ).pipe(Effect.provide(layer));
++  },
++);
 +
 +it.effect("does not fall back to local native inference when caller interrupts cascade", () => {
 +  const { loadNative, layer } = makeHarness();
@@ -380,16 +394,17 @@ index 55ae7fe1b7..a910806ba2 100644
                Effect.sync(() => {
 diff --git a/apps/server/src/speech/cascade.test.ts b/apps/server/src/speech/cascade.test.ts
 new file mode 100644
-index 0000000000..884d04cdfe
+index 0000000000..030e1a5a33
 --- /dev/null
 +++ b/apps/server/src/speech/cascade.test.ts
-@@ -0,0 +1,316 @@
-+import { execFile } from "node:child_process";
-+import * as fs from "node:fs";
-+import * as http from "node:http";
-+import * as os from "node:os";
-+import * as path from "node:path";
-+import { promisify } from "node:util";
+@@ -0,0 +1,321 @@
++// oxlint-disable effecttsgo/node-builtin-import -- The proxy test launches a separate Node process against real loopback sockets and a temporary token file.
++import * as NodeChildProcess from "node:child_process";
++import * as NodeFS from "node:fs";
++import * as NodeHttp from "node:http";
++import * as NodeOS from "node:os";
++import * as NodePath from "node:path";
++import * as NodeUtil from "node:util";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 +import {
 +  computeSpeechCascadeBudgetMs,
@@ -408,20 +423,22 @@ index 0000000000..884d04cdfe
 +
 +  beforeEach(() => {
 +    resetSpeechCascadeTokenCacheForTests();
-+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "t3-cascade-test-"));
-+    tokenFile = path.join(tmpDir, "laptop.token");
-+    fs.writeFileSync(tokenFile, "secret-token-123\n", { mode: 0o600 });
++    tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cascade-test-"));
++    tokenFile = NodePath.join(tmpDir, "laptop.token");
++    NodeFS.writeFileSync(tokenFile, "secret-token-123\n", { mode: 0o600 });
 +  });
 +
 +  afterEach(() => {
-+    fs.rmSync(tmpDir, { recursive: true, force: true });
++    NodeFS.rmSync(tmpDir, { recursive: true, force: true });
 +    vi.restoreAllMocks();
 +  });
 +
 +  it("validates loopback-only URL and requires both env variables", () => {
 +    expect(resolveSpeechCascadeConfig({})).toBeNull();
 +    expect(isSpeechCascadeConfigured({})).toBe(false);
-+    expect(resolveSpeechCascadeConfig({ T3CODE_SPEECH_CASCADE_URL: "http://127.0.0.1:8179/transcribe" })).toEqual({
++    expect(
++      resolveSpeechCascadeConfig({ T3CODE_SPEECH_CASCADE_URL: "http://127.0.0.1:8179/transcribe" }),
++    ).toEqual({
 +      invalidReason: expect.stringContaining("Both"),
 +    });
 +    expect(
@@ -564,7 +581,9 @@ index 0000000000..884d04cdfe
 +    const hangingFetch = vi.fn(
 +      (_url: string | URL | Request, init?: RequestInit) =>
 +        new Promise<Response>((_resolve, reject) => {
-+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
++          init?.signal?.addEventListener("abort", () =>
++            reject(init.signal?.reason ?? new Error("aborted")),
++          );
 +        }),
 +    );
 +
@@ -583,34 +602,33 @@ index 0000000000..884d04cdfe
 +    expect(timeoutOutcome).toMatchObject({ ok: false, reason: "timeout" });
 +
 +    const caller = new AbortController();
-+    setTimeout(() => caller.abort(new Error("user_cancelled")), 15);
-+    await expect(
-+      transcribeViaSpeechCascade({
-+        pcmBytes: pcm,
-+        pcmSampleCount: 1,
-+        header: { language: "auto", vocabulary: [], silenceFiltering: true },
-+        signal: caller.signal,
-+        env: {
-+          T3CODE_SPEECH_CASCADE_URL: "http://127.0.0.1:8179/transcribe",
-+          T3CODE_SPEECH_CASCADE_TOKEN_FILE: tokenFile,
-+        },
-+        fetchImpl: hangingFetch as unknown as typeof fetch,
-+        budgetMsOverride: 5_000,
-+      }),
-+    ).rejects.toBeInstanceOf(SpeechCascadeAbortedError);
++    const pending = transcribeViaSpeechCascade({
++      pcmBytes: pcm,
++      pcmSampleCount: 1,
++      header: { language: "auto", vocabulary: [], silenceFiltering: true },
++      signal: caller.signal,
++      env: {
++        T3CODE_SPEECH_CASCADE_URL: "http://127.0.0.1:8179/transcribe",
++        T3CODE_SPEECH_CASCADE_TOKEN_FILE: tokenFile,
++      },
++      fetchImpl: hangingFetch as unknown as typeof fetch,
++      budgetMsOverride: 5_000,
++    });
++    caller.abort(new Error("user_cancelled"));
++    await expect(pending).rejects.toBeInstanceOf(SpeechCascadeAbortedError);
 +  });
 +
 +  it("bypasses NODE_USE_ENV_PROXY=1 at startup and closes stalled non-2xx responses", async () => {
-+    const execFileAsync = promisify(execFile);
++    const execFileAsync = NodeUtil.promisify(NodeChildProcess.execFile);
 +    let proxyHits = 0;
-+    const proxyServer = http.createServer((_req, res) => {
++    const proxyServer = NodeHttp.createServer((_req, res) => {
 +      proxyHits += 1;
 +      res.writeHead(200, { "Content-Type": "application/json" });
 +      res.end(JSON.stringify({ text: "leaked to proxy" }));
 +    });
 +    let receivedAuth = "";
 +    let daemonHits = 0;
-+    const daemonServer = http.createServer((req, res) => {
++    const daemonServer = NodeHttp.createServer((req, res) => {
 +      daemonHits += 1;
 +      receivedAuth = String(req.headers.authorization ?? "");
 +      req.resume();
@@ -626,12 +644,10 @@ index 0000000000..884d04cdfe
 +        );
 +      });
 +    });
-+    let stalledClosed = false;
-+    const stalledServer = http.createServer((req, res) => {
++    const stalledClosed = Promise.withResolvers<void>();
++    const stalledServer = NodeHttp.createServer((req, res) => {
 +      req.resume();
-+      res.on("close", () => {
-+        stalledClosed = true;
-+      });
++      res.on("close", stalledClosed.resolve);
 +      res.writeHead(503, { "Content-Type": "text/plain" });
 +      res.write("partial error without ending");
 +    });
@@ -644,7 +660,7 @@ index 0000000000..884d04cdfe
 +    const stalledPort = (stalledServer.address() as { port: number }).port;
 +
 +    try {
-+      const cascadePath = path.resolve(import.meta.dirname, "cascade.ts");
++      const cascadePath = NodePath.resolve(import.meta.dirname, "cascade.ts");
 +      const script = `
 +        import { transcribeViaSpeechCascade } from ${JSON.stringify(cascadePath)};
 +        const pcm = new Uint8Array(new Float32Array([0.1, -0.1]).buffer);
@@ -656,20 +672,24 @@ index 0000000000..884d04cdfe
 +        });
 +        console.log(JSON.stringify(res));
 +      `;
-+      const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", script], {
-+        env: {
-+          ...process.env,
-+          NODE_USE_ENV_PROXY: "1",
-+          HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
-+          http_proxy: `http://127.0.0.1:${proxyPort}`,
-+          HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`,
-+          https_proxy: `http://127.0.0.1:${proxyPort}`,
-+          NO_PROXY: "",
-+          no_proxy: "",
-+          T3CODE_SPEECH_CASCADE_URL: `http://127.0.0.1:${daemonPort}/transcribe`,
-+          T3CODE_SPEECH_CASCADE_TOKEN_FILE: tokenFile,
++      const { stdout } = await execFileAsync(
++        process.execPath,
++        ["--input-type=module", "-e", script],
++        {
++          env: {
++            ...process.env,
++            NODE_USE_ENV_PROXY: "1",
++            HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
++            http_proxy: `http://127.0.0.1:${proxyPort}`,
++            HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`,
++            https_proxy: `http://127.0.0.1:${proxyPort}`,
++            NO_PROXY: "",
++            no_proxy: "",
++            T3CODE_SPEECH_CASCADE_URL: `http://127.0.0.1:${daemonPort}/transcribe`,
++            T3CODE_SPEECH_CASCADE_TOKEN_FILE: tokenFile,
++          },
 +        },
-+      });
++      );
 +      const parsed = JSON.parse(stdout.trim());
 +      expect(parsed).toMatchObject({ ok: true, text: "direct loopback ok", tier: "omarchy-cloud" });
 +      expect(receivedAuth).toBe("Bearer secret-token-123");
@@ -690,8 +710,7 @@ index 0000000000..884d04cdfe
 +        budgetMsOverride: 500,
 +      });
 +      expect(errOutcome).toMatchObject({ ok: false, reason: "http_503" });
-+      await new Promise((r) => setTimeout(r, 50));
-+      expect(stalledClosed).toBe(true);
++      await stalledClosed.promise;
 +    } finally {
 +      stalledServer.closeAllConnections();
 +      await new Promise<void>((resolve) => stalledServer.close(() => resolve()));
@@ -702,15 +721,16 @@ index 0000000000..884d04cdfe
 +});
 diff --git a/apps/server/src/speech/cascade.ts b/apps/server/src/speech/cascade.ts
 new file mode 100644
-index 0000000000..f69b71422e
+index 0000000000..5fe946f711
 --- /dev/null
 +++ b/apps/server/src/speech/cascade.ts
-@@ -0,0 +1,376 @@
-+// @effect-diagnostics nodeBuiltinImport:off - loopback transport and token mtime checks use direct Node modules to bypass global fetch proxies.
-+import * as crypto from "node:crypto";
-+import * as fs from "node:fs";
-+import * as http from "node:http";
-+import * as https from "node:https";
+@@ -0,0 +1,382 @@
++// oxlint-disable effecttsgo/node-builtin-import -- Direct loopback sockets bypass global proxies and the token cache checks file mtime.
++import * as NodeCrypto from "node:crypto";
++import * as NodeFS from "node:fs";
++import * as NodeHttp from "node:http";
++import * as NodeHttps from "node:https";
++import * as Schema from "effect/Schema";
 +
 +export interface SpeechCascadeConfig {
 +  readonly url: string;
@@ -740,18 +760,24 @@ index 0000000000..f69b71422e
 +      readonly elapsedMs: number;
 +    };
 +
-+export class SpeechCascadeAbortedError extends Error {
-+  constructor(cause?: unknown) {
-+    super("Speech cascade aborted by caller.", { cause });
-+    this.name = "SpeechCascadeAbortedError";
++export class SpeechCascadeAbortedError extends Schema.TaggedError<SpeechCascadeAbortedError>()(
++  "SpeechCascadeAbortedError",
++  { cause: Schema.Defect() },
++) {
++  override get message() {
++    return "Speech cascade aborted by caller.";
 +  }
 +}
 +
++const isCascadeAborted = Schema.is(SpeechCascadeAbortedError);
 +const MAX_CASCADE_RESPONSE_BYTES = 256 * 1024;
 +const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
 +
-+let cachedToken: { readonly path: string; readonly mtimeMs: number; readonly value: string } | null =
-+  null;
++let cachedToken: {
++  readonly path: string;
++  readonly mtimeMs: number;
++  readonly value: string;
++} | null = null;
 +
 +export function resetSpeechCascadeTokenCacheForTests(): void {
 +  cachedToken = null;
@@ -765,7 +791,8 @@ index 0000000000..f69b71422e
 +  if (!rawUrl && !rawTokenFile) return null;
 +  if (!rawUrl || !rawTokenFile) {
 +    return {
-+      invalidReason: "Both T3CODE_SPEECH_CASCADE_URL and T3CODE_SPEECH_CASCADE_TOKEN_FILE are required.",
++      invalidReason:
++        "Both T3CODE_SPEECH_CASCADE_URL and T3CODE_SPEECH_CASCADE_TOKEN_FILE are required.",
 +    };
 +  }
 +  let parsed: URL;
@@ -813,11 +840,11 @@ index 0000000000..f69b71422e
 +}
 +
 +function readBearerToken(tokenFile: string): string {
-+  const stat = fs.statSync(tokenFile);
++  const stat = NodeFS.statSync(tokenFile);
 +  if (cachedToken && cachedToken.path === tokenFile && cachedToken.mtimeMs === stat.mtimeMs) {
 +    return cachedToken.value;
 +  }
-+  const value = fs.readFileSync(tokenFile, "utf8").trim();
++  const value = NodeFS.readFileSync(tokenFile, "utf8").trim();
 +  if (!value) throw new Error("Speech cascade token file is empty.");
 +  cachedToken = { path: tokenFile, mtimeMs: stat.mtimeMs, value };
 +  return value;
@@ -874,7 +901,7 @@ index 0000000000..f69b71422e
 +}): Promise<{ readonly status: number; readonly text: string }> {
 +  return new Promise((resolve, reject) => {
 +    const parsed = new URL(input.url);
-+    const transport = parsed.protocol === "https:" ? https : http;
++    const transport = parsed.protocol === "https:" ? NodeHttps : NodeHttp;
 +    let settled = false;
 +    const finish = (err?: Error, result?: { readonly status: number; readonly text: string }) => {
 +      if (settled) return;
@@ -938,39 +965,38 @@ index 0000000000..f69b71422e
 +  readonly fetchImpl?: typeof fetch;
 +  readonly budgetMsOverride?: number;
 +}): Promise<SpeechCascadeOutcome> {
-+  const startedAt = Date.now();
-+  const requestId = crypto.randomUUID();
++  const startedAt = performance.now();
++  const elapsedMs = () => Math.round(performance.now() - startedAt);
++  const requestId = NodeCrypto.randomUUID();
 +  const resolved = resolveSpeechCascadeConfig(input.env ?? process.env);
 +  if (!resolved) {
-+    return { ok: false, reason: "not_configured", requestId, elapsedMs: Date.now() - startedAt };
++    return { ok: false, reason: "not_configured", requestId, elapsedMs: elapsedMs() };
 +  }
 +  if ("invalidReason" in resolved) {
 +    return {
 +      ok: false,
 +      reason: `invalid_config:${resolved.invalidReason}`,
 +      requestId,
-+      elapsedMs: Date.now() - startedAt,
++      elapsedMs: elapsedMs(),
 +    };
 +  }
 +  if (input.signal.aborted) {
-+    throw new SpeechCascadeAbortedError(input.signal.reason);
++    throw new SpeechCascadeAbortedError({ cause: input.signal.reason });
 +  }
 +
 +  let token: string;
 +  try {
 +    token = readBearerToken(resolved.tokenFile);
 +  } catch {
-+    return { ok: false, reason: "token_unreadable", requestId, elapsedMs: Date.now() - startedAt };
++    return { ok: false, reason: "token_unreadable", requestId, elapsedMs: elapsedMs() };
 +  }
 +
 +  const audioSec = input.pcmSampleCount / 16_000;
 +  const budgetMs = input.budgetMsOverride ?? computeSpeechCascadeBudgetMs(audioSec);
 +  const body = encodeSpeechCascadeBody(input.header, input.pcmBytes);
 +
-+  // @effect-diagnostics-next-line abortControllerInEffect:off - Bounds remote cascade attempt independently of caller abort.
-+  const timeoutController = new AbortController();
-+  const timer = setTimeout(() => timeoutController.abort(new Error("cascade_timeout")), budgetMs);
-+  const combinedSignal = AbortSignal.any([input.signal, timeoutController.signal]);
++  const timeout = AbortSignal.timeout(budgetMs);
++  const combinedSignal = AbortSignal.any([input.signal, timeout]);
 +  const headers: Record<string, string> = {
 +    "Content-Type": "application/octet-stream",
 +    Authorization: `Bearer ${token}`,
@@ -990,7 +1016,7 @@ index 0000000000..f69b71422e
 +        signal: combinedSignal,
 +      });
 +      if (input.signal.aborted) {
-+        throw new SpeechCascadeAbortedError(input.signal.reason);
++        throw new SpeechCascadeAbortedError({ cause: input.signal.reason });
 +      }
 +      status = response.status;
 +      if (!response.ok) {
@@ -998,7 +1024,7 @@ index 0000000000..f69b71422e
 +          ok: false,
 +          reason: `http_${status}`,
 +          requestId,
-+          elapsedMs: Date.now() - startedAt,
++          elapsedMs: elapsedMs(),
 +        };
 +      }
 +      raw = await readBoundedText(response, MAX_CASCADE_RESPONSE_BYTES);
@@ -1011,7 +1037,7 @@ index 0000000000..f69b71422e
 +        maxBytes: MAX_CASCADE_RESPONSE_BYTES,
 +      });
 +      if (input.signal.aborted) {
-+        throw new SpeechCascadeAbortedError(input.signal.reason);
++        throw new SpeechCascadeAbortedError({ cause: input.signal.reason });
 +      }
 +      status = res.status;
 +      if (status < 200 || status >= 300) {
@@ -1019,7 +1045,7 @@ index 0000000000..f69b71422e
 +          ok: false,
 +          reason: `http_${status}`,
 +          requestId,
-+          elapsedMs: Date.now() - startedAt,
++          elapsedMs: elapsedMs(),
 +        };
 +      }
 +      raw = res.text;
@@ -1029,16 +1055,17 @@ index 0000000000..f69b71422e
 +    try {
 +      parsed = JSON.parse(raw);
 +    } catch {
-+      return { ok: false, reason: "invalid_json", requestId, elapsedMs: Date.now() - startedAt };
++      return { ok: false, reason: "invalid_json", requestId, elapsedMs: elapsedMs() };
 +    }
 +    if (typeof parsed !== "object" || parsed === null) {
-+      return { ok: false, reason: "invalid_payload", requestId, elapsedMs: Date.now() - startedAt };
++      return { ok: false, reason: "invalid_payload", requestId, elapsedMs: elapsedMs() };
 +    }
 +    const record = parsed as Record<string, unknown>;
 +    if (typeof record.text !== "string") {
-+      return { ok: false, reason: "missing_text", requestId, elapsedMs: Date.now() - startedAt };
++      return { ok: false, reason: "missing_text", requestId, elapsedMs: elapsedMs() };
 +    }
-+    const tier = typeof record.tier === "string" && record.tier.trim() ? record.tier.trim() : "cascade";
++    const tier =
++      typeof record.tier === "string" && record.tier.trim() ? record.tier.trim() : "cascade";
 +    const speechDetected = record.speechDetected !== false;
 +    const usedVocabulary = record.usedVocabulary === true;
 +    const trimmed = record.text.trim();
@@ -1050,11 +1077,11 @@ index 0000000000..f69b71422e
 +        speechDetected: false,
 +        usedVocabulary,
 +        requestId,
-+        elapsedMs: Date.now() - startedAt,
++        elapsedMs: elapsedMs(),
 +      };
 +    }
 +    if (trimmed === "") {
-+      return { ok: false, reason: "empty_text", requestId, elapsedMs: Date.now() - startedAt };
++      return { ok: false, reason: "empty_text", requestId, elapsedMs: elapsedMs() };
 +    }
 +    return {
 +      ok: true,
@@ -1063,22 +1090,20 @@ index 0000000000..f69b71422e
 +      speechDetected: true,
 +      usedVocabulary,
 +      requestId,
-+      elapsedMs: Date.now() - startedAt,
++      elapsedMs: elapsedMs(),
 +    };
 +  } catch (cause) {
-+    if (cause instanceof SpeechCascadeAbortedError || input.signal.aborted) {
-+      throw cause instanceof SpeechCascadeAbortedError
-+        ? cause
-+        : new SpeechCascadeAbortedError(input.signal.reason);
++    if (isCascadeAborted(cause)) throw cause;
++    if (input.signal.aborted) {
++      throw new SpeechCascadeAbortedError({ cause: input.signal.reason });
 +    }
-+    if (timeoutController.signal.aborted) {
-+      return { ok: false, reason: "timeout", requestId, elapsedMs: Date.now() - startedAt };
++    if (timeout.aborted) {
++      return { ok: false, reason: "timeout", requestId, elapsedMs: elapsedMs() };
 +    }
-+    const message = cause instanceof Error && cause.message === "response_too_large"
-+      ? "response_too_large"
-+      : "network_error";
-+    return { ok: false, reason: message, requestId, elapsedMs: Date.now() - startedAt };
-+  } finally {
-+    clearTimeout(timer);
++    const message =
++      cause instanceof Error && cause.message === "response_too_large"
++        ? "response_too_large"
++        : "network_error";
++    return { ok: false, reason: message, requestId, elapsedMs: elapsedMs() };
 +  }
 +}
