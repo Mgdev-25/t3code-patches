@@ -1,6 +1,10 @@
 // Run with: node --test scripts/*.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import {
   buildReport,
@@ -8,8 +12,10 @@ import {
   checkDesktopManifest,
   compareNightly,
   desktopState,
+  formatApplyFailureSummary,
   isPublishedServerBaseline,
   lastDesktopRelease,
+  parseSkipInput,
   parseUpdateManifest,
   patchChangeLines,
   preserveSameTagMergedNotices,
@@ -691,4 +697,302 @@ test("buildReport and releaseNotes handle optional serverArm64 states and legacy
   });
   assert.equal("serverArm64" in legacy, false);
   assert.doesNotMatch(releaseNotes(legacy), /Server arm64 archive/);
+});
+
+const STORE_SCRIPT = resolve(import.meta.dirname, "store.ts");
+const NIGHTLY_WORKFLOW = resolve(import.meta.dirname, "../.github/workflows/nightly.yml");
+
+function createApplyFixture(
+  patches: ReadonlyArray<{
+    readonly id: string;
+    readonly file: string;
+    readonly diff?: string;
+  }>,
+) {
+  const root = mkdtempSync(join(tmpdir(), "t3-store-apply-"));
+  const src = join(root, "upstream");
+  const store = join(root, "store");
+  mkdirSync(join(src, "apps/server/src"), { recursive: true });
+  mkdirSync(join(store, "patches/own"), { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: src });
+  writeFileSync(join(src, "apps/server/src/app.ts"), "export const value = 1;\n");
+
+  const list: PatchList = {
+    keepDays: 10,
+    upstream: [],
+    own: patches.map((patch, index) => ({
+      id: patch.id,
+      bug: index + 1,
+      file: patch.file,
+      title: `Patch ${patch.id}`,
+      summary: `Summary for ${patch.id}.`,
+      check: "test",
+      dropWhen: "merged upstream",
+    })),
+  };
+  writeFileSync(join(store, "patches.json"), `${JSON.stringify(list, null, 2)}\n`);
+  for (const patch of patches) {
+    if (patch.diff !== undefined) {
+      writeFileSync(join(store, patch.file), patch.diff);
+    }
+  }
+  return { root, src, store };
+}
+
+const cleanEnv = (extra?: Record<string, string>) => ({
+  ...process.env,
+  GITHUB_STEP_SUMMARY: "",
+  ...extra,
+});
+
+const CLEAN_SERVER_DIFF = [
+  "diff --git a/apps/server/src/app.ts b/apps/server/src/app.ts",
+  "--- a/apps/server/src/app.ts",
+  "+++ b/apps/server/src/app.ts",
+  "@@ -1 +1 @@",
+  "-export const value = 1;",
+  "+export const value = 2;",
+  "",
+].join("\n");
+
+const CONFLICTING_SERVER_DIFF = [
+  "diff --git a/apps/server/src/app.ts b/apps/server/src/app.ts",
+  "--- a/apps/server/src/app.ts",
+  "+++ b/apps/server/src/app.ts",
+  "@@ -1 +1 @@",
+  "-export const value = 999;",
+  "+export const value = 1000;",
+  "",
+].join("\n");
+
+const MIGRATION_DIFF = [
+  "diff --git a/apps/server/src/persistence/Migrations/999_bad.ts b/apps/server/src/persistence/Migrations/999_bad.ts",
+  "new file mode 100644",
+  "--- /dev/null",
+  "+++ b/apps/server/src/persistence/Migrations/999_bad.ts",
+  "@@ -0,0 +1 @@",
+  "+export const migration = true;",
+  "",
+].join("\n");
+
+test("apply exits 0 when every active patch applies cleanly", () => {
+  const { root, src, store } = createApplyFixture([
+    { id: "1-clean", file: "patches/own/1-clean.patch", diff: CLEAN_SERVER_DIFF },
+  ]);
+  try {
+    const out = join(root, "apply.json");
+    const run = spawnSync(process.execPath, [STORE_SCRIPT, "apply", "--src", src, "--out", out, "--skip", ""], {
+      cwd: store,
+      encoding: "utf8",
+      env: cleanEnv(),
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const result = JSON.parse(readFileSync(out, "utf8")) as ApplyResult;
+    assert.equal(result.applied.length, 1);
+    assert.equal(result.applied[0]?.id, "1-clean");
+    assert.deepEqual(result.skipped, []);
+    assert.deepEqual(result.failed, []);
+    assert.equal(result.server, true);
+    assert.equal(result.mobile, false);
+    assert.equal(readFileSync(join(src, "apps/server/src/app.ts"), "utf8"), "export const value = 2;\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("apply fails closed on any unrequested patch apply failure, refusal, or missing file and blocks report/publish", () => {
+  const { root, src, store } = createApplyFixture([
+    { id: "1-clean", file: "patches/own/1-clean.patch", diff: CLEAN_SERVER_DIFF },
+    { id: "2-conflict", file: "patches/own/2-conflict.patch", diff: CONFLICTING_SERVER_DIFF },
+    { id: "3-migration", file: "patches/own/3-migration.patch", diff: MIGRATION_DIFF },
+    { id: "4-missing", file: "patches/own/4-missing.patch" },
+  ]);
+  try {
+    const out = join(root, "apply.json");
+    const stepSummary = join(root, "step-summary.md");
+    const run = spawnSync(process.execPath, [STORE_SCRIPT, "apply", "--src", src, "--out", out, "--skip", ""], {
+      cwd: store,
+      encoding: "utf8",
+      env: cleanEnv({ GITHUB_STEP_SUMMARY: stepSummary }),
+    });
+    assert.equal(run.status, 1);
+    const result = JSON.parse(readFileSync(out, "utf8")) as ApplyResult;
+    assert.equal(result.applied.map((item) => item.id).join(","), "1-clean");
+    assert.deepEqual(result.skipped, []);
+    assert.deepEqual(
+      result.failed?.map((item) => item.id),
+      ["2-conflict", "3-migration", "4-missing"],
+    );
+    assert.match(result.failed?.[0]?.reason ?? "", /^does not apply:/);
+    assert.match(result.failed?.[1]?.reason ?? "", /database migration/);
+    assert.match(result.failed?.[2]?.reason ?? "", /patch file is missing/);
+    assert.equal(result.server, false);
+    assert.equal(result.mobile, false);
+
+    assert.match(run.stderr, /::error::Patch 2-conflict failed to apply: does not apply:/);
+    assert.match(run.stderr, /::error::Patch 3-migration failed to apply: adds a database migration/);
+    assert.match(run.stderr, /::error::Patch 4-missing failed to apply: patch file is missing:/);
+    const summary = readFileSync(stepSummary, "utf8");
+    assert.match(summary, /Patch apply failed closed \(3 active patches\)/);
+    assert.match(summary, /`2-conflict`: does not apply:/);
+    assert.match(summary, /`3-migration`: adds a database migration/);
+    assert.match(summary, /`4-missing`: patch file is missing:/);
+    assert.equal(summary.trim(), formatApplyFailureSummary(result.failed ?? []));
+
+    // Zero publish invariant: report refuses an apply.json with failed patches.
+    const planFile = join(root, "plan.json");
+    const noticesFile = join(root, "notices.json");
+    const reportOut = join(root, "out");
+    mkdirSync(reportOut, { recursive: true });
+    writeFileSync(
+      planFile,
+      JSON.stringify({ needed: true, tag: "v0.1.18-nightly.20261219.6491", version: "0.1.18-nightly.20261219.6491", latest: true }),
+    );
+    writeFileSync(noticesFile, "[]");
+    const reportRun = spawnSync(
+      process.execPath,
+      [
+        STORE_SCRIPT,
+        "report",
+        "--plan",
+        planFile,
+        "--apply",
+        out,
+        "--notices",
+        noticesFile,
+        "--server",
+        "copied",
+        "--android",
+        "not-needed",
+        "--desktop",
+        "not-needed",
+        "--out",
+        reportOut,
+      ],
+      { cwd: store, encoding: "utf8", env: cleanEnv() },
+    );
+    assert.notEqual(reportRun.status, 0);
+    assert.match(
+      reportRun.stderr,
+      /refusing to build release report with failed patches: 2-conflict, 3-migration, 4-missing/,
+    );
+
+    // Workflow publish job must require plan success and positive build-stage patch-apply verification.
+    const workflow = readFileSync(NIGHTLY_WORKFLOW, "utf8");
+    assert.match(
+      workflow,
+      /publish:\n\s+needs: \[plan, server, server-arm64, android, desktop\]\n\s+if: \$\{\{ !cancelled\(\) && needs\.plan\.result == 'success' && needs\.plan\.outputs\.needed == 'true' \}\}/,
+    );
+    for (const job of ["server", "server-arm64", "desktop", "android"]) {
+      assert.match(workflow, new RegExp(`name: apply-ok-${job}\\b`));
+    }
+    assert.match(workflow, /\$RUNNER_TEMP\/in\/apply-ok-\$job\/apply-\$job\.json/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("apply allows explicit manual --skip override while still failing closed on unskipped failures", () => {
+  const { root, src, store } = createApplyFixture([
+    { id: "1-clean", file: "patches/own/1-clean.patch", diff: CLEAN_SERVER_DIFF },
+    { id: "2-conflict", file: "patches/own/2-conflict.patch", diff: CONFLICTING_SERVER_DIFF },
+  ]);
+  try {
+    // Skipping only the clean patch still fails closed because 2-conflict was not skipped.
+    const partialOut = join(root, "apply-partial.json");
+    const partialRun = spawnSync(
+      process.execPath,
+      [STORE_SCRIPT, "apply", "--src", src, "--out", partialOut, "--skip", "1-clean"],
+      { cwd: store, encoding: "utf8", env: cleanEnv() },
+    );
+    assert.equal(partialRun.status, 1);
+    const partialResult = JSON.parse(readFileSync(partialOut, "utf8")) as ApplyResult;
+    assert.deepEqual(
+      partialResult.skipped.map((item) => item.id),
+      ["1-clean"],
+    );
+    assert.deepEqual(
+      partialResult.failed?.map((item) => item.id),
+      ["2-conflict"],
+    );
+
+    // Explicitly skipping the failing patch succeeds and records it in PATCHES.json.
+    const overrideOut = join(root, "apply-override.json");
+    const overrideRun = spawnSync(
+      process.execPath,
+      [STORE_SCRIPT, "apply", "--src", src, "--out", overrideOut, "--skip", "2-conflict"],
+      { cwd: store, encoding: "utf8", env: cleanEnv() },
+    );
+    assert.equal(overrideRun.status, 0, overrideRun.stderr);
+    const overrideResult = JSON.parse(readFileSync(overrideOut, "utf8")) as ApplyResult;
+    assert.deepEqual(
+      overrideResult.applied.map((item) => item.id),
+      ["1-clean"],
+    );
+    assert.deepEqual(
+      overrideResult.skipped.map((item) => ({ id: item.id, reason: item.reason })),
+      [{ id: "2-conflict", reason: "left out by the run input" }],
+    );
+    assert.deepEqual(overrideResult.failed, []);
+    assert.equal(overrideResult.server, true);
+
+    const planFile = join(root, "plan.json");
+    const noticesFile = join(root, "notices.json");
+    const reportOut = join(root, "out");
+    mkdirSync(reportOut, { recursive: true });
+    writeFileSync(
+      planFile,
+      JSON.stringify({ needed: true, tag: "v0.1.18-nightly.20261219.6491", version: "0.1.18-nightly.20261219.6491", latest: true }),
+    );
+    writeFileSync(noticesFile, "[]");
+    const reportRun = spawnSync(
+      process.execPath,
+      [
+        STORE_SCRIPT,
+        "report",
+        "--plan",
+        planFile,
+        "--apply",
+        overrideOut,
+        "--notices",
+        noticesFile,
+        "--server",
+        "built",
+        "--android",
+        "not-needed",
+        "--desktop",
+        "built",
+        "--out",
+        reportOut,
+      ],
+      { cwd: store, encoding: "utf8", env: cleanEnv() },
+    );
+    assert.equal(reportRun.status, 0, reportRun.stderr);
+    const patchesJson = JSON.parse(readFileSync(join(reportOut, "PATCHES.json"), "utf8")) as {
+      skipped: ReadonlyArray<{ id: string; reason: string }>;
+      needsRepair: boolean;
+    };
+    assert.deepEqual(
+      patchesJson.skipped.map((item) => ({ id: item.id, reason: item.reason })),
+      [{ id: "2-conflict", reason: "left out by the run input" }],
+    );
+    assert.equal(patchesJson.needsRepair, true);
+
+    // Explicit --skip all override works via CLI and leaves failed empty.
+    assert.deepEqual([...parseSkipInput(" a , , b ")], ["a", "b"]);
+    const skipAllOut = join(root, "apply-skip-all.json");
+    const skipAllRun = spawnSync(
+      process.execPath,
+      [STORE_SCRIPT, "apply", "--src", src, "--out", skipAllOut, "--skip", "all"],
+      { cwd: store, encoding: "utf8", env: cleanEnv() },
+    );
+    assert.equal(skipAllRun.status, 0, skipAllRun.stderr);
+    const skipAllResult = JSON.parse(readFileSync(skipAllOut, "utf8")) as ApplyResult;
+    assert.deepEqual(skipAllResult.failed, []);
+    assert.equal(skipAllResult.skipped.length, 2);
+    assert.equal(skipAllResult.server, false);
+    assert.equal(skipAllResult.mobile, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

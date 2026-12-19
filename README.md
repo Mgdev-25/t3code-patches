@@ -66,9 +66,12 @@ decisions.
     `com.t3tools.t3code.preview`, signed with the store key, with upstream's
     over-the-air updates off.
   - `PATCHES.json`: what was applied, what was left out and why, and notices.
-- A patch that does not apply is left out of that release and named in
-  `PATCHES.json`. A timer on Morgan's PC reads it and wakes one repair chat,
-  which follows `REPAIR.md`.
+- Any active patch that fails to apply (or is refused) fails closed in the
+  `plan` job so no degraded release is built or published. Only an explicit
+  manual `workflow_dispatch` `skip` input leaves a patch out (still recorded in
+  `PATCHES.json`). When a nightly is blocked, `patch-store-gate` detects the
+  missing release after the grace period and wakes one repair chat following
+  `REPAIR.md`.
 - A PR that upstream merged into the nightly leaves the list by itself. A PR
   with a new head keeps its pin. A closed PR stays until Morgan decides.
 - Releases older than 10 days are deleted. The newest one stays.

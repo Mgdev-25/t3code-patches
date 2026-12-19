@@ -4,7 +4,9 @@
 # It holds the Linux x64 desktop AppImage and its update manifest nightly-linux.yml, built
 # from the same tree as the server archive. A release that builds no AppImage keeps the
 # desktop files of the last store release. It holds the Android APK when a phone patch applies.
-# A patch that does not apply is left out and named in PATCHES.json.
+# Any active patch that fails to apply fails closed in `plan` (non-zero exit) so a degraded
+# release with missing features is never built or published. Only an explicit manual
+# `workflow_dispatch` `skip` input leaves a patch out (and records it in PATCHES.json).
 name: Nightly
 
 on:
@@ -17,7 +19,7 @@ on:
         required: false
         default: ""
       skip:
-        description: Patch IDs to leave out, comma separated, or "all". For tests.
+        description: Patch IDs to leave out, comma separated, or "all". Manual workflow_dispatch override only.
         required: false
         default: ""
       replace:
@@ -111,7 +113,7 @@ jobs:
         name: Try each patch
         if: steps.plan.outputs.needed == 'true'
         env:
-          SKIP: ${{ inputs.skip }}
+          SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
           node scripts/store.ts apply --src "$RUNNER_TEMP/upstream" --out "$RUNNER_TEMP/apply.json" --skip "$SKIP"
           jq -r '"server=\(.server)", "mobile=\(.mobile)"' "$RUNNER_TEMP/apply.json" >> "$GITHUB_OUTPUT"
@@ -163,10 +165,18 @@ jobs:
       - name: Apply the patches
         working-directory: store
         env:
-          SKIP: ${{ inputs.skip }}
+          SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
           node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-server.json" --skip "$SKIP"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-server.json")
+
+      - name: Upload patch apply verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: apply-ok-server
+          path: ${{ runner.temp }}/apply-server.json
+          if-no-files-found: error
+          retention-days: 3
 
       # Upstream's preview builds read the same 4 public T3 Connect values from .env.example.
       - name: Load the public T3 Connect values
@@ -291,10 +301,18 @@ jobs:
       - name: Apply the patches
         working-directory: store
         env:
-          SKIP: ${{ inputs.skip }}
+          SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
           node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-server-arm64.json" --skip "$SKIP"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-server-arm64.json")
+
+      - name: Upload patch apply verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: apply-ok-server-arm64
+          path: ${{ runner.temp }}/apply-server-arm64.json
+          if-no-files-found: error
+          retention-days: 3
 
       # Upstream's preview builds read the same 4 public T3 Connect values from .env.example.
       - name: Load the public T3 Connect values
@@ -406,10 +424,18 @@ jobs:
       - name: Apply the patches
         working-directory: store
         env:
-          SKIP: ${{ inputs.skip }}
+          SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
           node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-desktop.json" --skip "$SKIP"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-desktop.json")
+
+      - name: Upload patch apply verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: apply-ok-desktop
+          path: ${{ runner.temp }}/apply-desktop.json
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Load the public T3 Connect values
         run: |
@@ -517,10 +543,18 @@ jobs:
       - name: Apply the patches
         working-directory: store
         env:
-          SKIP: ${{ inputs.skip }}
+          SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
           node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-android.json" --skip "$SKIP"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-android.json")
+
+      - name: Upload patch apply verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: apply-ok-android
+          path: ${{ runner.temp }}/apply-android.json
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Load the public T3 Connect values
         run: |
@@ -621,7 +655,7 @@ jobs:
 
   publish:
     needs: [plan, server, server-arm64, android, desktop]
-    if: ${{ !cancelled() && needs.plan.outputs.needed == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.needed == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -640,6 +674,23 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: ${{ runner.temp }}/in
+
+      - name: Verify build-stage patch apply
+        env:
+          SERVER_RESULT: ${{ needs.server.result }}
+          SERVER_ARM64_RESULT: ${{ needs.server-arm64.result }}
+          DESKTOP_RESULT: ${{ needs.desktop.result }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+        run: |
+          for pair in "server:$SERVER_RESULT" "server-arm64:$SERVER_ARM64_RESULT" "desktop:$DESKTOP_RESULT" "android:$ANDROID_RESULT"; do
+            job="${pair%%:*}"
+            res="${pair#*:}"
+            [ "$res" = skipped ] && continue
+            if [ ! -f "$RUNNER_TEMP/in/apply-ok-$job/apply-$job.json" ]; then
+              echo "::error::$job ($res) did not complete patch apply cleanly; refusing to publish"
+              exit 1
+            fi
+          done
 
       - name: Collect the server archives
         id: server
