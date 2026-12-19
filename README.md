@@ -39,6 +39,9 @@ decisions.
     desktop, web, and mobile clients with server revision conflict handling and
     atomic JSON persistence (without a database migration), on 2026-12-06 in
     [t3code-patches issue 80](https://github.com/Mgdev-25/t3code-patches/issues/80#issuecomment-7453324099).
+  - `88-boot-fence`, holding automatic wakes for threads handed off to another
+    server, approved on 2026-12-06 in
+    [t3code-patches issue 88](https://github.com/Mgdev-25/t3code-patches/issues/88).
   - `104-google-gemini-tts`, direct Google Gemini TTS (`gemini-3.8-flash-tts`,
     `gemini-3.8-flash-lite-tts`) as a hosted Read Aloud provider across server,
     web/desktop, and mobile (without a database migration), authorized by Morgan
@@ -97,6 +100,27 @@ after [#53053](https://github.com/pingdotgg/t3code/pull/53053) and
 [#55404](https://github.com/pingdotgg/t3code/pull/55404) added account
 matching and token checks. Patch 79 still labels separate accounts that
 share a display name.
+
+### Startup fence for handed-off threads
+
+Leave `T3CODE_BOOT_FENCE_FILE` unset for normal operation. To prevent a second
+server from resuming the same work, set it to the path of a local JSON file.
+Atomically publish the file **before starting the server**. Supply every claimed
+thread ID, including each child, for example `["parent-id", "child-id"]`.
+Use `["*"]` to hold all automatic recovery and timed tasks until the list is
+known. An unreadable, missing or invalid configured file also holds them all.
+
+The server still reconciles interrupted runs and records child results so the
+parent can archive. It holds restart continuations, retries, automatic queue
+starts, child completion and linked question wakes, PR watch wakes, timed tasks
+and replay of saved webhooks. Normal API safeguards still apply.
+Resolve any pending human input or queued user messages
+before settlement. Keep the affected IDs fenced if a command fails.
+Settle and archive the claimed threads through T3, verify the results, then
+atomically replace the file with the remaining IDs or `[]`. The server reads it
+again at recovery and dispatch. A held one-time task remains due and can fire on
+the next poll if its target is still active when cleared. Removing the file
+does not clear the fence. Clearing does not replay a skipped restart continuation.
 
 ## Use
 
