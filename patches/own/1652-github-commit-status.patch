@@ -1,0 +1,66 @@
+diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
+index b33e550843..690c1a4965 100644
+--- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
++++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
+@@ -785,7 +785,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
+   );
+
+   it.effect.each(["forgejo", "github"] as const)(
+-    "polls running checks only without a live feed, even with cached PR detail: %s",
++    "polls running checks when commit statuses have no host event: %s",
+     (kind) =>
+       Effect.gen(function* () {
+         const orchestrator = yield* Orchestrator.OrchestratorV2;
+@@ -849,7 +849,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
+         let probes = 0;
+         let details = 0;
+         const provider = fakePullRequestProvider(kind, {
+-          ...(live && { changeRequestEvents: () => Stream.never }),
++          ...(live && {
++            changeRequestEvents: () => Stream.never,
++            getChangeRequestWatchFingerprint: () => {
++              probes++;
++              return Effect.succeed({ status, remarks: "unchanged" });
++            },
++          }),
+           getChangeRequest: () => {
+             details++;
+             return Effect.succeed({
+@@ -908,19 +914,16 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
+         yield* worker.drain();
+         assert.isTrue((yield* watch)?.checksPending);
+         assert.deepEqual(yield* summaries, ["#470: new comments"]);
+-        assert.equal(probes, live ? 0 : 1);
++        assert.equal(probes, live ? 2 : 1);
+         assert.equal(details, 1);
+         // Only the commit status changes. At t=60 the detail cached at t=10 is still valid.
+         status = "success";
+         yield* TestClock.adjust("17 seconds");
+         yield* worker.drain();
+-        assert.equal((yield* watch)?.checksPending, live);
+-        assert.deepEqual(
+-          yield* summaries,
+-          live ? ["#470: new comments"] : ["#470: new comments", "#470: checks passed"],
+-        );
++        assert.isFalse((yield* watch)?.checksPending);
++        assert.deepEqual(yield* summaries, ["#470: new comments", "#470: checks passed"]);
+         yield* TestClock.adjust("30 seconds");
+-        assert.equal(probes, live ? 0 : 2);
++        assert.equal(probes, live ? 3 : 2);
+         yield* setWatching(false);
+       }),
+   );
+diff --git a/apps/server/src/pullRequest/PullRequestService.ts b/apps/server/src/pullRequest/PullRequestService.ts
+index 8aad359687..f9d0234c86 100644
+--- a/apps/server/src/pullRequest/PullRequestService.ts
++++ b/apps/server/src/pullRequest/PullRequestService.ts
+@@ -5205,7 +5205,8 @@ const make = Effect.gen(function* () {
+         .some(
+           (api) =>
+             api.kind === kind &&
+-            api.changeRequestEvents === undefined &&
++            // GitHub streams check suites, but external CI can update only a commit status.
++            (kind === "github" || api.changeRequestEvents === undefined) &&
+             api.getChangeRequestChecks !== undefined,
+         ),
+     watchFingerprint: credentialCached((input) =>

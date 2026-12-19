@@ -1,16 +1,16 @@
 diff --git a/apps/mobile-nitro/src/features/home/HostPressurePill.tsx b/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
-index 2ae778f09e..d9d2b88672 100644
+index 838825d87e..2555cb66e9 100644
 --- a/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
 +++ b/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
-@@ -6,6 +6,7 @@ import {
-   type HostPressureHide,
-   hideHostPressure,
-   macOSMemoryMessage,
+@@ -8,6 +8,7 @@ import {
+   hostPressureExplanation,
+   hostPressureSummary,
+   hostPressureTitle,
 +  isLinkedRemoteEnvironment,
+   macOSMemoryMessage,
    shownHostPressureKinds,
  } from "@t3tools/client-runtime/host-pressure-dismissals";
- import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-@@ -85,6 +86,7 @@ export function HostPressurePill(props: {
+@@ -97,6 +98,7 @@ export function HostPressurePill(props: {
    const insets = useSafeArea("left", "right", "bottom");
    const configs = useAtomValue(environmentServerConfigsAtom);
    const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -18,7 +18,7 @@ index 2ae778f09e..d9d2b88672 100644
    const loaded = useAtomValue(preferencesLoadedAtom);
    const dismissals = useAtomValue(preferencesAtom, (prefs) => prefs.hostPressureDismissals);
    const now = useNowMinuteMs();
-@@ -94,9 +96,24 @@ export function HostPressurePill(props: {
+@@ -106,9 +108,24 @@ export function HostPressurePill(props: {
    if (loaded) {
      for (const [environmentId, config] of configs) {
        const pressure = config.hostPressure;
@@ -47,34 +47,34 @@ index 2ae778f09e..d9d2b88672 100644
          strained.push({
            environmentId,
 diff --git a/apps/mobile/src/features/home/HostPressurePill.tsx b/apps/mobile/src/features/home/HostPressurePill.tsx
-index e239da370b..31d0fc66f3 100644
+index cc6bf68aa0..ac317d4382 100644
 --- a/apps/mobile/src/features/home/HostPressurePill.tsx
 +++ b/apps/mobile/src/features/home/HostPressurePill.tsx
-@@ -5,6 +5,7 @@ import {
-   type HostPressureHide,
-   hideHostPressure,
-   macOSMemoryMessage,
+@@ -8,6 +8,7 @@ import {
+   hostPressureExplanation,
+   hostPressureSummary,
+   hostPressureTitle,
 +  isLinkedRemoteEnvironment,
+   macOSMemoryMessage,
    shownHostPressureKinds,
  } from "@t3tools/client-runtime/host-pressure-dismissals";
- import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-@@ -31,6 +32,7 @@ import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
- import { orchestrationEnvironment } from "../../state/orchestration";
+@@ -37,6 +38,7 @@ import { orchestrationEnvironment } from "../../state/orchestration";
  import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
  import { environmentPresentations } from "../../state/presentation";
+ import { useCanMoveThreads } from "../../state/threadHandoff";
 +import { environmentThreadShells } from "../../state/threads";
  import { useAtomCommand } from "../../state/use-atom-command";
  import { hostPressureAgentUsage } from "./hostPressureAgentUsage";
  
-@@ -59,6 +61,7 @@ export function HostPressurePill(props: {
-   const gt = useGT();
+@@ -68,6 +70,7 @@ export function HostPressurePill(props: {
+   const m = useMessages();
    const configs = useServerConfigs();
    const presentations = useAtomValue(environmentPresentations.presentationsAtom);
 +  const activeEnvironmentIds = useAtomValue(environmentThreadShells.activeEnvironmentIdsAtom);
    const preferences = useAtomValue(mobilePreferencesAtom);
    const savePreferences = useAtomCommand(saveMobilePreferences);
    const now = useNowMinuteMs();
-@@ -72,10 +75,25 @@ export function HostPressurePill(props: {
+@@ -81,10 +84,25 @@ export function HostPressurePill(props: {
        ? []
        : [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
            const pressure = config.hostPressure;
@@ -104,28 +104,27 @@ index e239da370b..31d0fc66f3 100644
              ? [
                  {
 diff --git a/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx b/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx
-index ce9a1fd16f..11e12d1728 100644
+index ff0f95ae8c..597f182dda 100644
 --- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx
 +++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.browser.test.tsx
-@@ -7,17 +7,26 @@ import { render } from "../../../test/render";
- import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
- import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
- 
--type Machine = { readonly environment: { readonly label: string }; hostPressure: HostPressure };
-+type Machine = {
-+  readonly environment: { readonly label: string };
+@@ -12,6 +12,7 @@ type Machine = {
+     readonly label: string;
+     readonly capabilities: { readonly threadHandoffBlocked?: boolean };
+   };
 +  readonly targetTag: "PrimaryConnectionTarget" | "BearerConnectionTarget";
-+  hostPressure: HostPressure;
-+};
+   hostPressure: HostPressure;
+ };
  const state = vi.hoisted(() => ({
-   configs: new Map<string, Machine>(),
+@@ -19,6 +20,8 @@ const state = vi.hoisted(() => ({
    disconnected: new Set<string>(),
-+  activeEnvironments: new Set<string>(),
    presentationsAtom: Symbol("presentationsAtom"),
    hostPressureAtom: Symbol("hostPressureAtom"),
++  activeEnvironments: new Set<string>(),
 +  activeEnvironmentIdsAtom: Symbol("activeEnvironmentIdsAtom"),
+   shell: null as object | null,
+   openHandoff: vi.fn(),
  }));
- vi.mock("../../state/presentation", () => ({
+@@ -26,6 +29,9 @@ vi.mock("../../state/presentation", () => ({
    environmentPresentations: { presentationsAtom: state.presentationsAtom },
    environmentHostPressureAtom: state.hostPressureAtom,
  }));
@@ -135,7 +134,7 @@ index ce9a1fd16f..11e12d1728 100644
  vi.mock("@effect/atom-react", async (importOriginal) => {
    const actual = await importOriginal<typeof import("@effect/atom-react")>();
    return {
-@@ -25,15 +34,21 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
+@@ -33,15 +39,21 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
      useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
        if (atom === state.presentationsAtom) {
          return new Map(
@@ -159,7 +158,7 @@ index ce9a1fd16f..11e12d1728 100644
        return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest);
      },
    };
-@@ -50,13 +65,25 @@ vi.mock("../chat/useForceStopThread", () => ({
+@@ -63,13 +75,25 @@ vi.mock("../chat/useForceStopThread", () => ({
    }),
  }));
  
@@ -182,20 +181,22 @@ index ce9a1fd16f..11e12d1728 100644
      Object.entries(machines).map(([label, pressure]) => [
        EnvironmentId.make(label),
        {
-         environment: { label },
+         environment: { label, capabilities: { threadHandoffBlocked: true } },
 +        targetTag: remote.has(label) ? "BearerConnectionTarget" : "PrimaryConnectionTarget",
          hostPressure: {
            ...CALM_HOST_PRESSURE,
            heaviestAgents: [
-@@ -107,4 +134,38 @@ describe("SidebarHostPressureWarning", () => {
-     await screen.rerender(<SidebarProvider key="returned">{warning}</SidebarProvider>);
-     await expect.element(trigger).toBeVisible();
+@@ -167,4 +191,44 @@ describe("SidebarHostPressureWarning", () => {
+       .element(page.getByRole("button", { name: "Move", exact: true }))
+       .not.toBeInTheDocument();
    });
 +
 +  it("hides io-only severe warnings on linked remote hosts with zero active threads", async () => {
 +    setup({ "omarchy-cloud": { io: "severe" } }, { remote: ["omarchy-cloud"], active: [] });
 +    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
-+    await expect.element(screen.getByRole("button", { name: "omarchy-cloud is overloaded" })).not.toBeInTheDocument();
++    await expect
++      .element(screen.getByRole("button", { name: "Disk I/O waits on omarchy-cloud" }))
++      .not.toBeInTheDocument();
 +  });
 +
 +  it("shows io-only severe warnings on linked remote hosts when active threads run", async () => {
@@ -204,13 +205,17 @@ index ce9a1fd16f..11e12d1728 100644
 +      { remote: ["omarchy-cloud"], active: ["omarchy-cloud"] },
 +    );
 +    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
-+    await expect.element(screen.getByRole("button", { name: "omarchy-cloud is overloaded" })).toBeVisible();
++    await expect
++      .element(screen.getByRole("button", { name: "Disk I/O waits on omarchy-cloud" }))
++      .toBeVisible();
 +  });
 +
 +  it("keeps io-only severe warnings visible on the local primary host at zero active threads", async () => {
 +    setup({ "nobara-xmg": { io: "severe" } }, { remote: [], active: [] });
 +    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
-+    await expect.element(screen.getByRole("button", { name: "nobara-xmg is overloaded" })).toBeVisible();
++    await expect
++      .element(screen.getByRole("button", { name: "Disk I/O waits on nobara-xmg" }))
++      .toBeVisible();
 +  });
 +
 +  it.each([
@@ -227,26 +232,26 @@ index ce9a1fd16f..11e12d1728 100644
 +  );
  });
 diff --git a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
-index 93d055f416..a5ec805ec9 100644
+index bb8789fcf1..254315ad0c 100644
 --- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
 +++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
-@@ -6,6 +6,7 @@ import {
-   HostPressureDismissals,
-   hideHostPressure,
-   macOSMemoryMessage,
+@@ -9,6 +9,7 @@ import {
+   hostPressureExplanation,
+   hostPressureSummary,
+   hostPressureTitle,
 +  isLinkedRemoteEnvironment,
+   macOSMemoryMessage,
    shownHostPressureKinds,
  } from "@t3tools/client-runtime/host-pressure-dismissals";
- import {
-@@ -26,6 +27,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
- import { formatBytes } from "../../lib/formatBytes";
+@@ -31,6 +32,7 @@ import { formatBytes } from "../../lib/formatBytes";
  import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
  import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
+ import { canMoveThreadsAtom, openThreadHandoffDialog } from "../../state/threadHandoff";
 +import { environmentThreadShells } from "../../state/threads";
  import { buildThreadRouteParams } from "../../threadRoutes";
  import { useForceStopThread } from "../chat/useForceStopThread";
  import { Button, InlineButton } from "../ui/button";
-@@ -50,15 +52,31 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
+@@ -55,15 +57,31 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
    const configs = useServerConfigs();
    const pressures = useAtomValue(environmentHostPressureAtom);
    const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -282,12 +287,12 @@ index 93d055f416..a5ec805ec9 100644
        ? [{ environmentId, label: config.environment.label, pressure, kinds }]
        : [];
 diff --git a/packages/client-runtime/src/hostPressureDismissals.test.ts b/packages/client-runtime/src/hostPressureDismissals.test.ts
-index 34f9d08233..69665506eb 100644
+index f4eea0124c..52587204a9 100644
 --- a/packages/client-runtime/src/hostPressureDismissals.test.ts
 +++ b/packages/client-runtime/src/hostPressureDismissals.test.ts
-@@ -6,7 +6,11 @@ import {
+@@ -7,7 +7,11 @@ import {
  } from "@t3tools/contracts";
- import { describe, expect, it } from "vite-plus/test";
+ import { describe, expect, it, vi } from "vite-plus/test";
  
 -import { hideHostPressure, shownHostPressureKinds } from "./hostPressureDismissals.ts";
 +import {
@@ -298,7 +303,7 @@ index 34f9d08233..69665506eb 100644
  
  const studio = EnvironmentId.make("studio");
  const HOUR = 60 * 60 * 1000;
-@@ -42,4 +46,70 @@ describe("host pressure dismissals", () => {
+@@ -57,4 +61,70 @@ describe("host pressure dismissals", () => {
      });
      expect(shownHostPressureKinds(hidden, alsoFull, 7_000)).toEqual(["disk"]);
    });
@@ -519,7 +524,7 @@ index 3a70fabd33..cd9273d03f 100644
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
-index d87eb1647a..214ea7b917 100644
+index b5eb449c86..cfad03804b 100644
 --- a/packages/client-runtime/src/state/threadShell.ts
 +++ b/packages/client-runtime/src/state/threadShell.ts
 @@ -14,7 +14,7 @@ import {
@@ -531,7 +536,7 @@ index d87eb1647a..214ea7b917 100644
  import * as DateTime from "effect/DateTime";
  import * as Option from "effect/Option";
  import { AsyncResult, Atom } from "effect/reactivity";
-@@ -55,6 +55,40 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
+@@ -57,6 +57,40 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
    ReadonlyArray<ScopedThreadRef>
  > = new Map();
  
@@ -572,7 +577,7 @@ index d87eb1647a..214ea7b917 100644
  // An async question outlives the subagent's run, but once that run ends the
  // parent is no longer waiting on the answer, so it stops counting as input.
  // The activity run stays set when a follow-up is queued behind a blocked run;
-@@ -536,6 +570,26 @@ export function createEnvironmentThreadShellAtoms(input: {
+@@ -595,6 +629,26 @@ export function createEnvironmentThreadShellAtoms(input: {
      }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
    );
  
@@ -597,9 +602,9 @@ index d87eb1647a..214ea7b917 100644
 +  }).pipe(Atom.withLabel("environment-active-thread-environments"));
 +
    // Parents with a task at work on another connected environment.
-   let previousRemoteWork: ReadonlySet<string> = new Set();
-   const remoteWorkAtom = Atom.make((get) => {
-@@ -1211,6 +1265,7 @@ export function createEnvironmentThreadShellAtoms(input: {
+   const EMPTY_REMOTE_WORK: ReadonlySet<string> = new Set();
+   let previousRemoteWork: ReadonlySet<string> = EMPTY_REMOTE_WORK;
+@@ -1400,6 +1454,7 @@ export function createEnvironmentThreadShellAtoms(input: {
  
    return {
      environmentThreadsAtom,

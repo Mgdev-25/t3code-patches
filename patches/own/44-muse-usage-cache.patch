@@ -1,8 +1,8 @@
 diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
-index e4921e4d7d..9e709d2fe0 100644
+index 5fbaa1adda..13ee70d9aa 100644
 --- a/packages/provider-core/src/server/managedProvider.ts
 +++ b/packages/provider-core/src/server/managedProvider.ts
-@@ -33,6 +33,7 @@ interface ProviderSnapshotState {
+@@ -34,6 +34,7 @@ interface ProviderSnapshotState {
    readonly enrichmentGeneration: number;
    // null preserves an explicitly cleared plan across probes and enrichment.
    readonly usageAuthLabel: string | null | undefined;
@@ -10,7 +10,7 @@ index e4921e4d7d..9e709d2fe0 100644
    readonly checked: boolean;
    // False while an explicit refresh holds publication for its one-shot enrichment.
    readonly published: boolean;
-@@ -147,6 +148,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -150,6 +151,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
      snapshot: initialSnapshot,
      enrichmentGeneration: 0,
      usageAuthLabel: undefined,
@@ -18,7 +18,7 @@ index e4921e4d7d..9e709d2fe0 100644
      checked: false,
      published: true,
    });
-@@ -352,9 +354,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -355,9 +357,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
            // Some account logins identify the account by display label instead of email.
            const identity = (auth: ServerProvider["auth"]) =>
              auth.email?.toLowerCase() ?? (auth.type === "accountLogin" ? auth.label : undefined);
@@ -39,10 +39,10 @@ index e4921e4d7d..9e709d2fe0 100644
 +              probedIdentity === undefined &&
 +              previousIdentity !== undefined) ||
 +            differs(probedIdentity, previousIdentity) ||
-             (probedSnapshot.auth.workspaceId !== undefined &&
-               probedSnapshot.auth.workspaceId !== previous.workspaceId);
+             differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
            const usageLimits = switchedAccount
-@@ -376,6 +390,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+             ? probedSnapshot.usageLimits
+@@ -382,6 +396,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
              usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
                ? state.usageAuthLabel
                : undefined;
@@ -53,7 +53,7 @@ index e4921e4d7d..9e709d2fe0 100644
            const labeledProbe =
              usageAuthLabel === undefined
                ? probedSnapshot
-@@ -398,6 +416,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -404,6 +422,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                snapshot: next,
                enrichmentGeneration: nextGeneration,
                usageAuthLabel,
@@ -62,10 +62,10 @@ index e4921e4d7d..9e709d2fe0 100644
                published: !deferPublish,
              },
 diff --git a/packages/provider-muse/src/server/driver.ts b/packages/provider-muse/src/server/driver.ts
-index 351e906684..43da8cdcdb 100644
+index 4fd32b54f6..8d3d4404c7 100644
 --- a/packages/provider-muse/src/server/driver.ts
 +++ b/packages/provider-muse/src/server/driver.ts
-@@ -34,7 +34,8 @@ import {
+@@ -37,7 +37,8 @@ import {
  } from "./usageLimits.ts";
  import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
  import { museUsageReader } from "./usage.ts";
@@ -75,7 +75,7 @@ index 351e906684..43da8cdcdb 100644
  import type * as MuseUsageHome from "./MuseUsageHome.ts";
  import {
    defaultProviderContinuationIdentity,
-@@ -128,6 +129,14 @@ export const MuseDriver: ProviderDriver<
+@@ -131,6 +132,14 @@ export const MuseDriver: ProviderDriver<
      // Serialize state changes and publication; CLI reads run outside this permit
      // so slow refreshes cannot block the adapter's notification stream.
      const usagePermit = yield* Semaphore.make(1);
@@ -90,7 +90,7 @@ index 351e906684..43da8cdcdb 100644
      const withUsageLimits = Effect.fn("MuseDriver.withUsageLimits")(function* (
        provider: ServerProviderDraft,
      ) {
-@@ -136,7 +145,13 @@ export const MuseDriver: ProviderDriver<
+@@ -139,7 +148,13 @@ export const MuseDriver: ProviderDriver<
          environment: processEnvironment,
          cwd,
          provider,
@@ -105,30 +105,30 @@ index 351e906684..43da8cdcdb 100644
        });
        return refreshed.provider;
      });
-@@ -233,6 +248,14 @@ export const MuseDriver: ProviderDriver<
-         // A host from before a logout or another login reports for an account
-         // that is gone, and signed out there is no account to report for.
-         if (hostGeneration !== account.generation || account.identity === null) return;
-+        const publishedCache = yield* Ref.get(cacheFallbackPublished);
-+        if (
-+          publishedCache &&
-+          publishedCache.generation === account.generation &&
-+          usage.observedAtMs < publishedCache.usage.observedAtMs
-+        ) {
-+          return;
-+        }
-         // Every session's host reports; an older report arriving late must not win.
-         const newer = yield* Ref.modify(latestUsage, (previous) =>
-           previous && previous.usage.observedAtMs >= usage.observedAtMs
-@@ -259,6 +282,8 @@ export const MuseDriver: ProviderDriver<
-           complete: true,
-           ...(authLabel !== undefined ? { authLabel } : {}),
-         });
-+        yield* Ref.set(cacheFallbackPublished, undefined);
-+        yield* usageCache.write(auth, usage);
-       }, usagePermit.withPermits(1)),
-       ...(eventLoggers.native ? { nativeEventLogger: eventLoggers.native } : {}),
-       continuationRequests,
+@@ -245,6 +260,14 @@ export const MuseDriver: ProviderDriver<
+             // A host from before a logout or another login reports for an account
+             // that is gone, and signed out there is no account to report for.
+             if (hostGeneration !== account.generation || account.identity === null) return;
++            const publishedCache = yield* Ref.get(cacheFallbackPublished);
++            if (
++              publishedCache &&
++              publishedCache.generation === account.generation &&
++              usage.observedAtMs < publishedCache.usage.observedAtMs
++            ) {
++              return;
++            }
+             // Every session's host reports; an older report arriving late must not win.
+             const newer = yield* Ref.modify(latestUsage, (previous) =>
+               previous && previous.usage.observedAtMs >= usage.observedAtMs
+@@ -271,6 +294,8 @@ export const MuseDriver: ProviderDriver<
+               complete: true,
+               ...(authLabel !== undefined ? { authLabel } : {}),
+             });
++            yield* Ref.set(cacheFallbackPublished, undefined);
++            yield* usageCache.write(auth, usage);
+           }, usagePermit.withPermits(1)),
+         }),
+     });
 diff --git a/packages/provider-muse/src/server/usageCache.test.ts b/packages/provider-muse/src/server/usageCache.test.ts
 new file mode 100644
 index 0000000000..83e66302ea

@@ -137,10 +137,10 @@ index aabfafea34..345a2f0af8 100644
  
  describe("resolveUsageLimitsAfterProbe", () => {
 diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
-index a641887b69..68613e91b8 100644
+index 4aaab1f7ec..4513fb66bc 100644
 --- a/packages/provider-core/src/server/usageLimits.ts
 +++ b/packages/provider-core/src/server/usageLimits.ts
-@@ -74,7 +74,11 @@ export function applyUsageLimitsUpdate(input: {
+@@ -119,7 +119,11 @@ export function applyUsageLimitsUpdate(input: {
        previous.windows.every((window, index) => usageWindowEquals(window, next.windows[index]!))
      )
        return previous;
@@ -153,34 +153,28 @@ index a641887b69..68613e91b8 100644
    }
    if (update.windows.length === 0) {
      return previous;
-@@ -107,6 +111,7 @@ export function applyUsageLimitsUpdate(input: {
+@@ -156,6 +160,7 @@ export function applyUsageLimitsUpdate(input: {
    return {
-     ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
+     ...limits,
      ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
-+    ...(previous?.credits !== undefined ? { credits: previous.credits } : {}),
++    ...(previous?.credits ? { credits: previous.credits } : {}),
      ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
      ...(unavailable !== undefined ? { unavailable } : {}),
    };
 diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
-index a217341879..9c52302e2e 100644
+index 7ba9c5ed08..18d4603c5d 100644
 --- a/packages/shared/src/usageLimits.ts
 +++ b/packages/shared/src/usageLimits.ts
-@@ -64,10 +64,15 @@ export function exhaustedUsageWindow(
+@@ -130,6 +130,12 @@ export function exhaustedUsageWindow(
+         );
+       });
      }
-     case "codex": {
-       // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
--      const hasPlanWindows = windows.some(
--        (window) => window.id === "primary" || window.id === "secondary",
-+      const isPlanWindow = (window: ServerProviderUsageWindow) =>
-+        window.id === "primary" || window.id === "secondary";
-+      const hasPlanWindows = windows.some(isPlanWindow);
-+      // Codex runs on credits past a full plan window, as long as credits remain.
-+      const credits = provider?.usageLimits?.credits;
-+      const onCredits = credits?.hasCredits === true || credits?.unlimited === true;
-+      return exhausted.find((window) =>
-+        isPlanWindow(window) ? !onCredits : window.id !== "individual" || !hasPlanWindows,
-       );
--      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
-     }
++    case "codex": {
++      const credits = provider.usageLimits?.credits;
++      return credits?.hasCredits || credits?.unlimited
++        ? exhausted.find(({ id }) => id !== "primary" && id !== "secondary")
++        : exhausted[0];
++    }
      case "opencode":
        return exhausted.find(
+         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
