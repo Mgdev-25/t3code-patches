@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 2be949f8cb..4f74ef8352 100644
+index 80e70245f0..01c5c7667b 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -127,6 +127,7 @@ import * as DateTime from "effect/DateTime";
+@@ -135,6 +135,7 @@ import * as DateTime from "effect/DateTime";
  import * as Duration from "effect/Duration";
  import * as Effect from "effect/Effect";
  import * as Exit from "effect/Exit";
@@ -10,7 +10,7 @@ index 2be949f8cb..4f74ef8352 100644
  import * as FiberMap from "effect/FiberMap";
  import * as FiberSet from "effect/FiberSet";
  import * as FileSystem from "effect/FileSystem";
-@@ -213,6 +214,7 @@ import {
+@@ -226,6 +227,7 @@ import {
    threadShellFromProjection,
    ProjectionStoreV2,
    type ProjectionRecordField,
@@ -18,7 +18,7 @@ index 2be949f8cb..4f74ef8352 100644
    type ProjectionTimelinePage,
    type ProjectionTimelinePageOptions,
    type ProjectionRecordFilter,
-@@ -1940,6 +1942,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -1966,6 +1968,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    >();
    const messageIntake = yield* KeyedLock.make<ThreadId>();
    const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
@@ -30,43 +30,51 @@ index 2be949f8cb..4f74ef8352 100644
    // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
    const { managedPolicy } = serverSettings;
    const runtimeModeCeiling: RuntimeModeCeiling | undefined =
-@@ -2404,7 +2411,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2453,7 +2460,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
  
    const offerDelegatedCompletionDelivery =
      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
--    Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId) {
+-    Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId, delayMs?: number) {
 +    Effect.fnUntraced(function* (
 +      threadId: ThreadId,
 +      parentRunId: RunId,
++      delayMs?: number,
 +      releaseHold = false,
 +    ): Effect.fn.Return<void, ProjectionStoreV2Error> {
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -2436,6 +2447,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2485,6 +2497,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
            return;
        }
-+      if (message === undefined && !releaseHold) {
-+        const records = yield* projectionStore.getThreadRecords(threadId, ["runs", "subagents"]);
-+        const idle = !records.runs.some((run) => isLiveRun(run) || run.status === "queued");
-+        const runningSibling = records.subagents.some(
-+          (task) =>
-+            task.origin === "app_owned" &&
-+            !delivery.taskIds.includes(task.id) &&
-+            (task.status === "pending" || task.status === "running" || task.status === "waiting"),
++      if (message === undefined && !releaseHold && delivery.taskIds.length === 1) {
++        // A waiting run has ended its turn. Only queued and live runs prevent an idle hold.
++        const { runs, subagents } = yield* projectionStore.getThreadRecords(
++          threadId,
++          ["runs", "subagents"],
++          {
++            runStatuses: ["queued", "preparing", "starting", "running"],
++            subagentIds: delivery.taskIds,
++          },
 +        );
-+        // The reserved delivery and its children's finish times survive a restart.
-+        const finishTimes = records.subagents.flatMap((task) =>
-+          delivery.taskIds.includes(task.id) && task.completedAt !== null
-+            ? [DateTime.toEpochMillis(task.completedAt)]
-+            : [],
-+        );
++        // The reserved delivery and the child's finish time survive a restart.
++        const completedAt = subagents[0]?.completedAt;
 +        const remaining =
-+          finishTimes.length === 0
++          completedAt == null
 +            ? 0
-+            : Math.min(...finishTimes) + 120_000 - DateTime.toEpochMillis(yield* DateTime.now);
-+        if (idle && runningSibling && delivery.taskIds.length === 1 && remaining > 0) {
++            : DateTime.toEpochMillis(completedAt) +
++              120_000 -
++              DateTime.toEpochMillis(yield* DateTime.now);
++        const siblings =
++          runs.length === 0 && remaining > 0
++            ? (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
++                subagentStatuses: ["pending", "running", "waiting"],
++              })).subagents
++            : [];
++        if (
++          siblings.some((task) => task.origin === "app_owned" && task.id !== delivery.taskIds[0])
++        ) {
 +          if (!heldCompletionDeliveries.has(delivery.messageId)) {
 +            const fiber = yield* Effect.sleep(`${remaining} millis`).pipe(
 +              Effect.andThen(
@@ -98,7 +106,7 @@ index 2be949f8cb..4f74ef8352 100644
        const projection = yield* projectionStore.getThreadRecords(threadId, ["providerThreads"], {
          providerThreadIds: parentRun.providerThreadId === null ? [] : [parentRun.providerThreadId],
        });
-@@ -17542,8 +17601,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -17859,8 +17926,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
        yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
  
@@ -113,12 +121,17 @@ index 2be949f8cb..4f74ef8352 100644
 +        heldRuns.add(completionPlan.parentRun.id);
 +      }
 +      for (const parentRunId of heldRuns) {
-+        yield* offerDelegatedCompletionDelivery(parentThreadId, parentRunId, releaseHold);
++        yield* offerDelegatedCompletionDelivery(
++          parentThreadId,
++          parentRunId,
++          undefined,
++          releaseHold,
++        );
        }
      },
    );
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 9e31faf1c9..3b731cf3e6 100644
+index 192a53ffcb..27341fd745 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -1,3 +1,4 @@
@@ -126,7 +139,7 @@ index 9e31faf1c9..3b731cf3e6 100644
  import { FetchHttpClient } from "effect/http";
  import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
  import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-@@ -53,6 +54,7 @@ import {
+@@ -54,6 +55,7 @@ import {
    ThreadId,
  } from "@t3tools/contracts";
  import * as Effect from "effect/Effect";
@@ -134,7 +147,7 @@ index 9e31faf1c9..3b731cf3e6 100644
  import * as DateTime from "effect/DateTime";
  import * as Deferred from "effect/Deferred";
  import * as Fiber from "effect/Fiber";
-@@ -5641,3 +5643,634 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
+@@ -5949,3 +5951,628 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
      );
    },
  );
@@ -299,9 +312,6 @@ index 9e31faf1c9..3b731cf3e6 100644
 +  });
 +
 +const reconcileCommandId = (name: string) => CommandId.make(`command:runtime-reconcile:${name}`);
-+
-+const parentProviderThreadId = (threadId: ThreadId) =>
-+  ProviderThreadId.make(`provider-thread:${String(threadId).replace("thread:", "")}`);
 +
 +const runEvent = (input: {
 +  readonly threadId: ThreadId;
@@ -553,219 +563,216 @@ index 9e31faf1c9..3b731cf3e6 100644
 +    return { orchestrator, sink, now, threadId, runId, children, offer, complete, deliver };
 +  });
 +
-+it.layer(layerTest)(
-+  "idle parent notice hold",
-+  (it) => {
-+    it.effect("groups two child ends 30 seconds apart into one notice run", () =>
-+      Effect.gen(function* () {
-+        const test = yield* seedNoticeHold("notice-hold-pair", 2);
-+        yield* Effect.gen(function* () {
-+          yield* test.complete(0);
-+          assert.equal(test.offer.mock.calls.length, 0);
-+          yield* TestClock.adjust("30 seconds");
-+          yield* test.complete(1);
-+          assert.equal(test.offer.mock.calls.length, 1);
-+          assert.deepEqual(
-+            yield* test.deliver,
-+            test.children.map((child) => child.taskId),
-+          );
-+          yield* TestClock.adjust("120 seconds");
-+          assert.equal(test.offer.mock.calls.length, 1);
-+        }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
-+      }),
-+    );
++it.layer(layerTest)("idle parent notice hold", (it) => {
++  it.effect("groups two child ends 30 seconds apart into one notice run", () =>
++    Effect.gen(function* () {
++      const test = yield* seedNoticeHold("notice-hold-pair", 2);
++      yield* Effect.gen(function* () {
++        yield* test.complete(0);
++        assert.equal(test.offer.mock.calls.length, 0);
++        yield* TestClock.adjust("30 seconds");
++        yield* test.complete(1);
++        assert.equal(test.offer.mock.calls.length, 1);
++        assert.deepEqual(
++          yield* test.deliver,
++          test.children.map((child) => child.taskId),
++        );
++        yield* TestClock.adjust("120 seconds");
++        assert.equal(test.offer.mock.calls.length, 1);
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }),
++  );
 +
-+    it.effect("releases on the next child end while a third child still runs", () =>
-+      Effect.gen(function* () {
-+        const test = yield* seedNoticeHold("notice-hold-three", 3);
-+        yield* Effect.gen(function* () {
-+          yield* test.complete(0);
-+          assert.equal(test.offer.mock.calls.length, 0);
-+          yield* TestClock.adjust("30 seconds");
-+          yield* test.complete(1);
-+          assert.equal(test.offer.mock.calls.length, 1);
-+          assert.deepEqual(
-+            yield* test.deliver,
-+            test.children.slice(0, 2).map((child) => child.taskId),
-+          );
-+        }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
-+      }),
-+    );
++  it.effect("releases on the next child end while a third child still runs", () =>
++    Effect.gen(function* () {
++      const test = yield* seedNoticeHold("notice-hold-three", 3);
++      yield* Effect.gen(function* () {
++        yield* test.complete(0);
++        assert.equal(test.offer.mock.calls.length, 0);
++        yield* TestClock.adjust("30 seconds");
++        yield* test.complete(1);
++        assert.equal(test.offer.mock.calls.length, 1);
++        assert.deepEqual(
++          yield* test.deliver,
++          test.children.slice(0, 2).map((child) => child.taskId),
++        );
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }),
++  );
 +
-+    it.effect("releases notices across parent runs on the next child end", () =>
-+      Effect.gen(function* () {
-+        const test = yield* seedNoticeHold("notice-hold-cross-run", 3);
-+        yield* Effect.gen(function* () {
-+          const parent = yield* test.orchestrator.getThreadProjection(test.threadId);
-+          const firstRun = parent.runs.find((run) => run.id === test.runId)!;
-+          const secondRunId = RunId.make("run:notice-hold-cross-run:2");
-+          yield* test.sink.write({
-+            commandId: reconcileCommandId("notice-hold-cross-run-second-parent"),
-+            events: [
-+              runEvent({
-+                threadId: test.threadId,
-+                runId: secondRunId,
-+                ordinal: 2,
-+                status: "completed",
-+                providerThreadId: firstRun.providerThreadId!,
-+                now: test.now,
-+              }),
-+              ...test.children.slice(1).map((child) => ({
-+                id: EventId.make(`event:notice-hold-cross-run-parent:${child.taskId}`),
-+                type: "subagent.updated" as const,
-+                threadId: test.threadId,
-+                runId: secondRunId,
-+                nodeId: child.taskId,
-+                occurredAt: test.now,
-+                payload: {
-+                  ...parent.subagents.find((task) => task.id === child.taskId)!,
-+                  runId: secondRunId,
-+                },
-+              })),
-+            ],
-+          });
-+          yield* test.complete(0);
-+          assert.equal(test.offer.mock.calls.length, 0);
-+          yield* TestClock.adjust("30 seconds");
-+          yield* test.complete(1);
-+          assert.equal(test.offer.mock.calls.length, 2);
-+          assert.deepEqual(
-+            test.offer.mock.calls.map(([request]) => request.delegatedCompletion?.parentRunId),
-+            [test.runId, secondRunId],
-+          );
-+          const queued = test.offer.mock.calls.map(([request]) => request);
-+          for (const [index, parentRunId] of [test.runId, secondRunId].entries()) {
-+            const request = queued[index]!;
-+            assert.equal(request.threadId, test.threadId);
-+            const projection = yield* test.orchestrator.getThreadProjection(test.threadId);
-+            const delivery = projection.runs.find((run) => run.id === parentRunId)!
-+              .delegatedCompletion!.delivery!;
-+            assert.equal(request.delegatedCompletion?.messageId, delivery.messageId);
-+            assert.deepEqual(delivery.taskIds, [test.children[index]!.taskId]);
-+            yield* test.orchestrator.dispatch({
-+              type: "message.dispatch",
-+              commandId: CommandId.make(`command:notice-hold-cross-run-deliver:${index}`),
++  it.effect("releases notices across parent runs on the next child end", () =>
++    Effect.gen(function* () {
++      const test = yield* seedNoticeHold("notice-hold-cross-run", 3);
++      yield* Effect.gen(function* () {
++        const parent = yield* test.orchestrator.getThreadProjection(test.threadId);
++        const firstRun = parent.runs.find((run) => run.id === test.runId)!;
++        const secondRunId = RunId.make("run:notice-hold-cross-run:2");
++        yield* test.sink.write({
++          commandId: reconcileCommandId("notice-hold-cross-run-second-parent"),
++          events: [
++            runEvent({
 +              threadId: test.threadId,
-+              messageId: delivery.messageId,
-+              text: "Delegated tasks finished.",
-+              attachments: [],
-+              createdBy: "agent",
-+              creationSource: "server",
-+              dispatchMode: { type: "queue_after_active" },
-+              delegatedCompletion: {
-+                parentRunId,
-+                generation: delivery.generation,
-+                taskIds: delivery.taskIds,
-+              },
-+            });
-+          }
-+          const delivered = yield* test.orchestrator.getThreadProjection(test.threadId);
-+          const notices = delivered.messages.filter((message) => message.delegatedCompletion);
-+          assert.lengthOf(notices, 2);
-+          assert.deepEqual(
-+            [test.runId, secondRunId].map((parentRunId) => {
-+              const message = notices.find(
-+                (notice) => notice.delegatedCompletion!.parentRunId === parentRunId,
-+              )!;
-+              return delivered.runs.find((run) => run.id === message.runId)!.status;
++              runId: secondRunId,
++              ordinal: 2,
++              status: "completed",
++              providerThreadId: firstRun.providerThreadId!,
++              now: test.now,
 +            }),
-+            ["starting", "queued"],
-+          );
-+          assert.equal(
-+            delivered.subagents.find((task) => task.id === test.children[2]!.taskId)!.status,
-+            "running",
-+          );
-+          yield* TestClock.adjust("120 seconds");
-+          assert.equal(test.offer.mock.calls.length, 2);
-+        }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
-+      }),
-+    );
-+
-+    it.effect.each([30, 130])("restores the saved hold after a restart at %s seconds", (elapsed) =>
-+      Effect.gen(function* () {
-+        const test = yield* seedNoticeHold(`notice-hold-restart-${elapsed}`, 2);
-+        yield* Effect.gen(function* () {
-+          const parent = yield* test.orchestrator.getThreadProjection(test.threadId);
-+          const first = parent.subagents.find((task) => task.id === test.children[0]!.taskId)!;
-+          const run = parent.runs.find((run) => run.id === test.runId)!;
-+          yield* test.sink.write({
-+            commandId: reconcileCommandId(`notice-hold-restart-${elapsed}`),
-+            events: [
-+              {
-+                id: EventId.make(`event:notice-hold-restart-${elapsed}-task`),
-+                type: "subagent.updated",
-+                threadId: test.threadId,
-+                runId: test.runId,
-+                nodeId: first.id,
-+                occurredAt: test.now,
-+                payload: {
-+                  ...first,
-+                  status: "completed",
-+                  result: "Finished before restart.",
-+                  completedAt: test.now,
-+                  completionDelivery: { state: "claimed", observedByRunId: null },
-+                },
++            ...test.children.slice(1).map((child) => ({
++              id: EventId.make(`event:notice-hold-cross-run-parent:${child.taskId}`),
++              type: "subagent.updated" as const,
++              threadId: test.threadId,
++              runId: secondRunId,
++              nodeId: child.taskId,
++              occurredAt: test.now,
++              payload: {
++                ...parent.subagents.find((task) => task.id === child.taskId)!,
++                runId: secondRunId,
 +              },
-+              {
-+                id: EventId.make(`event:notice-hold-restart-${elapsed}-run`),
-+                type: "run.updated",
-+                threadId: test.threadId,
-+                runId: test.runId,
-+                occurredAt: test.now,
-+                payload: {
-+                  ...run,
-+                  delegatedCompletion: {
-+                    disposition: "open",
-+                    nextGeneration: 2,
-+                    delivery: {
-+                      generation: 1,
-+                      messageId: MessageId.make(`message:notice-hold-restart-${elapsed}`),
-+                      taskIds: [first.id],
-+                    },
++            })),
++          ],
++        });
++        yield* test.complete(0);
++        assert.equal(test.offer.mock.calls.length, 0);
++        yield* TestClock.adjust("30 seconds");
++        yield* test.complete(1);
++        assert.equal(test.offer.mock.calls.length, 2);
++        assert.deepEqual(
++          test.offer.mock.calls.map(([request]) => request.delegatedCompletion?.parentRunId),
++          [test.runId, secondRunId],
++        );
++        const queued = test.offer.mock.calls.map(([request]) => request);
++        for (const [index, parentRunId] of [test.runId, secondRunId].entries()) {
++          const request = queued[index]!;
++          assert.equal(request.threadId, test.threadId);
++          const projection = yield* test.orchestrator.getThreadProjection(test.threadId);
++          const delivery = projection.runs.find((run) => run.id === parentRunId)!
++            .delegatedCompletion!.delivery!;
++          assert.equal(request.delegatedCompletion?.messageId, delivery.messageId);
++          assert.deepEqual(delivery.taskIds, [test.children[index]!.taskId]);
++          yield* test.orchestrator.dispatch({
++            type: "message.dispatch",
++            commandId: CommandId.make(`command:notice-hold-cross-run-deliver:${index}`),
++            threadId: test.threadId,
++            messageId: delivery.messageId,
++            text: "Delegated tasks finished.",
++            attachments: [],
++            createdBy: "agent",
++            creationSource: "server",
++            dispatchMode: { type: "queue_after_active" },
++            delegatedCompletion: {
++              parentRunId,
++              generation: delivery.generation,
++              taskIds: delivery.taskIds,
++            },
++          });
++        }
++        const delivered = yield* test.orchestrator.getThreadProjection(test.threadId);
++        const notices = delivered.messages.filter((message) => message.delegatedCompletion);
++        assert.lengthOf(notices, 2);
++        assert.deepEqual(
++          [test.runId, secondRunId].map((parentRunId) => {
++            const message = notices.find(
++              (notice) => notice.delegatedCompletion!.parentRunId === parentRunId,
++            )!;
++            return delivered.runs.find((run) => run.id === message.runId)!.status;
++          }),
++          ["starting", "queued"],
++        );
++        assert.equal(
++          delivered.subagents.find((task) => task.id === test.children[2]!.taskId)!.status,
++          "running",
++        );
++        yield* TestClock.adjust("120 seconds");
++        assert.equal(test.offer.mock.calls.length, 2);
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }),
++  );
++
++  it.effect.each([30, 130])("restores the saved hold after a restart at %s seconds", (elapsed) =>
++    Effect.gen(function* () {
++      const test = yield* seedNoticeHold(`notice-hold-restart-${elapsed}`, 2);
++      yield* Effect.gen(function* () {
++        const parent = yield* test.orchestrator.getThreadProjection(test.threadId);
++        const first = parent.subagents.find((task) => task.id === test.children[0]!.taskId)!;
++        const run = parent.runs.find((run) => run.id === test.runId)!;
++        yield* test.sink.write({
++          commandId: reconcileCommandId(`notice-hold-restart-${elapsed}`),
++          events: [
++            {
++              id: EventId.make(`event:notice-hold-restart-${elapsed}-task`),
++              type: "subagent.updated",
++              threadId: test.threadId,
++              runId: test.runId,
++              nodeId: first.id,
++              occurredAt: test.now,
++              payload: {
++                ...first,
++                status: "completed",
++                result: "Finished before restart.",
++                completedAt: test.now,
++                completionDelivery: { state: "claimed", observedByRunId: null },
++              },
++            },
++            {
++              id: EventId.make(`event:notice-hold-restart-${elapsed}-run`),
++              type: "run.updated",
++              threadId: test.threadId,
++              runId: test.runId,
++              occurredAt: test.now,
++              payload: {
++                ...run,
++                delegatedCompletion: {
++                  disposition: "open",
++                  nextGeneration: 2,
++                  delivery: {
++                    generation: 1,
++                    messageId: MessageId.make(`message:notice-hold-restart-${elapsed}`),
++                    taskIds: [first.id],
 +                  },
 +                },
 +              },
-+            ],
-+          });
-+          // Startup sees the saved rows but has no in-memory hold timer.
-+          yield* TestClock.adjust(`${elapsed} seconds`);
-+          yield* test.orchestrator.recoverDelegatedTasks;
-+          if (elapsed < 120) {
-+            assert.equal(test.offer.mock.calls.length, 0);
-+            yield* TestClock.adjust(`${119 - elapsed} seconds`);
-+            assert.equal(test.offer.mock.calls.length, 0);
-+            yield* TestClock.adjust("1 second");
-+          }
-+          assert.deepEqual(yield* test.deliver, [first.id]);
-+          assert.equal(test.offer.mock.calls.length, 1);
-+        }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
-+      }),
-+    );
-+
-+    it.effect("delivers a single child notice at once", () =>
-+      Effect.gen(function* () {
-+        const test = yield* seedNoticeHold("notice-hold-single", 1);
-+        yield* Effect.gen(function* () {
-+          yield* test.complete(0);
-+          assert.equal(test.offer.mock.calls.length, 1);
-+          assert.deepEqual(yield* test.deliver, [test.children[0]!.taskId]);
-+        }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
-+      }),
-+    );
-+
-+    it.effect("delivers at 120 seconds while another child still runs", () =>
-+      Effect.gen(function* () {
-+        const test = yield* seedNoticeHold("notice-hold-limit", 2);
-+        yield* Effect.gen(function* () {
-+          yield* test.complete(0);
++            },
++          ],
++        });
++        // Startup sees the saved rows but has no in-memory hold timer.
++        yield* TestClock.adjust(`${elapsed} seconds`);
++        yield* test.orchestrator.recoverDelegatedTasks;
++        if (elapsed < 120) {
 +          assert.equal(test.offer.mock.calls.length, 0);
-+          yield* TestClock.adjust("119 seconds");
++          yield* TestClock.adjust(`${119 - elapsed} seconds`);
 +          assert.equal(test.offer.mock.calls.length, 0);
 +          yield* TestClock.adjust("1 second");
-+          assert.deepEqual(yield* test.deliver, [test.children[0]!.taskId]);
-+          assert.equal(test.offer.mock.calls.length, 1);
-+        }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
-+      }),
-+    );
-+  },
-+);
++        }
++        assert.deepEqual(yield* test.deliver, [first.id]);
++        assert.equal(test.offer.mock.calls.length, 1);
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }),
++  );
++
++  it.effect("delivers a single child notice at once", () =>
++    Effect.gen(function* () {
++      const test = yield* seedNoticeHold("notice-hold-single", 1);
++      yield* Effect.gen(function* () {
++        yield* test.complete(0);
++        assert.equal(test.offer.mock.calls.length, 1);
++        assert.deepEqual(yield* test.deliver, [test.children[0]!.taskId]);
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }),
++  );
++
++  it.effect("delivers at 120 seconds while another child still runs", () =>
++    Effect.gen(function* () {
++      const test = yield* seedNoticeHold("notice-hold-limit", 2);
++      yield* Effect.gen(function* () {
++        yield* test.complete(0);
++        assert.equal(test.offer.mock.calls.length, 0);
++        yield* TestClock.adjust("119 seconds");
++        assert.equal(test.offer.mock.calls.length, 0);
++        yield* TestClock.adjust("1 second");
++        assert.deepEqual(yield* test.deliver, [test.children[0]!.taskId]);
++        assert.equal(test.offer.mock.calls.length, 1);
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }),
++  );
++});

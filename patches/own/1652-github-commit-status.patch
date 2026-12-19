@@ -51,16 +51,28 @@ index b33e550843..690c1a4965 100644
        }),
    );
 diff --git a/apps/server/src/pullRequest/PullRequestService.ts b/apps/server/src/pullRequest/PullRequestService.ts
-index 8aad359687..f9d0234c86 100644
+index 8aad359687..e604299327 100644
 --- a/apps/server/src/pullRequest/PullRequestService.ts
 +++ b/apps/server/src/pullRequest/PullRequestService.ts
-@@ -5205,7 +5205,8 @@ const make = Effect.gen(function* () {
-         .some(
-           (api) =>
-             api.kind === kind &&
+@@ -5200,14 +5200,13 @@ const make = Effect.gen(function* () {
+     detail: credentialCached(detail),
+     checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+     pollsChecks: (kind) =>
+-      registry
+-        .loaded()
+-        .some(
+-          (api) =>
+-            api.kind === kind &&
 -            api.changeRequestEvents === undefined &&
-+            // GitHub streams check suites, but external CI can update only a commit status.
-+            (kind === "github" || api.changeRequestEvents === undefined) &&
-             api.getChangeRequestChecks !== undefined,
-         ),
+-            api.getChangeRequestChecks !== undefined,
+-        ),
++      registry.loaded().some(
++        (api) =>
++          api.kind === kind &&
++          // GitHub streams check suites, but external CI can update only a commit status.
++          (kind === "github" || api.changeRequestEvents === undefined) &&
++          api.getChangeRequestChecks !== undefined,
++      ),
      watchFingerprint: credentialCached((input) =>
+       Cache.get(watchFingerprintCache, refCacheKey(input)),
+     ),

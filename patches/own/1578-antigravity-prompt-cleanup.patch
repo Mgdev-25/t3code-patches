@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
-index 88e48904..fc456eb9 100644
+index fdb8c2cd..c32a428a 100644
 --- a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
 @@ -374,6 +374,7 @@ interface OpenAgyOptions {
@@ -29,7 +29,7 @@ index 88e48904..fc456eb9 100644
        }),
    };
  
-@@ -3764,3 +3775,544 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
+@@ -3808,3 +3819,544 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
        }).pipe(Effect.provide(layerSession)),
    );
  });
@@ -74,7 +74,7 @@ index 88e48904..fc456eb9 100644
 +              }
 +              yield* Deferred.succeed(sent, undefined);
 +              yield* Deferred.await(reject);
-+              return yield* Effect.fail(blocked());
++              return yield* blocked();
 +            }),
 +          },
 +        });
@@ -184,7 +184,7 @@ index 88e48904..fc456eb9 100644
 +              if (++count === 1) return yield* Effect.never;
 +              yield* ctrl.emitSessionUpdate(u.msg("Running the requested follow-up"));
 +              yield* Deferred.await(fail);
-+              return yield* Effect.fail(error);
++              return yield* error;
 +            }),
 +            onCancel: () =>
 +              Deferred.await(late).pipe(
@@ -253,7 +253,7 @@ index 88e48904..fc456eb9 100644
 +                yield* Deferred.succeed(ready, undefined);
 +              }
 +              yield* Deferred.await(gates[id]!);
-+              if (id > 0) return yield* Effect.fail(blocked());
++              if (id > 0) return yield* blocked();
 +              return END_TURN;
 +            }),
 +          },
@@ -400,7 +400,7 @@ index 88e48904..fc456eb9 100644
 +        agentVersion: "1.5.11",
 +        runtime: {
 +          onPrompt: Effect.fnUntraced(function* (_p, _o, ctrl) {
-+            if (++count > 1) return yield* Effect.fail(blocked());
++            if (++count > 1) return yield* blocked();
 +            yield* ctrl.emitSessionUpdate(u.msg("Working"));
 +            yield* Deferred.succeed(started, undefined);
 +            yield* Deferred.await(cancel);
@@ -438,7 +438,7 @@ index 88e48904..fc456eb9 100644
 +        runtime: {
 +          manualDispatch: true,
 +          onPrompt: Effect.fnUntraced(function* (_p, opts) {
-+            if (++count > 1) return yield* Effect.fail(blocked());
++            if (++count > 1) return yield* blocked();
 +            yield* Deferred.succeed(opts!.dispatched!, undefined);
 +            return END_TURN;
 +          }),
@@ -476,7 +476,7 @@ index 88e48904..fc456eb9 100644
 +              sends++;
 +              if (index === 0) {
 +                yield* Deferred.await(fail);
-+                return yield* Effect.fail(blocked());
++                return yield* blocked();
 +              }
 +              if (sends === 2) return yield* Effect.never;
 +              return END_TURN;
@@ -551,7 +551,7 @@ index 88e48904..fc456eb9 100644
 +            if (count === 3) {
 +              yield* Deferred.succeed(resuming, undefined);
 +              yield* Deferred.await(fail);
-+              return yield* Effect.fail(blocked());
++              return yield* blocked();
 +            }
 +            return END_TURN;
 +          }),
@@ -1740,7 +1740,7 @@ index 6ddff36d..3127347f 100644
 @@ -12300,32 +12439,104 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
              Effect.sync(() => {
                const pending = {};
-               pendingWirePrompts.add(pending);
+               pendingWirePrompts.set(pending, context);
 +              context.openPrompts += 1;
                return pending;
              }),

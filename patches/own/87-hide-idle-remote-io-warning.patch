@@ -524,19 +524,22 @@ index 3a70fabd33..cd9273d03f 100644
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
-index b5eb449c86..cfad03804b 100644
+index b5eb449c86..621decbc82 100644
 --- a/packages/client-runtime/src/state/threadShell.ts
 +++ b/packages/client-runtime/src/state/threadShell.ts
-@@ -14,7 +14,7 @@ import {
+@@ -14,7 +14,10 @@ import {
    isProviderNativeSubagentThread,
    type OrchestrationV2ThreadShell,
  } from "@t3tools/contracts";
 -import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-+import { backgroundWorkHoldsCompletion, backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
++import {
++  backgroundWorkHoldsCompletion,
++  backgroundWorkNeedsUserAction,
++} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
  import * as DateTime from "effect/DateTime";
  import * as Option from "effect/Option";
  import { AsyncResult, Atom } from "effect/reactivity";
-@@ -57,6 +57,40 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
+@@ -57,6 +60,40 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
    ReadonlyArray<ScopedThreadRef>
  > = new Map();
  
@@ -577,7 +580,7 @@ index b5eb449c86..cfad03804b 100644
  // An async question outlives the subagent's run, but once that run ends the
  // parent is no longer waiting on the answer, so it stops counting as input.
  // The activity run stays set when a follow-up is queued behind a blocked run;
-@@ -595,6 +629,26 @@ export function createEnvironmentThreadShellAtoms(input: {
+@@ -595,6 +632,26 @@ export function createEnvironmentThreadShellAtoms(input: {
      }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
    );
  
@@ -604,7 +607,7 @@ index b5eb449c86..cfad03804b 100644
    // Parents with a task at work on another connected environment.
    const EMPTY_REMOTE_WORK: ReadonlySet<string> = new Set();
    let previousRemoteWork: ReadonlySet<string> = EMPTY_REMOTE_WORK;
-@@ -1400,6 +1454,7 @@ export function createEnvironmentThreadShellAtoms(input: {
+@@ -1400,6 +1457,7 @@ export function createEnvironmentThreadShellAtoms(input: {
  
    return {
      environmentThreadsAtom,

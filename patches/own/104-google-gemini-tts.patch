@@ -354,7 +354,7 @@ index 5b915c61..9d335ac5 100644
                            settings.provider === provider &&
                            settings.environmentId === environment.environmentId
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.ts b/apps/mobile/src/features/voice-input/voiceDestination.ts
-index 47694b1f..50327f34 100644
+index 1a823b15..b49db808 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.ts
 +++ b/apps/mobile/src/features/voice-input/voiceDestination.ts
 @@ -4,7 +4,7 @@ import { msg } from "gt-react-native";
@@ -454,10 +454,10 @@ index aefbccfc..f547333a 100644
        yield* Effect.flip(transcribe(new Uint8Array(3)));
        expect(upstream).not.toHaveBeenCalled();
 diff --git a/apps/server/src/speech/CloudSpeech.ts b/apps/server/src/speech/CloudSpeech.ts
-index 6fdefb92..c7a361c3 100644
+index ba1288e6..7a6ac613 100644
 --- a/apps/server/src/speech/CloudSpeech.ts
 +++ b/apps/server/src/speech/CloudSpeech.ts
-@@ -135,6 +135,205 @@ const decodeElevenLabsVoices = Schema.decodeUnknownEffect(
+@@ -135,6 +135,204 @@ const decodeElevenLabsVoices = Schema.decodeUnknownEffect(
    ),
  );
  
@@ -561,7 +561,7 @@ index 6fdefb92..c7a361c3 100644
 +  let sampleRate = 0;
 +  let bits = 0;
 +  let audioFormat = 0;
-+  for (let at = 12; at + 8 <= bytes.byteLength; ) {
++  for (let at = 12; at + 8 <= bytes.byteLength;) {
 +    const id = String.fromCharCode(bytes[at]!, bytes[at + 1]!, bytes[at + 2]!, bytes[at + 3]!);
 +    const size = view.getUint32(at + 4, true);
 +    const dataStart = at + 8;
@@ -585,8 +585,8 @@ index 6fdefb92..c7a361c3 100644
 +  return null;
 +}
 +
-+const readBoundedErrorSnippet = (response: HttpClientResponse.HttpClientResponse, limit: number) =>
-+  Effect.gen(function* () {
++const readBoundedErrorSnippet = Effect.fn("CloudSpeech.readBoundedErrorSnippet")(
++  function* (response: HttpClientResponse.HttpClientResponse, limit: number) {
 +    const chunks: Uint8Array[] = [];
 +    let size = 0;
 +    yield* response.stream.pipe(
@@ -608,10 +608,10 @@ index 6fdefb92..c7a361c3 100644
 +      offset += chunk.byteLength;
 +    }
 +    return new TextDecoder().decode(bytes);
-+  }).pipe(
-+    Effect.timeout("2 seconds"),
-+    Effect.orElseSucceed(() => ""),
-+  );
++  },
++  Effect.timeout("2 seconds"),
++  Effect.orElseSucceed(() => ""),
++);
 +
 +const decodeGoogleAudio = Effect.fn("CloudSpeech.decodeGoogleAudio")(function* (
 +  response: HttpClientResponse.HttpClientResponse,
@@ -630,8 +630,7 @@ index 6fdefb92..c7a361c3 100644
 +    .find((entry): entry is NonNullable<typeof entry> => Boolean(entry && entry.data.trim()));
 +  if (!inlineData) return yield* unavailable();
 +  const bytes = Buffer.from(inlineData.data, "base64");
-+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_SYNTHESIS_BYTES)
-+    return yield* unavailable();
++  if (bytes.byteLength === 0 || bytes.byteLength > MAX_SYNTHESIS_BYTES) return yield* unavailable();
 +  const mimeType = (inlineData.mimeType ?? "").trim();
 +  if (/^audio\/(?:x-)?wav\b/i.test(mimeType) || hasRiffWaveHeader(bytes)) {
 +    const wav = decodeWavPcm16(bytes);
@@ -663,7 +662,7 @@ index 6fdefb92..c7a361c3 100644
  const endpoints = {
    openai: { url: "https://api.openai.com/v1/audio/transcriptions", model: "gpt-transcribe" },
    xai: { url: "https://api.x.ai/v1/stt", model: "grok-voice-transcribe-2.0" },
-@@ -145,11 +344,13 @@ const ELEVENLABS_API = "https://api.elevenlabs.io";
+@@ -145,11 +343,13 @@ const ELEVENLABS_API = "https://api.elevenlabs.io";
  const ELEVENLABS_DEFAULT_MODEL = "eleven_multilingual_v2";
  // George, a premade voice every account has, as in ElevenLabs' own examples.
  const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
@@ -679,7 +678,7 @@ index 6fdefb92..c7a361c3 100644
  const OPENROUTER_CATALOG_URL =
    "https://openrouter.ai/api/v1/models?output_modalities=transcription&zdr=true";
  const isApiKey = Schema.is(CloudSpeechApiKey);
-@@ -187,6 +388,21 @@ type SynthesisBackend = {
+@@ -187,6 +387,21 @@ type SynthesisBackend = {
      input: SpeechSynthesisRequest,
    ) => { readonly rate: number; readonly channels: number } | undefined;
    errorReason: (status: number) => SpeechSynthesisError["reason"];
@@ -696,12 +695,12 @@ index 6fdefb92..c7a361c3 100644
 +      readonly audio: Uint8Array;
 +      readonly pcmFormat?: { readonly rate: number; readonly channels: number };
 +    },
-+    unknown
++    SpeechSynthesisError
 +  >;
    /** Responses that interleave audio with timings for each character of the request text. */
    alignedAudio?: (
      response: HttpClientResponse.HttpClientResponse,
-@@ -360,12 +576,13 @@ export const layer = Layer.effect(
+@@ -361,12 +576,13 @@ export const layer = Layer.effect(
        (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
      );
      const configured = Effect.fn("CloudSpeech.configured")(function* (warm?: CloudSpeechProvider) {
@@ -716,7 +715,7 @@ index 6fdefb92..c7a361c3 100644
        };
        // Warm the public ZDR catalog while the user records so stopping does not wait on a cold fetch.
        if (warm === "openrouter" && keys.openrouter) {
-@@ -374,7 +591,7 @@ export const layer = Layer.effect(
+@@ -375,7 +591,7 @@ export const layer = Layer.effect(
        return keys;
      });
      const loadSynthesisModels = Effect.fn("CloudSpeech.synthesisModels")(
@@ -725,7 +724,7 @@ index 6fdefb92..c7a361c3 100644
          if (provider === "xai" || provider === "elevenlabs") {
            const source = (yield* credentials)[provider];
            const key = yield* resolveKey(
-@@ -587,11 +804,70 @@ export const layer = Layer.effect(
+@@ -588,11 +804,70 @@ export const layer = Layer.effect(
              })),
            ),
        },
@@ -797,7 +796,7 @@ index 6fdefb92..c7a361c3 100644
        return yield* backend.models.pipe(
          Effect.map(({ models }) => ({
            ...backend.catalog,
-@@ -629,11 +905,44 @@ export const layer = Layer.effect(
+@@ -630,11 +905,42 @@ export const layer = Layer.effect(
          const response = yield* execute(synthesisRequest.pipe(authorize(provider, key))).pipe(
            Effect.mapError(unavailable),
          );
@@ -813,9 +812,7 @@ index 6fdefb92..c7a361c3 100644
            });
 +        }
 +        if (backend.decodeAudio) {
-+          const decoded = yield* backend
-+            .decodeAudio(response, input)
-+            .pipe(Effect.mapError(unavailable));
++          const decoded = yield* backend.decodeAudio(response, input);
 +          if (decoded.pcmFormat) {
 +            if (!isEncodableFormat(decoded.pcmFormat.rate, decoded.pcmFormat.channels))
 +              return yield* unavailable();
@@ -844,7 +841,7 @@ index 6fdefb92..c7a361c3 100644
          const format = backend.pcmFormat?.(response, input);
          let size = 0;
          const limited = <A extends Uint8Array>(chunks: Stream.Stream<A, unknown>) =>
-@@ -797,6 +1106,9 @@ export const layer = Layer.effect(
+@@ -798,6 +1104,9 @@ export const layer = Layer.effect(
          model?: string,
          encoding: SpeechAudioEncoding = "float32",
        ) {
@@ -867,7 +864,7 @@ index d2f1f547..3aafa716 100644
        models: Effect.succeed([]),
        setKey: () => Effect.void,
 diff --git a/apps/server/src/speech/synthesis.test.ts b/apps/server/src/speech/synthesis.test.ts
-index 0985c491..e5d00a9b 100644
+index 0985c491..70f63ac0 100644
 --- a/apps/server/src/speech/synthesis.test.ts
 +++ b/apps/server/src/speech/synthesis.test.ts
 @@ -1,3 +1,4 @@
@@ -875,7 +872,7 @@ index 0985c491..e5d00a9b 100644
  import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
  import * as NodeServices from "@effect/platform-node/NodeServices";
  import { it } from "@effect/vitest";
-@@ -643,3 +644,244 @@ it.effect.each(["xai", "openrouter"] as const)(
+@@ -643,3 +644,248 @@ it.effect.each(["xai", "openrouter"] as const)(
        );
      }),
  );
@@ -906,7 +903,10 @@ index 0985c491..e5d00a9b 100644
 +  "synthesizes with Google Gemini TTS across WAV, L16 PCM, and MP3 responses and maps errors",
 +  () =>
 +    Effect.gen(function* () {
-+      const wavBytes = pcm16Wav(Int16Array.from({ length: 2400 }, (_, i) => (i % 60) * 200), 24_000);
++      const wavBytes = pcm16Wav(
++        Int16Array.from({ length: 2400 }, (_, i) => (i % 60) * 200),
++        24_000,
++      );
 +      const rawPcmBytes = new Uint8Array(
 +        Int16Array.from({ length: 2400 }, (_, i) => (i % 40) * 300).buffer,
 +      );
@@ -1063,9 +1063,10 @@ index 0985c491..e5d00a9b 100644
 +                    {
 +                      inlineData: {
 +                        mimeType: "audio/wav",
-+                        data: Buffer.from("RIFF\x10\x00\x00\x00WAVEfmt \x04\x00\x00\x00", "latin1").toString(
-+                          "base64",
-+                        ),
++                        data: Buffer.from(
++                          "RIFF\x10\x00\x00\x00WAVEfmt \x04\x00\x00\x00",
++                          "latin1",
++                        ).toString("base64"),
 +                      },
 +                    },
 +                  ],
@@ -1460,3 +1461,662 @@ index 7a5dfc36..501fe4d8 100644
  });
  export type CloudSpeechKeys = typeof CloudSpeechKeys.Type;
  
+diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
+index 154e8bc99b..398bc86b9c 100644
+--- a/apps/mobile/src/i18n/translations/de.json
++++ b/apps/mobile/src/i18n/translations/de.json
+@@ -13958,2 +13958,9 @@
+   "06b1ecea7b15828d": ["Antworten mit ", ["name"], " vorlesen?"],
++  "1ab99e26ac33b4ae": [
++    "Abgespielte Antworten werden über ",
++    ["environment"],
++    " an ",
++    ["company"],
++    " gesendet. Die Abrechnung erfolgt über den API-Schlüssel dieser Umgebung."
++  ],
+   "df21c22cb39ef294": [
+@@ -13966,3 +13973,3 @@
+   "2c4482a559531ded": "Der API-Schlüssel konnte nicht entfernt werden.",
+-  "086ef2384b10a2f5": "Gehostete Anbieter erhalten den Antworttext über Ihre ausgewählte Umgebung, rechnen über die API ab und teilen Schlüssel mit dem Diktat. Ein lokales Modell läuft in dieser Umgebung. Die Wiedergabe endet, wenn Sie den Thread verlassen.",
++  "56accdced08f92e2": "Gehostete Anbieter erhalten den Antworttext über die gewählte Umgebung und rechnen über die API ab. Ein lokales Modell läuft in dieser Umgebung. Die Wiedergabe endet, wenn du den Thread verlässt.",
+   "261386581f512a13": "Sprachanbieter",
+@@ -13993,2 +14000,3 @@
+   "c35628263e6e2ba7": "Sprach-API-Schlüssel",
++  "1f9b18d2744e94b5": "Leer lassen, um den gespeicherten API-Schlüssel weiterzuverwenden.",
+   "c44bc64b55144f60": "Leer lassen, um den bereits für das Diktat gespeicherten Schlüssel weiter zu verwenden.",
+@@ -13996,4 +14004,12 @@
+   "c15ce71d3ff93003": "Der API-Schlüssel konnte nicht gespeichert werden.",
++  "dbdc6724e0998dd7": "API-Schlüssel entfernen",
+   "0f1e41a02b11074e": "Geteilten API-Schlüssel entfernen",
+   "822380c2ff0a8309": [["company"], "-Schlüssel entfernen?"],
++  "dff23d45998692c9": [
++    "Alle, die ",
++    ["company"],
++    " für die Vorlesefunktion auf ",
++    ["environment"],
++    " verwenden, verlieren den Zugriff."
++  ],
+   "2f23198e53411826": [
+diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
+index 33ce701974..97733ab119 100644
+--- a/apps/mobile/src/i18n/translations/en.json
++++ b/apps/mobile/src/i18n/translations/en.json
+@@ -13688,2 +13688,9 @@
+   "06b1ecea7b15828d": ["Read replies aloud with ", ["name"], "?"],
++  "1ab99e26ac33b4ae": [
++    "Replies you play are sent to ",
++    ["company"],
++    " through ",
++    ["environment"],
++    ", which bills its API key."
++  ],
+   "df21c22cb39ef294": [
+@@ -13696,3 +13703,3 @@
+   "2c4482a559531ded": "Could not remove the API key.",
+-  "086ef2384b10a2f5": "Hosted providers receive response text through your selected environment, use API billing, and share keys with dictation. A local model runs on that environment. Playback stops when you leave the thread.",
++  "56accdced08f92e2": "Hosted providers receive response text through your selected environment and use API billing. A local model runs on that environment. Playback stops when you leave the thread.",
+   "261386581f512a13": "Speech provider",
+@@ -13723,2 +13730,3 @@
+   "c35628263e6e2ba7": "Speech API key",
++  "1f9b18d2744e94b5": "Leave this empty to keep using the saved API key.",
+   "c44bc64b55144f60": "Leave this empty to keep using the key already saved for dictation.",
+@@ -13726,4 +13734,12 @@
+   "c15ce71d3ff93003": "Could not save the API key.",
++  "dbdc6724e0998dd7": "Remove API key",
+   "0f1e41a02b11074e": "Remove shared API key",
+   "822380c2ff0a8309": ["Remove the ", ["company"], " key?"],
++  "dff23d45998692c9": [
++    "Everyone using ",
++    ["company"],
++    " for read aloud on ",
++    ["environment"],
++    " will lose access."
++  ],
+   "2f23198e53411826": [
+diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
+index ecf2903e41..001255fa8d 100644
+--- a/apps/mobile/src/i18n/translations/es.json
++++ b/apps/mobile/src/i18n/translations/es.json
+@@ -13921,2 +13921,9 @@
+   "06b1ecea7b15828d": ["¿Leer las respuestas en voz alta con ", ["name"], "?"],
++  "1ab99e26ac33b4ae": [
++    "Las respuestas que reproduces se envían a ",
++    ["company"],
++    " a través de ",
++    ["environment"],
++    ". El uso se factura a la clave de API de ese entorno."
++  ],
+   "df21c22cb39ef294": [
+@@ -13929,3 +13936,3 @@
+   "2c4482a559531ded": "No se pudo quitar la clave de API.",
+-  "086ef2384b10a2f5": "Los proveedores alojados reciben el texto a través del entorno seleccionado, usan facturación por API y comparten claves con el dictado. Un modelo local se ejecuta en ese entorno. La reproducción se detiene al salir del hilo.",
++  "56accdced08f92e2": "Los proveedores alojados reciben el texto de la respuesta a través del entorno seleccionado y facturan por API. El modelo local se ejecuta en ese entorno. La reproducción se detiene al salir del hilo.",
+   "261386581f512a13": "Proveedor de voz",
+@@ -13956,2 +13963,3 @@
+   "c35628263e6e2ba7": "Clave de API de voz",
++  "1f9b18d2744e94b5": "Deja este campo vacío para seguir usando la clave de API guardada.",
+   "c44bc64b55144f60": "Déjalo vacío para seguir usando la clave ya guardada para el dictado.",
+@@ -13959,4 +13967,12 @@
+   "c15ce71d3ff93003": "No se pudo guardar la clave de API.",
++  "dbdc6724e0998dd7": "Eliminar clave de API",
+   "0f1e41a02b11074e": "Quitar la clave de API compartida",
+   "822380c2ff0a8309": ["¿Quitar la clave de ", ["company"], "?"],
++  "dff23d45998692c9": [
++    "Quienes usen ",
++    ["company"],
++    " para leer en voz alta en ",
++    ["environment"],
++    " perderán el acceso."
++  ],
+   "2f23198e53411826": [
+diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
+index 41c70f1cb3..662e3480a0 100644
+--- a/apps/mobile/src/i18n/translations/fr.json
++++ b/apps/mobile/src/i18n/translations/fr.json
+@@ -13962,2 +13962,9 @@
+   "06b1ecea7b15828d": ["Lire les réponses à voix haute avec ", ["name"], " ?"],
++  "1ab99e26ac33b4ae": [
++    "Les réponses lues sont envoyées à ",
++    ["company"],
++    " via ",
++    ["environment"],
++    ". La facturation utilise la clé API de cet environnement."
++  ],
+   "df21c22cb39ef294": [
+@@ -13970,3 +13977,3 @@
+   "2c4482a559531ded": "Impossible de supprimer la clé d’API.",
+-  "086ef2384b10a2f5": "Les fournisseurs hébergés reçoivent le texte via l’environnement sélectionné, utilisent la facturation d’API et partagent leurs clés avec la dictée. Un modèle local s’exécute sur cet environnement. La lecture s’arrête lorsque vous quittez le fil.",
++  "56accdced08f92e2": "Les fournisseurs hébergés reçoivent le texte de la réponse via l’environnement sélectionné et facturent l’utilisation de l’API. Un modèle local s’exécute dans cet environnement. La lecture s’arrête lorsque vous quittez le fil.",
+   "261386581f512a13": "Fournisseur vocal",
+@@ -13997,2 +14004,3 @@
+   "c35628263e6e2ba7": "Clé d’API vocale",
++  "1f9b18d2744e94b5": "Laissez ce champ vide pour continuer à utiliser la clé API enregistrée.",
+   "c44bc64b55144f60": "Laissez vide pour continuer à utiliser la clé déjà enregistrée pour la dictée.",
+@@ -14000,4 +14008,12 @@
+   "c15ce71d3ff93003": "Impossible d’enregistrer la clé d’API.",
++  "dbdc6724e0998dd7": "Supprimer la clé API",
+   "0f1e41a02b11074e": "Supprimer la clé d’API partagée",
+   "822380c2ff0a8309": ["Supprimer la clé ", ["company"], " ?"],
++  "dff23d45998692c9": [
++    "Les personnes qui utilisent ",
++    ["company"],
++    " pour la lecture à voix haute sur ",
++    ["environment"],
++    " perdront l’accès."
++  ],
+   "2f23198e53411826": [
+diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
+index 707f125dbc..aaef6316b3 100644
+--- a/apps/mobile/src/i18n/translations/ja.json
++++ b/apps/mobile/src/i18n/translations/ja.json
+@@ -13196,2 +13196,9 @@
+   "06b1ecea7b15828d": [["name"], " で返信を読み上げますか？"],
++  "1ab99e26ac33b4ae": [
++    "再生する返信は ",
++    ["environment"],
++    " 経由で ",
++    ["company"],
++    " に送信され、その環境の API キーに課金されます。"
++  ],
+   "df21c22cb39ef294": [
+@@ -13204,3 +13211,3 @@
+   "2c4482a559531ded": "API キーを削除できませんでした。",
+-  "086ef2384b10a2f5": "ホスト型プロバイダーは選択した環境を通じて応答テキストを受け取り、API で課金され、キーを音声入力と共有します。ローカルモデルはその環境で実行されます。スレッドを離れると再生は停止します。",
++  "56accdced08f92e2": "ホスト型プロバイダーには選択した環境経由で返信のテキストが送信され、API の利用料が発生します。ローカルモデルはその環境で動作します。スレッドを離れると再生が停止します。",
+   "261386581f512a13": "音声プロバイダー",
+@@ -13231,2 +13238,3 @@
+   "c35628263e6e2ba7": "音声 API キー",
++  "1f9b18d2744e94b5": "保存済みの API キーを使い続けるには空欄にしてください。",
+   "c44bc64b55144f60": "空欄のままにすると、音声入力用に保存済みのキーを引き続き使います。",
+@@ -13234,4 +13242,11 @@
+   "c15ce71d3ff93003": "API キーを保存できませんでした。",
++  "dbdc6724e0998dd7": "API キーを削除",
+   "0f1e41a02b11074e": "共有 API キーを削除",
+   "822380c2ff0a8309": [["company"], " のキーを削除しますか？"],
++  "dff23d45998692c9": [
++    ["environment"],
++    " で読み上げに ",
++    ["company"],
++    " を使っている全員がアクセスできなくなります。"
++  ],
+   "2f23198e53411826": [
+diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
+index 509c646ad3..9b646140ec 100644
+--- a/apps/mobile/src/i18n/translations/ko.json
++++ b/apps/mobile/src/i18n/translations/ko.json
+@@ -13109,2 +13109,9 @@
+   "06b1ecea7b15828d": [["name"], "(으)로 답변을 소리 내어 읽을까요?"],
++  "1ab99e26ac33b4ae": [
++    "재생하는 응답은 ",
++    ["environment"],
++    " 환경을 통해 ",
++    ["company"],
++    " 서비스로 전송되며 해당 환경의 API 키로 요금이 청구됩니다."
++  ],
+   "df21c22cb39ef294": [
+@@ -13117,3 +13124,3 @@
+   "2c4482a559531ded": "API 키를 제거할 수 없습니다.",
+-  "086ef2384b10a2f5": "호스팅 제공자는 선택한 환경을 통해 응답 텍스트를 받고, API 요금이 청구되며, 키를 받아쓰기와 공유합니다. 로컬 모델은 해당 환경에서 실행됩니다. 스레드를 나가면 재생이 멈춥니다.",
++  "56accdced08f92e2": "호스팅 제공업체는 선택한 환경을 통해 응답 텍스트를 받고 API 사용료를 청구합니다. 로컬 모델은 해당 환경에서 실행됩니다. 스레드를 나가면 재생이 중지됩니다.",
+   "261386581f512a13": "음성 제공자",
+@@ -13144,2 +13151,3 @@
+   "c35628263e6e2ba7": "음성 API 키",
++  "1f9b18d2744e94b5": "저장된 API 키를 계속 사용하려면 비워 두세요.",
+   "c44bc64b55144f60": "비워 두면 받아쓰기용으로 이미 저장된 키를 계속 사용합니다.",
+@@ -13147,4 +13155,11 @@
+   "c15ce71d3ff93003": "API 키를 저장할 수 없습니다.",
++  "dbdc6724e0998dd7": "API 키 삭제",
+   "0f1e41a02b11074e": "공유 API 키 제거",
+   "822380c2ff0a8309": [["company"], " 키를 제거할까요?"],
++  "dff23d45998692c9": [
++    ["environment"],
++    " 환경에서 ",
++    ["company"],
++    " 서비스로 소리 내어 읽기를 사용하는 모든 사용자가 액세스 권한을 잃습니다."
++  ],
+   "2f23198e53411826": [
+diff --git a/apps/mobile/src/i18n/translations/pl.json b/apps/mobile/src/i18n/translations/pl.json
+index 480cbeb63b..3263c01642 100644
+--- a/apps/mobile/src/i18n/translations/pl.json
++++ b/apps/mobile/src/i18n/translations/pl.json
+@@ -14981,2 +14981,9 @@
+   "06b1ecea7b15828d": ["Czytać odpowiedzi na głos za pomocą ", ["name"], "?"],
++  "1ab99e26ac33b4ae": [
++    "Odtwarzane odpowiedzi są wysyłane do ",
++    ["company"],
++    " przez środowisko ",
++    ["environment"],
++    ". Opłaty są naliczane na jego klucz API."
++  ],
+   "df21c22cb39ef294": [
+@@ -14989,3 +14996,3 @@
+   "2c4482a559531ded": "Nie udało się usunąć klucza API.",
+-  "086ef2384b10a2f5": "Dostawcy hostowani otrzymują tekst odpowiedzi przez wybrane środowisko, korzystają z rozliczeń API i współdzielą klucze z dyktowaniem. Model lokalny działa w tym środowisku. Odtwarzanie zatrzymuje się po opuszczeniu wątku.",
++  "56accdced08f92e2": "Zewnętrzni dostawcy otrzymują tekst odpowiedzi przez wybrane środowisko i naliczają opłaty za użycie API. Model lokalny działa w tym środowisku. Odtwarzanie zatrzymuje się po opuszczeniu wątku.",
+   "261386581f512a13": "Dostawca mowy",
+@@ -15016,2 +15023,3 @@
+   "c35628263e6e2ba7": "Klucz API mowy",
++  "1f9b18d2744e94b5": "Pozostaw to pole puste, aby nadal używać zapisanego klucza API.",
+   "c44bc64b55144f60": "Zostaw puste, aby nadal używać klucza zapisanego już dla dyktowania.",
+@@ -15019,4 +15027,12 @@
+   "c15ce71d3ff93003": "Nie udało się zapisać klucza API.",
++  "dbdc6724e0998dd7": "Usuń klucz API",
+   "0f1e41a02b11074e": "Usuń współdzielony klucz API",
+   "822380c2ff0a8309": ["Usunąć klucz ", ["company"], "?"],
++  "dff23d45998692c9": [
++    "Wszyscy używający ",
++    ["company"],
++    " do odczytu na głos w środowisku ",
++    ["environment"],
++    " stracą dostęp."
++  ],
+   "2f23198e53411826": [
+diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
+index 24a93f0a63..1f04666405 100644
+--- a/apps/mobile/src/i18n/translations/pt-BR.json
++++ b/apps/mobile/src/i18n/translations/pt-BR.json
+@@ -13905,2 +13905,9 @@
+   "06b1ecea7b15828d": ["Ler respostas em voz alta com ", ["name"], "?"],
++  "1ab99e26ac33b4ae": [
++    "As respostas reproduzidas são enviadas a ",
++    ["company"],
++    " por meio de ",
++    ["environment"],
++    ". A cobrança é feita na chave de API desse ambiente."
++  ],
+   "df21c22cb39ef294": [
+@@ -13913,3 +13920,3 @@
+   "2c4482a559531ded": "Não foi possível remover a chave de API.",
+-  "086ef2384b10a2f5": "Provedores hospedados recebem o texto pelo ambiente selecionado, usam cobrança por API e compartilham chaves com o ditado. Um modelo local é executado nesse ambiente. A reprodução para quando você sai da conversa.",
++  "56accdced08f92e2": "Os provedores hospedados recebem o texto da resposta pelo ambiente selecionado e cobram pelo uso da API. O modelo local é executado nesse ambiente. A reprodução para quando você sai da conversa.",
+   "261386581f512a13": "Provedor de voz",
+@@ -13940,2 +13947,3 @@
+   "c35628263e6e2ba7": "Chave de API de voz",
++  "1f9b18d2744e94b5": "Deixe em branco para continuar usando a chave de API salva.",
+   "c44bc64b55144f60": "Deixe em branco para continuar usando a chave já salva para o ditado.",
+@@ -13943,4 +13951,12 @@
+   "c15ce71d3ff93003": "Não foi possível salvar a chave de API.",
++  "dbdc6724e0998dd7": "Remover chave de API",
+   "0f1e41a02b11074e": "Remover chave de API compartilhada",
+   "822380c2ff0a8309": ["Remover a chave da ", ["company"], "?"],
++  "dff23d45998692c9": [
++    "Todos que usam ",
++    ["company"],
++    " para leitura em voz alta em ",
++    ["environment"],
++    " perderão o acesso."
++  ],
+   "2f23198e53411826": [
+diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
+index 5cf2fa3b32..5dfc41cc4e 100644
+--- a/apps/mobile/src/i18n/translations/ru.json
++++ b/apps/mobile/src/i18n/translations/ru.json
+@@ -14742,2 +14742,9 @@
+   "06b1ecea7b15828d": ["Читать ответы вслух с помощью ", ["name"], "?"],
++  "1ab99e26ac33b4ae": [
++    "Воспроизводимые ответы отправляются в ",
++    ["company"],
++    " через среду ",
++    ["environment"],
++    ". Оплата взимается по ключу API этой среды."
++  ],
+   "df21c22cb39ef294": [
+@@ -14750,3 +14757,3 @@
+   "2c4482a559531ded": "Не удалось удалить API-ключ.",
+-  "086ef2384b10a2f5": "Облачные провайдеры получают текст через выбранное окружение, оплачиваются по API и используют общие ключи с диктовкой. Локальная модель работает в этом окружении. Воспроизведение останавливается, когда вы покидаете тред.",
++  "56accdced08f92e2": "Облачные провайдеры получают текст ответа через выбранную среду и взимают плату за использование API. Локальная модель работает в этой среде. При выходе из обсуждения воспроизведение прекращается.",
+   "261386581f512a13": "Провайдер речи",
+@@ -14777,2 +14784,3 @@
+   "c35628263e6e2ba7": "API-ключ для речи",
++  "1f9b18d2744e94b5": "Оставьте поле пустым, чтобы использовать сохранённый ключ API.",
+   "c44bc64b55144f60": "Оставьте пустым, чтобы использовать ключ, уже сохранённый для диктовки.",
+@@ -14780,4 +14788,12 @@
+   "c15ce71d3ff93003": "Не удалось сохранить API-ключ.",
++  "dbdc6724e0998dd7": "Удалить ключ API",
+   "0f1e41a02b11074e": "Удалить общий API-ключ",
+   "822380c2ff0a8309": ["Удалить ключ ", ["company"], "?"],
++  "dff23d45998692c9": [
++    "Все, кто использует ",
++    ["company"],
++    " для чтения вслух в среде ",
++    ["environment"],
++    ", потеряют доступ."
++  ],
+   "2f23198e53411826": [
+diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
+index 175114ee07..001ee2d739 100644
+--- a/apps/mobile/src/i18n/translations/sv.json
++++ b/apps/mobile/src/i18n/translations/sv.json
+@@ -13786,2 +13786,9 @@
+   "06b1ecea7b15828d": ["Läsa upp svar med ", ["name"], "?"],
++  "1ab99e26ac33b4ae": [
++    "Svar som spelas upp skickas till ",
++    ["company"],
++    " via ",
++    ["environment"],
++    ". Kostnaden debiteras miljöns API-nyckel."
++  ],
+   "df21c22cb39ef294": [
+@@ -13794,3 +13801,3 @@
+   "2c4482a559531ded": "Det gick inte att ta bort API-nyckeln.",
+-  "086ef2384b10a2f5": "Värdbaserade leverantörer tar emot svarstexten via den valda miljön, debiteras via API och delar nycklar med dikteringen. En lokal modell körs på den miljön. Uppspelningen stoppas när du lämnar tråden.",
++  "56accdced08f92e2": "Externa leverantörer får svarstexten via den valda miljön och debiterar för API-användning. En lokal modell körs i den miljön. Uppspelningen stoppas när du lämnar tråden.",
+   "261386581f512a13": "Talleverantör",
+@@ -13821,2 +13828,3 @@
+   "c35628263e6e2ba7": "API-nyckel för tal",
++  "1f9b18d2744e94b5": "Lämna tomt för att fortsätta använda den sparade API-nyckeln.",
+   "c44bc64b55144f60": "Lämna tomt för att fortsätta använda nyckeln som redan sparats för diktering.",
+@@ -13824,4 +13832,12 @@
+   "c15ce71d3ff93003": "Det gick inte att spara API-nyckeln.",
++  "dbdc6724e0998dd7": "Ta bort API-nyckel",
+   "0f1e41a02b11074e": "Ta bort delad API-nyckel",
+   "822380c2ff0a8309": ["Ta bort nyckeln för ", ["company"], "?"],
++  "dff23d45998692c9": [
++    "Alla som använder ",
++    ["company"],
++    " för uppläsning i ",
++    ["environment"],
++    " förlorar åtkomsten."
++  ],
+   "2f23198e53411826": [
+diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
+index 28d24a4693..19c07a6614 100644
+--- a/apps/mobile/src/i18n/translations/zh.json
++++ b/apps/mobile/src/i18n/translations/zh.json
+@@ -12787,2 +12787,9 @@
+   "06b1ecea7b15828d": ["使用 ", ["name"], " 朗读回复？"],
++  "1ab99e26ac33b4ae": [
++    "播放的回复将通过 ",
++    ["environment"],
++    " 发送给 ",
++    ["company"],
++    "，费用计入该环境的 API 密钥。"
++  ],
+   "df21c22cb39ef294": [
+@@ -12795,3 +12802,3 @@
+   "2c4482a559531ded": "无法移除 API 密钥。",
+-  "086ef2384b10a2f5": "托管提供方会通过所选环境接收回复文本，按 API 计费，并与听写共用密钥。本地模型在该环境上运行。离开对话后播放会停止。",
++  "56accdced08f92e2": "托管服务商通过所选环境接收回复文本，并按 API 用量计费。本地模型在该环境中运行。离开会话后停止播放。",
+   "261386581f512a13": "语音提供方",
+@@ -12822,2 +12829,3 @@
+   "c35628263e6e2ba7": "语音 API 密钥",
++  "1f9b18d2744e94b5": "留空以继续使用已保存的 API 密钥。",
+   "c44bc64b55144f60": "留空则继续使用已为听写保存的密钥。",
+@@ -12825,4 +12833,12 @@
+   "c15ce71d3ff93003": "无法保存 API 密钥。",
++  "dbdc6724e0998dd7": "移除 API 密钥",
+   "0f1e41a02b11074e": "移除共享 API 密钥",
+   "822380c2ff0a8309": ["移除 ", ["company"], " 密钥？"],
++  "dff23d45998692c9": [
++    "所有在 ",
++    ["environment"],
++    " 上使用 ",
++    ["company"],
++    " 朗读的用户都将失去访问权限。"
++  ],
+   "2f23198e53411826": [
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index cad5dc0bfb..1f25e0d978 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -23333,2 +23333,9 @@
+   "bee4ec4cd3cfddf7": "Wenn Sie den Schlüssel aktualisieren, bleibt Vorlesen aktiviert.",
++  "2c1ae478fe97e3fa": [
++    "Alle, die ",
++    { "i": 1, "v": "v" },
++    " für die Vorlesefunktion auf ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " verwenden, verlieren den Zugriff."
++  ],
+   "d714166664a03cf0": [
+@@ -23350,2 +23357,9 @@
+   ],
++  "66d2133afce0f47a": [
++    "Abgespielte Antworten werden über ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " an ",
++    { "i": 1, "v": "v" },
++    " gesendet. Die Abrechnung erfolgt über den API-Schlüssel dieser Umgebung."
++  ],
+   "6a2aa7285096e11d": [
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 7888a7145c..1fec2b70e1 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -22956,2 +22956,11 @@
+   "bee4ec4cd3cfddf7": "Updating the key keeps read aloud on.",
++  "2c1ae478fe97e3fa": [
++    "Everyone using ",
++    { "i": 1, "v": "v" },
++    " for read aloud on",
++    " ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " ",
++    "will lose access."
++  ],
+   "d714166664a03cf0": [
+@@ -22975,2 +22984,10 @@
+   ],
++  "66d2133afce0f47a": [
++    "Replies you play are sent to ",
++    { "i": 1, "v": "v" },
++    " through",
++    " ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    ", which bills its API key."
++  ],
+   "6a2aa7285096e11d": [
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 8c7a96a6a6..68bc4695dd 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -23257,2 +23257,9 @@
+   "bee4ec4cd3cfddf7": "Actualizar la clave mantiene activada la lectura en voz alta.",
++  "2c1ae478fe97e3fa": [
++    "Quienes usen ",
++    { "i": 1, "v": "v" },
++    " para leer en voz alta en ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " perderán el acceso."
++  ],
+   "d714166664a03cf0": [
+@@ -23274,2 +23281,9 @@
+   ],
++  "66d2133afce0f47a": [
++    "Las respuestas que reproduces se envían a ",
++    { "i": 1, "v": "v" },
++    " a través de ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    ". El uso se factura a la clave de API de ese entorno."
++  ],
+   "6a2aa7285096e11d": [
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 368f348276..f350589477 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -23365,2 +23365,9 @@
+   "bee4ec4cd3cfddf7": "La mise à jour de la clé garde la lecture à voix haute activée.",
++  "2c1ae478fe97e3fa": [
++    "Les personnes qui utilisent ",
++    { "i": 1, "v": "v" },
++    " pour la lecture à voix haute sur ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " perdront l’accès."
++  ],
+   "d714166664a03cf0": [
+@@ -23382,2 +23389,9 @@
+   ],
++  "66d2133afce0f47a": [
++    "Les réponses lues sont envoyées à ",
++    { "i": 1, "v": "v" },
++    " via ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    ". La facturation utilise la clé API de cet environnement."
++  ],
+   "6a2aa7285096e11d": [
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index adfed5ed99..115384edfa 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -22230,2 +22230,8 @@
+   "bee4ec4cd3cfddf7": "キーを更新しても読み上げはオンのままです。",
++  "2c1ae478fe97e3fa": [
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " で読み上げに ",
++    { "i": 1, "v": "v" },
++    " を使っている全員がアクセスできなくなります。"
++  ],
+   "d714166664a03cf0": [
+@@ -22246,2 +22252,9 @@
+   ],
++  "66d2133afce0f47a": [
++    "再生する返信は ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " 経由で ",
++    { "i": 1, "v": "v" },
++    " に送信され、その環境の API キーに課金されます。"
++  ],
+   "6a2aa7285096e11d": [
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index bcf771dbb1..d57136328b 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -22062,2 +22062,8 @@
+   "bee4ec4cd3cfddf7": "키를 업데이트해도 소리 내어 읽기는 계속 켜져 있습니다.",
++  "2c1ae478fe97e3fa": [
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " 환경에서 ",
++    { "i": 1, "v": "v" },
++    " 서비스로 소리 내어 읽기를 사용하는 모든 사용자가 액세스 권한을 잃습니다."
++  ],
+   "d714166664a03cf0": [
+@@ -22078,2 +22084,9 @@
+   ],
++  "66d2133afce0f47a": [
++    "재생하는 응답은 ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " 환경을 통해 ",
++    { "i": 1, "v": "v" },
++    " 서비스로 전송되며 해당 환경의 API 키로 요금이 청구됩니다."
++  ],
+   "6a2aa7285096e11d": [
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 242382624a..d1fe9b1f28 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -24941,2 +24941,9 @@
+   "bee4ec4cd3cfddf7": "Po zaktualizowaniu klucza czytanie na głos pozostanie włączone.",
++  "2c1ae478fe97e3fa": [
++    "Wszyscy używający ",
++    { "i": 1, "v": "v" },
++    " do odczytu na głos w środowisku ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " stracą dostęp."
++  ],
+   "d714166664a03cf0": [
+@@ -24958,2 +24965,9 @@
+   ],
++  "66d2133afce0f47a": [
++    "Odtwarzane odpowiedzi są wysyłane do ",
++    { "i": 1, "v": "v" },
++    " przez środowisko ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    ". Opłaty są naliczane na jego klucz API."
++  ],
+   "6a2aa7285096e11d": [
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index a627e85e81..ad1fb4295f 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -23266,2 +23266,9 @@
+   "bee4ec4cd3cfddf7": "Atualizar a chave mantém a leitura em voz alta ativada.",
++  "2c1ae478fe97e3fa": [
++    "Todos que usam ",
++    { "i": 1, "v": "v" },
++    " para leitura em voz alta em ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " perderão o acesso."
++  ],
+   "d714166664a03cf0": [
+@@ -23283,2 +23290,9 @@
+   ],
++  "66d2133afce0f47a": [
++    "As respostas reproduzidas são enviadas a ",
++    { "i": 1, "v": "v" },
++    " por meio de ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    ". A cobrança é feita na chave de API desse ambiente."
++  ],
+   "6a2aa7285096e11d": [
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index df801466ad..d47b7492ab 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -24776,2 +24776,9 @@
+   "bee4ec4cd3cfddf7": "При обновлении ключа чтение вслух остаётся включённым.",
++  "2c1ae478fe97e3fa": [
++    "Все, кто использует ",
++    { "i": 1, "v": "v" },
++    " для чтения вслух в среде ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    ", потеряют доступ."
++  ],
+   "d714166664a03cf0": [
+@@ -24793,2 +24800,9 @@
+   ],
++  "66d2133afce0f47a": [
++    "Воспроизводимые ответы отправляются в ",
++    { "i": 1, "v": "v" },
++    " через среду ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    ". Оплата взимается по ключу API этой среды."
++  ],
+   "6a2aa7285096e11d": [
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index eb4726558c..81ea7a2ca9 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -23094,2 +23094,9 @@
+   "bee4ec4cd3cfddf7": "Uppläsningen förblir på när du uppdaterar nyckeln.",
++  "2c1ae478fe97e3fa": [
++    "Alla som använder ",
++    { "i": 1, "v": "v" },
++    " för uppläsning i ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " förlorar åtkomsten."
++  ],
+   "d714166664a03cf0": [
+@@ -23111,2 +23118,9 @@
+   ],
++  "66d2133afce0f47a": [
++    "Svar som spelas upp skickas till ",
++    { "i": 1, "v": "v" },
++    " via ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    ". Kostnaden debiteras miljöns API-nyckel."
++  ],
+   "6a2aa7285096e11d": [
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index f7c498b8b6..cafa1de06d 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -21682,2 +21682,9 @@
+   "bee4ec4cd3cfddf7": "更新密钥后朗读仍保持开启。",
++  "2c1ae478fe97e3fa": [
++    "所有在 ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " 上使用 ",
++    { "i": 1, "v": "v" },
++    " 朗读的用户都将失去访问权限。"
++  ],
+   "d714166664a03cf0": [
+@@ -21699,2 +21706,9 @@
+   ],
++  "66d2133afce0f47a": [
++    "播放的回复将通过 ",
++    { "t": "strong", "i": 2, "c": { "i": 3, "v": "v" } },
++    " 发送给 ",
++    { "i": 1, "v": "v" },
++    "，费用计入该环境的 API 密钥。"
++  ],
+   "6a2aa7285096e11d": [

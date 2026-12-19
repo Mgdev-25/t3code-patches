@@ -131,10 +131,10 @@ index 4fd32b54f6..8d3d4404c7 100644
      });
 diff --git a/packages/provider-muse/src/server/usageCache.test.ts b/packages/provider-muse/src/server/usageCache.test.ts
 new file mode 100644
-index 0000000000..83e66302ea
+index 0000000000..6b5a8f93ef
 --- /dev/null
 +++ b/packages/provider-muse/src/server/usageCache.test.ts
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,167 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { expect, it } from "@effect/vitest";
 +import type { ServerProviderAuth } from "@t3tools/contracts";
@@ -174,51 +174,55 @@ index 0000000000..83e66302ea
 +};
 +
 +it.layer(NodeServices.layer)("Muse usage disk cache", (it) => {
-+  it.effect("writes atomically and reloads cached usage across restarts preserving observedAtMs", () =>
-+    Effect.scoped(
-+      Effect.gen(function* () {
-+        const fs = yield* FileSystem.FileSystem;
-+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "muse-usage-cache-" });
++  it.effect(
++    "writes atomically and reloads cached usage across restarts preserving observedAtMs",
++    () =>
++      Effect.scoped(
++        Effect.gen(function* () {
++          const fs = yield* FileSystem.FileSystem;
++          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "muse-usage-cache-" });
 +
-+        const writer = yield* makeMuseUsageCache({ cacheDir: dir, providerInstanceId: "muse" });
-+        yield* writer.write(accountA, usage);
-+        const path = yield* Path.Path;
-+        const filePath = museUsageCacheFilePath(path, dir, "muse");
-+        const stat = yield* fs.stat(filePath);
-+        expect(stat.mode & 0o777).toBe(0o600);
++          const writer = yield* makeMuseUsageCache({ cacheDir: dir, providerInstanceId: "muse" });
++          yield* writer.write(accountA, usage);
++          const path = yield* Path.Path;
++          const filePath = museUsageCacheFilePath(path, dir, "muse");
++          const stat = yield* fs.stat(filePath);
++          expect(stat.mode & 0o777).toBe(0o600);
 +
-+        // Fresh cache instance simulating a server reboot.
-+        const reader = yield* makeMuseUsageCache({ cacheDir: dir, providerInstanceId: "muse" });
-+        const restored = yield* reader.read(
-+          { status: "authenticated", type: "accountLogin", email: "alice@example.com" },
-+          observedAtMs + 1_000,
-+        );
-+        expect(restored).toEqual(usage);
-+      }),
-+    ),
++          // Fresh cache instance simulating a server reboot.
++          const reader = yield* makeMuseUsageCache({ cacheDir: dir, providerInstanceId: "muse" });
++          const restored = yield* reader.read(
++            { status: "authenticated", type: "accountLogin", email: "alice@example.com" },
++            observedAtMs + 1_000,
++          );
++          expect(restored).toEqual(usage);
++        }),
++      ),
 +  );
 +
-+  it.effect("never caches or restores for label-only, API key, unknown, or signed-out accounts", () =>
-+    Effect.scoped(
-+      Effect.gen(function* () {
-+        const fs = yield* FileSystem.FileSystem;
-+        const path = yield* Path.Path;
-+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "muse-usage-cache-" });
-+        const cache = yield* makeMuseUsageCache({ cacheDir: dir, providerInstanceId: "muse" });
++  it.effect(
++    "never caches or restores for label-only, API key, unknown, or signed-out accounts",
++    () =>
++      Effect.scoped(
++        Effect.gen(function* () {
++          const fs = yield* FileSystem.FileSystem;
++          const path = yield* Path.Path;
++          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "muse-usage-cache-" });
++          const cache = yield* makeMuseUsageCache({ cacheDir: dir, providerInstanceId: "muse" });
 +
-+        for (const auth of [
-+          labelOnly,
-+          { status: "authenticated", type: "apiKey", label: "API key" } as const,
-+          { status: "unauthenticated" } as const,
-+          { status: "unknown" } as const,
-+        ]) {
-+          expect(verifiedMuseAccountIdentity(auth)).toBeUndefined();
-+          yield* cache.write(auth, usage);
-+        }
-+        const filePath = museUsageCacheFilePath(path, dir, "muse");
-+        expect(yield* fs.exists(filePath)).toBe(false);
-+      }),
-+    ),
++          for (const auth of [
++            labelOnly,
++            { status: "authenticated", type: "apiKey", label: "API key" } as const,
++            { status: "unauthenticated" } as const,
++            { status: "unknown" } as const,
++          ]) {
++            expect(verifiedMuseAccountIdentity(auth)).toBeUndefined();
++            yield* cache.write(auth, usage);
++          }
++          const filePath = museUsageCacheFilePath(path, dir, "muse");
++          expect(yield* fs.exists(filePath)).toBe(false);
++        }),
++      ),
 +  );
 +
 +  it.effect("drops and removes cached usage on account switch", () =>
@@ -237,25 +241,27 @@ index 0000000000..83e66302ea
 +    ),
 +  );
 +
-+  it.effect("drops expired entries once every window has reset and keeps partially active ones", () =>
-+    Effect.scoped(
-+      Effect.gen(function* () {
-+        const fs = yield* FileSystem.FileSystem;
-+        const path = yield* Path.Path;
-+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "muse-usage-cache-" });
-+        const cache = yield* makeMuseUsageCache({ cacheDir: dir, providerInstanceId: "muse" });
++  it.effect(
++    "drops expired entries once every window has reset and keeps partially active ones",
++    () =>
++      Effect.scoped(
++        Effect.gen(function* () {
++          const fs = yield* FileSystem.FileSystem;
++          const path = yield* Path.Path;
++          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "muse-usage-cache-" });
++          const cache = yield* makeMuseUsageCache({ cacheDir: dir, providerInstanceId: "muse" });
 +
-+        yield* cache.write(accountA, usage);
-+        // Session window expired, weekly still active -> entry stays so weekly is preserved.
-+        const partial = yield* cache.read(accountA, usage.window.resetsAtMs + 60_000);
-+        expect(partial).toEqual(usage);
++          yield* cache.write(accountA, usage);
++          // Session window expired, weekly still active -> entry stays so weekly is preserved.
++          const partial = yield* cache.read(accountA, usage.window.resetsAtMs + 60_000);
++          expect(partial).toEqual(usage);
 +
-+        // Both windows expired -> dropped and removed.
-+        const expired = yield* cache.read(accountA, usage.weekly.resetsAtMs + 60_000);
-+        expect(expired).toBeUndefined();
-+        expect(yield* fs.exists(museUsageCacheFilePath(path, dir, "muse"))).toBe(false);
-+      }),
-+    ),
++          // Both windows expired -> dropped and removed.
++          const expired = yield* cache.read(accountA, usage.weekly.resetsAtMs + 60_000);
++          expect(expired).toBeUndefined();
++          expect(yield* fs.exists(museUsageCacheFilePath(path, dir, "muse"))).toBe(false);
++        }),
++      ),
 +  );
 +
 +  it.effect("ignores corrupt JSON and mismatched schema version or providerInstanceId", () =>
@@ -298,11 +304,11 @@ index 0000000000..83e66302ea
 +});
 diff --git a/packages/provider-muse/src/server/usageCache.ts b/packages/provider-muse/src/server/usageCache.ts
 new file mode 100644
-index 0000000000..eba666766e
+index 0000000000..abaf1abe52
 --- /dev/null
 +++ b/packages/provider-muse/src/server/usageCache.ts
 @@ -0,0 +1,143 @@
-+// @effect-diagnostics nodeBuiltinImport:off -- atomic cache filenames use SHA-256 and UUIDs.
++// oxlint-disable-next-line effecttsgo/node-builtin-import -- Cache filenames use synchronous SHA-256 and UUIDs.
 +import * as NodeCrypto from "node:crypto";
 +
 +import type { ServerProviderAuth } from "@t3tools/contracts";
@@ -342,7 +348,10 @@ index 0000000000..eba666766e
 +  cacheDir: string,
 +  providerInstanceId: string,
 +): string {
-+  const hash = NodeCrypto.createHash("sha256").update(providerInstanceId).digest("hex").slice(0, 16);
++  const hash = NodeCrypto.createHash("sha256")
++    .update(providerInstanceId)
++    .digest("hex")
++    .slice(0, 16);
 +  return path.join(cacheDir, CACHE_SUBDIR, `${hash}.json`);
 +}
 +
@@ -351,10 +360,7 @@ index 0000000000..eba666766e
 +    auth: ServerProviderAuth,
 +    nowMs: number,
 +  ) => Effect.Effect<MuseSubscriptionUsage | undefined>;
-+  readonly write: (
-+    auth: ServerProviderAuth,
-+    usage: MuseSubscriptionUsage,
-+  ) => Effect.Effect<void>;
++  readonly write: (auth: ServerProviderAuth, usage: MuseSubscriptionUsage) => Effect.Effect<void>;
 +  readonly reconcileAuth: (auth: ServerProviderAuth) => Effect.Effect<void>;
 +  readonly clear: Effect.Effect<void>;
 +}
@@ -370,29 +376,29 @@ index 0000000000..eba666766e
 +
 +  const clear = fileSystem.remove(cachePath, { force: true }).pipe(Effect.ignore);
 +
-+  const reconcileAuth: MuseUsageCache["reconcileAuth"] = Effect.fn(
-+    "MuseUsageCache.reconcileAuth",
-+  )(function* (auth: ServerProviderAuth) {
-+    if (auth.status === "unknown") return;
-+    const identity = verifiedMuseAccountIdentity(auth);
-+    // Clear any persisted file when Muse confirms signed-out, API key, or a label-only login.
-+    if (identity === undefined) {
-+      yield* clear;
-+      return;
-+    }
-+    const raw = yield* fileSystem
-+      .readFileString(cachePath)
-+      .pipe(Effect.orElseSucceed(() => undefined));
-+    if (raw === undefined) return;
-+    const decoded = yield* decodeCacheRecord(raw).pipe(Effect.orElseSucceed(() => undefined));
-+    if (decoded === undefined) return;
-+    if (
-+      decoded.providerInstanceId === input.providerInstanceId &&
-+      decoded.accountIdentity !== identity
-+    ) {
-+      yield* clear;
-+    }
-+  });
++  const reconcileAuth: MuseUsageCache["reconcileAuth"] = Effect.fn("MuseUsageCache.reconcileAuth")(
++    function* (auth: ServerProviderAuth) {
++      if (auth.status === "unknown") return;
++      const identity = verifiedMuseAccountIdentity(auth);
++      // Clear any persisted file when Muse confirms signed-out, API key, or a label-only login.
++      if (identity === undefined) {
++        yield* clear;
++        return;
++      }
++      const raw = yield* fileSystem
++        .readFileString(cachePath)
++        .pipe(Effect.orElseSucceed(() => undefined));
++      if (raw === undefined) return;
++      const decoded = yield* decodeCacheRecord(raw).pipe(Effect.orElseSucceed(() => undefined));
++      if (decoded === undefined) return;
++      if (
++        decoded.providerInstanceId === input.providerInstanceId &&
++        decoded.accountIdentity !== identity
++      ) {
++        yield* clear;
++      }
++    },
++  );
 +
 +  const read: MuseUsageCache["read"] = Effect.fn("MuseUsageCache.read")(function* (
 +    auth: ServerProviderAuth,
@@ -446,20 +452,23 @@ index 0000000000..eba666766e
 +  return { read, write, reconcileAuth, clear } satisfies MuseUsageCache;
 +});
 diff --git a/packages/provider-muse/src/server/usageLimits.test.ts b/packages/provider-muse/src/server/usageLimits.test.ts
-index 07a8343279..2a543ec9fd 100644
+index 07a8343279..e3f4d127bb 100644
 --- a/packages/provider-muse/src/server/usageLimits.test.ts
 +++ b/packages/provider-muse/src/server/usageLimits.test.ts
-@@ -176,5 +176,24 @@ describe("Muse usage limits", () => {
+@@ -176,5 +176,27 @@ describe("Muse usage limits", () => {
        generation: 3,
        identity: "b@example.com",
      });
 +    // Switching to a confirmed accountLogin without email or label starts a new generation,
 +    // and returning to a named login starts another generation.
-+    const anonymous = nextMuseUsageAccount(named, { status: "authenticated", type: "accountLogin" });
++    const anonymous = nextMuseUsageAccount(named, {
++      status: "authenticated",
++      type: "accountLogin",
++    });
 +    expect(anonymous).toEqual({ generation: 1, identity: undefined });
-+    expect(
-+      nextMuseUsageAccount(anonymous, { status: "authenticated", type: "accountLogin" }),
-+    ).toBe(anonymous);
++    expect(nextMuseUsageAccount(anonymous, { status: "authenticated", type: "accountLogin" })).toBe(
++      anonymous,
++    );
 +    expect(nextMuseUsageAccount(anonymous, login)).toEqual({
 +      generation: 2,
 +      identity: "a@example.com",
@@ -517,7 +526,7 @@ index 881c577390..8660e48e81 100644
  }
  
 diff --git a/packages/provider-muse/src/server/usageProbe.test.ts b/packages/provider-muse/src/server/usageProbe.test.ts
-index ec11432b3a..6ea99431cc 100644
+index ec11432b3a..6e55ab5a44 100644
 --- a/packages/provider-muse/src/server/usageProbe.test.ts
 +++ b/packages/provider-muse/src/server/usageProbe.test.ts
 @@ -1,15 +1,25 @@
@@ -546,7 +555,7 @@ index ec11432b3a..6ea99431cc 100644
  import { refreshMuseUsage as refreshState, type MuseUsageReport } from "./usageProbe.ts";
  import type { MuseUsageAccount } from "./usageLimits.ts";
  import * as Ref from "effect/Ref";
-@@ -382,4 +392,680 @@ it.layer(NodeServices.layer)("Muse CLI usage refresh", (it) => {
+@@ -382,4 +392,699 @@ it.layer(NodeServices.layer)("Muse CLI usage refresh", (it) => {
        }),
      ),
    );
@@ -642,7 +651,7 @@ index ec11432b3a..6ea99431cc 100644
 +          yield* cache.write(provider.auth, report.usage);
 +
 +          const emptyInput = yield* fixture(
-+            'process.stdout.write(JSON.stringify({schemaVersion:1,allowance:null}));',
++            "process.stdout.write(JSON.stringify({schemaVersion:1,allowance:null}));",
 +          );
 +          const state = {
 +            account: yield* Ref.make<MuseUsageAccount>({ generation: 0, identity: undefined }),
@@ -676,7 +685,7 @@ index ec11432b3a..6ea99431cc 100644
 +          yield* cache.write(provider.auth, report.usage);
 +
 +          const emptyInput = yield* fixture(
-+            'process.stdout.write(JSON.stringify({schemaVersion:1,allowance:null}));',
++            "process.stdout.write(JSON.stringify({schemaVersion:1,allowance:null}));",
 +          );
 +          const state = {
 +            account: yield* Ref.make<MuseUsageAccount>({ generation: 0, identity: undefined }),
@@ -754,7 +763,10 @@ index ec11432b3a..6ea99431cc 100644
 +          };
 +          yield* state.permit.withPermits(1)(
 +            Effect.gen(function* () {
-+              yield* Ref.set(state.latestUsage, { usage: newerUsage, generation: account.generation });
++              yield* Ref.set(state.latestUsage, {
++                usage: newerUsage,
++                generation: account.generation,
++              });
 +              yield* cache.write(provider.auth, newerUsage);
 +            }),
 +          );
@@ -778,7 +790,7 @@ index ec11432b3a..6ea99431cc 100644
 +          const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "muse-probe-managed-" });
 +          const cache = yield* makeMuseUsageCache({ cacheDir, providerInstanceId: "muse" });
 +          const emptyInput = yield* fixture(
-+            'process.stdout.write(JSON.stringify({schemaVersion:1,allowance:null}));',
++            "process.stdout.write(JSON.stringify({schemaVersion:1,allowance:null}));",
 +          );
 +          const stamp = (draft: ServerProviderDraft): ServerProvider => ({
 +            ...draft,
@@ -958,9 +970,9 @@ index ec11432b3a..6ea99431cc 100644
 +            }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
 +            refreshOnInterval: false,
 +          });
-+          expect((yield* olderBManaged.refresh).usageLimits?.windows.map((w) => w.usedPercent)).toEqual([
-+            1, 33,
-+          ]);
++          expect(
++            (yield* olderBManaged.refresh).usageLimits?.windows.map((w) => w.usedPercent),
++          ).toEqual([1, 33]);
 +          // Switch to authenticated accountLogin with no email and no label, reporting older [0, 6].
 +          yield* Ref.set(olderBAuth, { status: "authenticated", type: "accountLogin" });
 +          yield* Ref.set(olderBUseLive, true);
@@ -980,31 +992,35 @@ index ec11432b3a..6ea99431cc 100644
 +            cache,
 +            cacheFallbackPublished: yield* Ref.make<MuseUsageReport | undefined>(undefined),
 +          };
-+          const liveSwitchManaged = yield* makeManagedServerProvider<{ readonly enabled: boolean }>({
-+            resolveMaintenance: () => Effect.succeed(maintenance),
-+            getSettings: Effect.succeed({ enabled: true }),
-+            streamSettings: Stream.empty,
-+            haveSettingsChanged: (a, b) => a.enabled !== b.enabled,
-+            initialSnapshot: () => Effect.succeed(stamp({ ...provider, usageLimits: undefined })),
-+            checkProvider: Effect.gen(function* () {
-+              const auth = yield* Ref.get(liveSwitchAuth);
-+              const useB = yield* Ref.get(liveSwitchUseB);
-+              const refreshed = yield* refreshState({
-+                ...(useB ? olderBInput : liveAInput),
-+                provider: { ...provider, auth },
-+                state: liveSwitchState,
-+              });
-+              return stamp(refreshed.provider);
-+            }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
-+            refreshOnInterval: false,
-+          });
-+          expect((yield* liveSwitchManaged.refresh).usageLimits?.windows.map((w) => w.usedPercent)).toEqual([
-+            1, 33,
-+          ]);
++          const liveSwitchManaged = yield* makeManagedServerProvider<{ readonly enabled: boolean }>(
++            {
++              resolveMaintenance: () => Effect.succeed(maintenance),
++              getSettings: Effect.succeed({ enabled: true }),
++              streamSettings: Stream.empty,
++              haveSettingsChanged: (a, b) => a.enabled !== b.enabled,
++              initialSnapshot: () => Effect.succeed(stamp({ ...provider, usageLimits: undefined })),
++              checkProvider: Effect.gen(function* () {
++                const auth = yield* Ref.get(liveSwitchAuth);
++                const useB = yield* Ref.get(liveSwitchUseB);
++                const refreshed = yield* refreshState({
++                  ...(useB ? olderBInput : liveAInput),
++                  provider: { ...provider, auth },
++                  state: liveSwitchState,
++                });
++                return stamp(refreshed.provider);
++              }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
++              refreshOnInterval: false,
++            },
++          );
++          expect(
++            (yield* liveSwitchManaged.refresh).usageLimits?.windows.map((w) => w.usedPercent),
++          ).toEqual([1, 33]);
 +          yield* Ref.set(liveSwitchAuth, { status: "authenticated", type: "accountLogin" });
 +          yield* Ref.set(liveSwitchUseB, true);
 +          const liveSwitchPublished = yield* liveSwitchManaged.refresh;
-+          expect(liveSwitchPublished.usageLimits?.windows.map((w) => w.usedPercent)).toEqual([0, 6]);
++          expect(liveSwitchPublished.usageLimits?.windows.map((w) => w.usedPercent)).toEqual([
++            0, 6,
++          ]);
 +
 +          // Scenario 6 (F6 older live report after disk restore): disk restores newer [1, 33],
 +          // an older live report [0, 6] arrives before reset, then both windows reset -> clears to [].
@@ -1035,14 +1051,14 @@ index ec11432b3a..6ea99431cc 100644
 +            }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
 +            refreshOnInterval: false,
 +          });
-+          expect((yield* f6Managed.refresh).usageLimits?.windows.map((w) => w.usedPercent)).toEqual([
-+            1, 33,
-+          ]);
++          expect((yield* f6Managed.refresh).usageLimits?.windows.map((w) => w.usedPercent)).toEqual(
++            [1, 33],
++          );
 +          // Older live report arrives while disk cache [1, 33] is active.
 +          yield* Ref.set(f6Step, "older");
-+          expect((yield* f6Managed.refresh).usageLimits?.windows.map((w) => w.usedPercent)).toEqual([
-+            1, 33,
-+          ]);
++          expect((yield* f6Managed.refresh).usageLimits?.windows.map((w) => w.usedPercent)).toEqual(
++            [1, 33],
++          );
 +          // Both windows reset; next check must clear expired disk bars to [].
 +          yield* TestClock.setTime(allowance.weekly.resetsAtMs + 60_000);
 +          yield* Ref.set(f6Step, "empty");
@@ -1101,15 +1117,15 @@ index ec11432b3a..6ea99431cc 100644
 +            }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
 +            refreshOnInterval: false,
 +          });
-+          expect((yield* f5Managed.refresh).usageLimits?.windows.map((w) => w.usedPercent)).toEqual([
-+            1, 33,
-+          ]);
++          expect((yield* f5Managed.refresh).usageLimits?.windows.map((w) => w.usedPercent)).toEqual(
++            [1, 33],
++          );
 +          yield* Ref.set(f5Step, "unknown");
 +          yield* f5Managed.refresh;
 +          yield* Ref.set(f5Step, "unnamedB");
-+          expect((yield* f5Managed.refresh).usageLimits?.windows.map((w) => w.usedPercent)).toEqual([
-+            0, 6,
-+          ]);
++          expect((yield* f5Managed.refresh).usageLimits?.windows.map((w) => w.usedPercent)).toEqual(
++            [0, 6],
++          );
 +
 +          // Scenario 9 (F8 signed out -> confirmed unnamed login reads CLI usage):
 +          const f8State = {
@@ -1173,17 +1189,29 @@ index ec11432b3a..6ea99431cc 100644
 +            checkedAt: "2026-10-27T04:04:16.130Z",
 +            complete: true,
 +            windows: [
-+              { id: "window", kind: "session", label: "Session", windowDurationMins: 300, usedPercent: 70 },
-+              { id: "weekly", kind: "weekly", label: "Weekly", windowDurationMins: 10080, usedPercent: 50 },
++              {
++                id: "window",
++                kind: "session",
++                label: "Session",
++                windowDurationMins: 300,
++                usedPercent: 70,
++              },
++              {
++                id: "weekly",
++                kind: "weekly",
++                label: "Weekly",
++                windowDurationMins: 10080,
++                usedPercent: 50,
++              },
 +            ],
 +          });
-+          expect((yield* f5bManaged.getSnapshot).usageLimits?.windows.map((w) => w.usedPercent)).toEqual([
-+            70, 50,
-+          ]);
++          expect(
++            (yield* f5bManaged.getSnapshot).usageLimits?.windows.map((w) => w.usedPercent),
++          ).toEqual([70, 50]);
 +          yield* Ref.set(f5bStep, "unnamedB");
-+          expect((yield* f5bManaged.refresh).usageLimits?.windows.map((w) => w.usedPercent)).toEqual([
-+            0, 6,
-+          ]);
++          expect(
++            (yield* f5bManaged.refresh).usageLimits?.windows.map((w) => w.usedPercent),
++          ).toEqual([0, 6]);
 +
 +          // Scenario 11 (F9 case-insensitive email): changing a@example.com to A@example.com
 +          // keeps the same generation, retains disk bars on empty reply, and does not overwrite

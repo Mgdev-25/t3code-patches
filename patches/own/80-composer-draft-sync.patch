@@ -18,9 +18,7 @@ index 538c8f902b..6cdce9a479 100644
      const stopShortcuts = installAppShortcuts();
      const stopIntents = installAppIntents();
      const stopShares = installIncomingShareRuntime();
-@@ -176,6 +178,7 @@ export function App() {
-     const stopAgentRowLayout = installAgentThreadRowLayout();
-     return () => {
+@@ -178,4 +180,5 @@ export function App() {
        stopDraftFlush();
 +      stopDraftSync();
        stopAgentRowLayout();
@@ -261,9 +259,7 @@ index ec48cef2db..3822eb61bb 100644
  import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
  import * as Linking from "expo-linking";
  import * as SplashScreen from "expo-splash-screen";
-@@ -251,6 +252,7 @@ const appServiceDisposers = [
-   installPermissionUpdateNotice(),
-   installThreadOutboxDelivery(),
+@@ -253,4 +254,5 @@ const appServiceDisposers = [
    installComposerAttachmentUploads(),
 +  installComposerDraftSync(),
    startIncomingShareInbox(),
@@ -483,7 +479,7 @@ index 996020c37d..e238eb6936 100644
    [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
 diff --git a/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts b/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts
 new file mode 100644
-index 0000000000..ed75f9164b
+index 0000000000..c3732755df
 --- /dev/null
 +++ b/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts
 @@ -0,0 +1,238 @@
@@ -519,18 +515,16 @@ index 0000000000..ed75f9164b
 +
 +          // Subscriber receives initial empty snapshot plus live desktop-to-phone upsert.
 +          const subscribed = yield* Deferred.make<void>();
-+          const streamFiber = yield* service
-+            .subscribe()
-+            .pipe(
-+              Stream.tap((event) =>
-+                event.type === "snapshot"
-+                  ? Deferred.succeed(subscribed, undefined).pipe(Effect.asVoid)
-+                  : Effect.void,
-+              ),
-+              Stream.take(3),
-+              Stream.runCollect,
-+              Effect.forkChild,
-+            );
++          const streamFiber = yield* service.subscribe().pipe(
++            Stream.tap((event) =>
++              event.type === "snapshot"
++                ? Deferred.succeed(subscribed, undefined).pipe(Effect.asVoid)
++                : Effect.void,
++            ),
++            Stream.take(3),
++            Stream.runCollect,
++            Effect.forkChild,
++          );
 +          yield* Deferred.await(subscribed);
 +
 +          const desktopWrite = yield* decodePut({
@@ -617,120 +611,122 @@ index 0000000000..ed75f9164b
 +      }).pipe(Effect.scoped),
 +  );
 +
-+  it.effect("keeps live state clean if disk rename fails and rejects stale writes after tombstone pruning", () =>
-+    Effect.gen(function* () {
-+      const realFs = yield* FileSystem.FileSystem;
-+      const baseDir = yield* realFs.makeTempDirectoryScoped({ prefix: "t3-draft-fail-" });
-+      let failRename = true;
-+      const flakyFsLayer = Layer.succeed(
-+        FileSystem.FileSystem,
-+        FileSystem.FileSystem.of({
-+          ...realFs,
-+          rename: (oldPath, newPath) =>
-+            failRename
-+              ? realFs.rename(oldPath, `${baseDir}/missing-dir/target.json`)
-+              : realFs.rename(oldPath, newPath),
-+        }),
-+      );
-+      const testLayer = ComposerDraftSync.layer.pipe(
-+        Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
-+        Layer.provide(flakyFsLayer),
-+      );
-+
-+      yield* Effect.gen(function* () {
-+        const service = yield* ComposerDraftSync.ComposerDraftSyncService;
-+        const write = yield* decodePut({
-+          drafts: [
-+            {
-+              key: "thread:beta",
-+              baseRevision: 0,
-+              prompt: "must not stick in memory",
-+              updatedAt: "2026-12-06T04:00:00.000Z",
-+              deleted: false,
-+              threadId: "beta",
-+            },
-+          ],
-+        });
-+
-+        const failed = yield* Effect.result(service.put(write));
-+        expect(failed._tag).toBe("Failure");
-+
-+        // Snapshot stays empty after failed persist, and retrying baseRevision 0 succeeds.
-+        const [emptySnap] = Array.from(
-+          yield* service.subscribe().pipe(Stream.take(1), Stream.runCollect),
++  it.effect(
++    "keeps live state clean if disk rename fails and rejects stale writes after tombstone pruning",
++    () =>
++      Effect.gen(function* () {
++        const realFs = yield* FileSystem.FileSystem;
++        const baseDir = yield* realFs.makeTempDirectoryScoped({ prefix: "t3-draft-fail-" });
++        let failRename = true;
++        const flakyFsLayer = Layer.succeed(
++          FileSystem.FileSystem,
++          FileSystem.FileSystem.of({
++            ...realFs,
++            rename: (oldPath, newPath) =>
++              failRename
++                ? realFs.rename(oldPath, `${baseDir}/missing-dir/target.json`)
++                : realFs.rename(oldPath, newPath),
++          }),
 +        );
-+        expect(emptySnap).toEqual({ type: "snapshot", drafts: [] });
-+
-+        failRename = false;
-+        const retried = yield* service.put(write);
-+        expect(retried.conflicts).toEqual([]);
-+        expect(retried.accepted).toMatchObject([{ key: "thread:beta", revision: 1 }]);
-+      }).pipe(Effect.provide(testLayer));
-+
-+      // Seed a tombstone older than 7 days on disk, trigger pruning, and verify stale baseRevision 0 is still rejected.
-+      const draftsFile = `${baseDir}/userdata/composer-drafts.json`;
-+      yield* realFs.writeFileString(
-+        draftsFile,
-+        JSON.stringify({
-+          version: 1,
-+          drafts: [
-+            {
-+              key: "thread:old-cleared",
-+              prompt: "",
-+              revision: 4,
-+              updatedAt: "2020-01-01T00:00:00.000Z",
-+              deleted: true,
-+            },
-+          ],
-+        }),
-+      );
-+      const reloadLayer = ComposerDraftSync.layer.pipe(
-+        Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
-+      );
-+      yield* Effect.gen(function* () {
-+        const service = yield* ComposerDraftSync.ComposerDraftSyncService;
-+        const stale = yield* decodePut({
-+          drafts: [
-+            {
-+              key: "thread:old-cleared",
-+              baseRevision: 0,
-+              prompt: "cached zombie draft",
-+              updatedAt: "2026-12-06T04:00:00.000Z",
-+              deleted: false,
-+            },
-+          ],
-+        });
-+        const res = yield* service.put(stale);
-+        expect(res.accepted).toEqual([]);
-+        expect(res.conflicts).toMatchObject([
-+          { key: "thread:old-cleared", revision: 4, deleted: true, prompt: "" },
-+        ]);
-+
-+        // Initial snapshot includes pruned clear revisions so new clients start from revision 4.
-+        const [prunedSnap] = Array.from(
-+          yield* service.subscribe().pipe(Stream.take(1), Stream.runCollect),
++        const testLayer = ComposerDraftSync.layer.pipe(
++          Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
++          Layer.provide(flakyFsLayer),
 +        );
-+        expect(prunedSnap?.type).toBe("snapshot");
-+        if (prunedSnap?.type === "snapshot") {
-+          expect(prunedSnap.drafts).toContainEqual(
-+            expect.objectContaining({
-+              key: "thread:old-cleared",
-+              revision: 4,
-+              deleted: true,
-+              prompt: "",
-+            }),
++
++        yield* Effect.gen(function* () {
++          const service = yield* ComposerDraftSync.ComposerDraftSyncService;
++          const write = yield* decodePut({
++            drafts: [
++              {
++                key: "thread:beta",
++                baseRevision: 0,
++                prompt: "must not stick in memory",
++                updatedAt: "2026-12-06T04:00:00.000Z",
++                deleted: false,
++                threadId: "beta",
++              },
++            ],
++          });
++
++          const failed = yield* Effect.result(service.put(write));
++          expect(failed._tag).toBe("Failure");
++
++          // Snapshot stays empty after failed persist, and retrying baseRevision 0 succeeds.
++          const [emptySnap] = Array.from(
++            yield* service.subscribe().pipe(Stream.take(1), Stream.runCollect),
 +          );
-+        }
-+      }).pipe(Effect.provide(reloadLayer));
-+    }).pipe(Effect.scoped),
++          expect(emptySnap).toEqual({ type: "snapshot", drafts: [] });
++
++          failRename = false;
++          const retried = yield* service.put(write);
++          expect(retried.conflicts).toEqual([]);
++          expect(retried.accepted).toMatchObject([{ key: "thread:beta", revision: 1 }]);
++        }).pipe(Effect.provide(testLayer));
++
++        // Seed a tombstone older than 7 days on disk, trigger pruning, and verify stale baseRevision 0 is still rejected.
++        const draftsFile = `${baseDir}/userdata/composer-drafts.json`;
++        yield* realFs.writeFileString(
++          draftsFile,
++          JSON.stringify({
++            version: 1,
++            drafts: [
++              {
++                key: "thread:old-cleared",
++                prompt: "",
++                revision: 4,
++                updatedAt: "2020-01-01T00:00:00.000Z",
++                deleted: true,
++              },
++            ],
++          }),
++        );
++        const reloadLayer = ComposerDraftSync.layer.pipe(
++          Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
++        );
++        yield* Effect.gen(function* () {
++          const service = yield* ComposerDraftSync.ComposerDraftSyncService;
++          const stale = yield* decodePut({
++            drafts: [
++              {
++                key: "thread:old-cleared",
++                baseRevision: 0,
++                prompt: "cached zombie draft",
++                updatedAt: "2026-12-06T04:00:00.000Z",
++                deleted: false,
++              },
++            ],
++          });
++          const res = yield* service.put(stale);
++          expect(res.accepted).toEqual([]);
++          expect(res.conflicts).toMatchObject([
++            { key: "thread:old-cleared", revision: 4, deleted: true, prompt: "" },
++          ]);
++
++          // Initial snapshot includes pruned clear revisions so new clients start from revision 4.
++          const [prunedSnap] = Array.from(
++            yield* service.subscribe().pipe(Stream.take(1), Stream.runCollect),
++          );
++          expect(prunedSnap?.type).toBe("snapshot");
++          if (prunedSnap?.type === "snapshot") {
++            expect(prunedSnap.drafts).toContainEqual(
++              expect.objectContaining({
++                key: "thread:old-cleared",
++                revision: 4,
++                deleted: true,
++                prompt: "",
++              }),
++            );
++          }
++        }).pipe(Effect.provide(reloadLayer));
++      }).pipe(Effect.scoped),
 +  );
 +});
 diff --git a/apps/server/src/composerDrafts/ComposerDraftSyncService.ts b/apps/server/src/composerDrafts/ComposerDraftSyncService.ts
 new file mode 100644
-index 0000000000..c98609286a
+index 0000000000..bc5a6944ca
 --- /dev/null
 +++ b/apps/server/src/composerDrafts/ComposerDraftSyncService.ts
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,243 @@
 +import {
 +  ComposerDraftRevision,
 +  ComposerDraftSyncError,
@@ -786,43 +782,41 @@ index 0000000000..c98609286a
 +  readonly prunedRevisions: Map<string, number>;
 +}
 +
-+function loadFromDisk(
++const loadFromDisk = Effect.fn("ComposerDraftSyncService.loadFromDisk")(function* (
 +  fs: FileSystem.FileSystem,
 +  filePath: string,
-+): Effect.Effect<LoadedDraftState> {
-+  return Effect.gen(function* () {
-+    const empty: LoadedDraftState = { drafts: new Map(), prunedRevisions: new Map() };
-+    const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false));
-+    if (!exists) return empty;
-+    const raw = yield* fs.readFileString(filePath).pipe(Effect.result);
-+    if (Result.isFailure(raw)) {
-+      yield* Effect.logWarning("Could not read composer drafts file; starting empty", {
-+        filePath,
-+        cause: raw.failure,
-+      });
-+      return empty;
++): Effect.fn.Return<LoadedDraftState> {
++  const empty: LoadedDraftState = { drafts: new Map(), prunedRevisions: new Map() };
++  const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false));
++  if (!exists) return empty;
++  const raw = yield* fs.readFileString(filePath).pipe(Effect.result);
++  if (Result.isFailure(raw)) {
++    yield* Effect.logWarning("Could not read composer drafts file; starting empty", {
++      filePath,
++      cause: raw.failure,
++    });
++    return empty;
++  }
++  const decoded = yield* Effect.result(decodePersistedJson(raw.success));
++  if (Result.isFailure(decoded)) {
++    yield* Effect.logWarning("Skipping unreadable composer drafts file; starting empty", {
++      filePath,
++      cause: decoded.failure,
++    });
++    return empty;
++  }
++  const drafts = new Map<string, SyncedComposerDraft>();
++  for (const draft of decoded.success.drafts) {
++    drafts.set(draft.key, draft);
++  }
++  const prunedRevisions = new Map<string, number>();
++  if (decoded.success.prunedRevisions) {
++    for (const [key, rev] of Object.entries(decoded.success.prunedRevisions)) {
++      if (!drafts.has(key)) prunedRevisions.set(key, rev);
 +    }
-+    const decoded = yield* Effect.result(decodePersistedJson(raw.success));
-+    if (Result.isFailure(decoded)) {
-+      yield* Effect.logWarning("Skipping unreadable composer drafts file; starting empty", {
-+        filePath,
-+        cause: decoded.failure,
-+      });
-+      return empty;
-+    }
-+    const drafts = new Map<string, SyncedComposerDraft>();
-+    for (const draft of decoded.success.drafts) {
-+      drafts.set(draft.key, draft);
-+    }
-+    const prunedRevisions = new Map<string, number>();
-+    if (decoded.success.prunedRevisions) {
-+      for (const [key, rev] of Object.entries(decoded.success.prunedRevisions)) {
-+        if (!drafts.has(key)) prunedRevisions.set(key, rev);
-+      }
-+    }
-+    return { drafts, prunedRevisions };
-+  });
-+}
++  }
++  return { drafts, prunedRevisions };
++});
 +
 +export const layer = Layer.effect(
 +  ComposerDraftSyncService,
@@ -957,15 +951,13 @@ index 0000000000..c98609286a
 +            const subscription = yield* PubSub.subscribe(changes);
 +            const snapshot: SyncedComposerDraft[] = [
 +              ...[...drafts.values()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
-+              ...[...prunedRevisions.entries()].map(
-+                ([key, revision]): SyncedComposerDraft => ({
-+                  key: key as ComposerDraftSyncKey,
-+                  prompt: "",
-+                  revision,
-+                  updatedAt: "1970-01-01T00:00:00.000Z",
-+                  deleted: true,
-+                }),
-+              ),
++              ...[...prunedRevisions.entries()].map(([key, revision]): SyncedComposerDraft => ({
++                key: key as ComposerDraftSyncKey,
++                prompt: "",
++                revision,
++                updatedAt: "1970-01-01T00:00:00.000Z",
++                deleted: true,
++              })),
 +            ];
 +            return Stream.concat(
 +              Stream.make({ type: "snapshot" as const, drafts: snapshot }),
@@ -1062,10 +1054,10 @@ index ea12d707c6..cd0695b3f5 100644
      threadShellAtom: environmentThreadShells.threadShellAtom,
 diff --git a/apps/web/src/composerDraftSync.ts b/apps/web/src/composerDraftSync.ts
 new file mode 100644
-index 0000000000..3c397eb9be
+index 0000000000..37722893fa
 --- /dev/null
 +++ b/apps/web/src/composerDraftSync.ts
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,130 @@
 +import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 +import {
 +  createComposerDraftSyncController,
@@ -1121,7 +1113,9 @@ index 0000000000..3c397eb9be
 +function applyRemoteDraft(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
 +  if (!draft.key.startsWith(THREAD_COMPOSER_DRAFT_PREFIX)) return;
 +  const threadId = ThreadId.make(draft.key.slice(THREAD_COMPOSER_DRAFT_PREFIX.length));
-+  useComposerDraftStore.getState().setPrompt({ environmentId, threadId }, draft.deleted ? "" : draft.prompt);
++  useComposerDraftStore
++    .getState()
++    .setPrompt({ environmentId, threadId }, draft.deleted ? "" : draft.prompt);
 +}
 +
 +/**
@@ -1223,10 +1217,10 @@ index 48f9ddfc1f..e6f318c43f 100644
    | typeof WS_METHODS.workflowsSubscribe
 diff --git a/packages/client-runtime/src/state/composerDraftSyncController.test.ts b/packages/client-runtime/src/state/composerDraftSyncController.test.ts
 new file mode 100644
-index 0000000000..cac3a03412
+index 0000000000..d6033e1eeb
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerDraftSyncController.test.ts
-@@ -0,0 +1,615 @@
+@@ -0,0 +1,617 @@
 +import {
 +  EnvironmentId,
 +  ThreadId,
@@ -1536,10 +1530,7 @@ index 0000000000..cac3a03412
 +      },
 +      readLocalDrafts: () =>
 +        new Map(
-+          [...local].map(([k, text]) => [
-+            k,
-+            { prompt: text, deleted: text.trim().length === 0 },
-+          ]),
++          [...local].map(([k, text]) => [k, { prompt: text, deleted: text.trim().length === 0 }]),
 +        ),
 +      applyRemoteDraft: (_e, draft) => {
 +        if (draft.deleted) local.delete(draft.key);
@@ -1604,7 +1595,9 @@ index 0000000000..cac3a03412
 +        },
 +      },
 +      readLocalDrafts: () =>
-+        new Map([...local].map(([k, text]) => [k, { prompt: text, deleted: text.trim().length === 0 }])),
++        new Map(
++          [...local].map(([k, text]) => [k, { prompt: text, deleted: text.trim().length === 0 }]),
++        ),
 +      applyRemoteDraft: (_e, draft) => {
 +        if (draft.deleted) local.delete(draft.key);
 +        else local.set(draft.key, draft.prompt);
@@ -1619,7 +1612,11 @@ index 0000000000..cac3a03412
 +
 +    expect(puts).toEqual([]);
 +    expect(local.get(key)).toBe("untouched draft");
-+    expect(server.get(key)).toMatchObject({ prompt: "untouched draft", revision: 1, deleted: false });
++    expect(server.get(key)).toMatchObject({
++      prompt: "untouched draft",
++      revision: 1,
++      deleted: false,
++    });
 +
 +    controller.dispose();
 +  });
@@ -1664,7 +1661,9 @@ index 0000000000..cac3a03412
 +      debounceMs: 0,
 +      now: () => "2026-12-06T08:01:00.000Z",
 +      readLocalDrafts: () =>
-+        new Map([...local].map(([k, text]) => [k, { prompt: text, deleted: text.trim().length === 0 }])),
++        new Map(
++          [...local].map(([k, text]) => [k, { prompt: text, deleted: text.trim().length === 0 }]),
++        ),
 +      applyRemoteDraft: (_e, draft) => {
 +        if (draft.deleted) local.delete(draft.key);
 +        else local.set(draft.key, draft.prompt);
@@ -1767,10 +1766,7 @@ index 0000000000..cac3a03412
 +        },
 +        readLocalDrafts: () =>
 +          new Map(
-+            [...local].map(([k, text]) => [
-+              k,
-+              { prompt: text, deleted: text.trim().length === 0 },
-+            ]),
++            [...local].map(([k, text]) => [k, { prompt: text, deleted: text.trim().length === 0 }]),
 +          ),
 +        applyRemoteDraft: (_e, draft) => {
 +          if (draft.deleted) local.delete(draft.key);
@@ -1844,11 +1840,10 @@ index 0000000000..cac3a03412
 +});
 diff --git a/packages/client-runtime/src/state/composerDraftSyncController.ts b/packages/client-runtime/src/state/composerDraftSyncController.ts
 new file mode 100644
-index 0000000000..d5d560414c
+index 0000000000..3ecc228674
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerDraftSyncController.ts
 @@ -0,0 +1,577 @@
-+// @effect-diagnostics globalTimers:off - Draft sync debounce runs in client atom subscriptions, outside an Effect runtime.
 +import {
 +  composerDraftSyncBody,
 +  decideComposerDraftSync,
@@ -2329,6 +2324,7 @@ index 0000000000..d5d560414c
 +  function scheduleReconcile(urgent: boolean): void {
 +    if (disposed || !localReady()) return;
 +    if (pushTimer !== null) clearTimeout(pushTimer);
++    // oxlint-disable-next-line effecttsgo/global-timers -- Client atom subscriptions debounce writes outside an Effect runtime.
 +    pushTimer = setTimeout(
 +      () => {
 +        pushTimer = null;
@@ -2709,10 +2705,10 @@ index 0000000000..383c42978d
 +});
 diff --git a/packages/contracts/src/composerDraftSync.ts b/packages/contracts/src/composerDraftSync.ts
 new file mode 100644
-index 0000000000..29bb68a14c
+index 0000000000..7ce4b3b520
 --- /dev/null
 +++ b/packages/contracts/src/composerDraftSync.ts
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,228 @@
 +import * as Schema from "effect/Schema";
 +
 +import { IsoDateTime, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -2866,7 +2862,9 @@ index 0000000000..29bb68a14c
 +  const { key, local, remote, now } = input;
 +  if (local === null && remote === null) return { action: "noop" };
 +  if (local === null && remote !== null) {
-+    return remote.deleted ? { action: "remember", draft: remote } : { action: "apply", draft: remote };
++    return remote.deleted
++      ? { action: "remember", draft: remote }
++      : { action: "apply", draft: remote };
 +  }
 +  if (local !== null && remote === null) {
 +    const localEmpty = local.deleted || local.prompt.trim().length === 0;
@@ -2917,7 +2915,9 @@ index 0000000000..29bb68a14c
 +  if (local.baseRevision < remote.revision) {
 +    if (remote.deleted) {
 +      // A newer clear/send revision always beats a stale base revision regardless of clock skew.
-+      return localEmpty ? { action: "remember", draft: remote } : { action: "apply", draft: remote };
++      return localEmpty
++        ? { action: "remember", draft: remote }
++        : { action: "apply", draft: remote };
 +    }
 +    if (local.editedAt !== null && local.editedAt > remote.updatedAt) {
 +      return {

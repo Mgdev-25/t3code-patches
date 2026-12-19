@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 4f74ef8352..fe157ed8ce 100644
+index 01c5c7667b..0272abced0 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -2893,7 +2893,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2995,7 +2995,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          projection.thread.deletedAt !== null ||
          // A thread waiting to move, moving or moved starts nothing more here.
          (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
@@ -14,7 +14,7 @@ index 4f74ef8352..fe157ed8ce 100644
        ) {
          return;
        }
-@@ -18555,6 +18558,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -18950,6 +18953,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
          const selectedRun = queued.find((run) => run.id === selectedRunId);
          if (selectedRunId !== undefined) {
@@ -37,7 +37,7 @@ index 4f74ef8352..fe157ed8ce 100644
            const selectedMessage = projection.messages.find(
              (message) => message.id === selectedRun?.userMessageId,
            );
-@@ -19098,14 +19117,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19493,14 +19512,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          }
        }
      }
@@ -159,20 +159,18 @@ index d7900ee314..046e3a90bf 100644
            }),
          )
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-index f3e8309047..ba8ca5ae37 100644
+index 437939e26c..3fed844178 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-@@ -2805,3 +2805,202 @@ it.effect(
-       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
-     }),
+@@ -2834,6 +2834,198 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
+   }),
  );
-+
+
 +it.effect(
 +  "ProviderSessionManagerV2 still fails pending requests when the provider exits unexpectedly outside shutdown",
 +  () =>
 +    Effect.gen(function* () {
 +      const state = yield* Ref.make(emptyState);
-+      const releaseRecorded = yield* Deferred.make<void>();
 +      const effect = Effect.gen(function* () {
 +        const eventSink = yield* EventSink.EventSinkV2;
 +        const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -234,14 +232,11 @@ index f3e8309047..ba8ca5ae37 100644
 +        // Non-shutdown exit (code 0 / stream end without provider_session stopped): must still report error.
 +        const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
 +        assert.isDefined(queue);
++        const afterSequence = yield* eventSink.latestSequence({ threadId });
 +        yield* Queue.end(queue);
-+        yield* Deferred.await(releaseRecorded);
-+        // Allow writeReleasedRuntimeRequestEvents (which follows provider-session.updated) to commit.
-+        for (let i = 0; i < 10; i++) {
-+          const check = yield* projectionStore.getThreadProjection(threadId);
-+          if (check.runtimeRequests.at(-1)?.status === "expired") break;
-+          yield* Effect.yieldNow;
-+        }
++        yield* eventSink
++          .stream({ threadId, afterSequence, eventType: "runtime-request.updated" })
++          .pipe(Stream.runHead);
 +
 +        const projection = yield* projectionStore.getThreadProjection(threadId);
 +        const request = projection.runtimeRequests.at(-1);
@@ -250,12 +245,9 @@ index f3e8309047..ba8ca5ae37 100644
 +        assert.equal(request?.status, "expired");
 +      });
 +
-+      yield* effect.pipe(
-+        Effect.provide(layerTest({ state, idleTimeoutMs: 1000, releaseRecorded })),
-+      );
++      yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000 })));
 +    }),
 +);
-+
 +
 +function makePendingRuntimeRequestEvents(input: {
 +  readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
@@ -365,6 +357,10 @@ index f3e8309047..ba8ca5ae37 100644
 +    return { events };
 +  });
 +}
++
+ it.effect(
+   "ProviderSessionManagerV2 archives a delivered delegated child only once across parent detaches",
+   () =>
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
 index 03f69e077a..dd4321c5de 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.ts
@@ -446,13 +442,13 @@ index f4352c323c..9799a8716b 100644
            request.responseCapability.type === "not_resumable" &&
            turn !== undefined &&
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 3b731cf3e6..5951e52fa4 100644
+index 27341fd745..663af3a9ed 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-@@ -6274,3 +6274,797 @@ it.layer(layerTest)(
-     );
-   },
- );
+@@ -6576,3 +6576,798 @@ it.layer(layerTest)("idle parent notice hold", (it) => {
+     }),
+   );
+ });
 +
 +it.effect(
 +  "preserves a pending ACP user_input form across live shutdown exit events so startup recovery accepts an answer as a new user message",
@@ -975,9 +971,9 @@ index 3b731cf3e6..5951e52fa4 100644
 +        modelSelection,
 +        dispatchMode: { type: "queue_after_active" },
 +      });
-+      const queuedRunsBeforeReboot = (yield* orchestrator.getThreadProjection(threadId)).runs.filter(
-+        (run) => run.status === "queued",
-+      );
++      const queuedRunsBeforeReboot = (yield* orchestrator.getThreadProjection(
++        threadId,
++      )).runs.filter((run) => run.status === "queued");
 +      const queuedRunId = queuedRunsBeforeReboot[0]!.id;
 +      const queuedUserRunId = queuedRunsBeforeReboot[1]!.id;
 +
@@ -985,7 +981,10 @@ index 3b731cf3e6..5951e52fa4 100644
 +      yield* recovery.reconcile("startup");
 +      const recovered = yield* orchestrator.getThreadProjection(threadId);
 +      assert.equal(recovered.runs.find((run) => run.id === activeRun.id)?.status, "cancelled");
-+      assert.equal(recovered.runtimeRequests.find((row) => row.id === requestId)?.status, "pending");
++      assert.equal(
++        recovered.runtimeRequests.find((row) => row.id === requestId)?.status,
++        "pending",
++      );
 +      assert.equal(
 +        recovered.runtimeRequests.find((row) => row.id === requestId)?.responseCapability.type,
 +        "message",
@@ -1034,8 +1033,7 @@ index 3b731cf3e6..5951e52fa4 100644
 +        "resolved",
 +      );
 +      const answerRun = answered.runs.find(
-+        (run) =>
-+          run.id !== activeRun.id && run.id !== queuedRunId && run.id !== queuedUserRunId,
++        (run) => run.id !== activeRun.id && run.id !== queuedRunId && run.id !== queuedUserRunId,
 +      )!;
 +      assert.equal(answerRun.status, "starting");
 +      assert.equal(answered.runs.find((run) => run.id === queuedRunId)?.status, "queued");
@@ -1167,7 +1165,10 @@ index 3b731cf3e6..5951e52fa4 100644
 +            nativeRequestRef: null,
 +            kind: "user_input",
 +            status: "pending",
-+            responseCapability: { type: "live", providerSessionId: ProviderSessionId.make(`${threadId}:session`) },
++            responseCapability: {
++              type: "live",
++              providerSessionId: ProviderSessionId.make(`${threadId}:session`),
++            },
 +            createdAt: now,
 +            resolvedAt: null,
 +          },
@@ -1224,9 +1225,8 @@ index 3b731cf3e6..5951e52fa4 100644
 +      threadId,
 +    });
 +    assert.equal(
-+      (yield* orchestrator.getThreadProjection(threadId)).runs.find(
-+        (run) => run.id === queuedRunId,
-+      )?.status,
++      (yield* orchestrator.getThreadProjection(threadId)).runs.find((run) => run.id === queuedRunId)
++        ?.status,
 +      "queued",
 +    );
 +
@@ -1241,10 +1241,7 @@ index 3b731cf3e6..5951e52fa4 100644
 +      afterDismiss.runtimeRequests.find((row) => row.id === requestId)?.status,
 +      "resolved",
 +    );
-+    assert.equal(
-+      afterDismiss.runs.find((run) => run.id === queuedRunId)?.status,
-+      "starting",
-+    );
++    assert.equal(afterDismiss.runs.find((run) => run.id === queuedRunId)?.status, "starting");
 +  }).pipe(Effect.provide(layerTest)),
 +);
 diff --git a/apps/server/src/process/agentScope.test.ts b/apps/server/src/process/agentScope.test.ts

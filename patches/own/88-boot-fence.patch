@@ -93,7 +93,7 @@ index b8b1f38ae0..958f756490 100644
          Exit.isFailure(yield* Effect.exit(executor.execute(effect, { willRetry: true }))),
        );
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 57232cf27a..125c065df3 100644
+index 0272abced0..512813dbad 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
 @@ -154,6 +154,7 @@ import {
@@ -104,8 +104,8 @@ index 57232cf27a..125c065df3 100644
  import { CheckpointServiceV2 } from "./CheckpointService.ts";
  import {
    CanRememberProjectApproval,
-@@ -2464,6 +2465,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
-       parentRunId: RunId,
+@@ -2466,6 +2467,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       delayMs?: number,
        releaseHold = false,
      ): Effect.fn.Return<void, ProjectionStoreV2Error> {
 +      // Record child results normally so the parent can archive. Hold just the wake.
@@ -113,7 +113,7 @@ index 57232cf27a..125c065df3 100644
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -2973,6 +2976,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2983,6 +2986,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        },
      ) {
        if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
@@ -121,7 +121,7 @@ index 57232cf27a..125c065df3 100644
        const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
          omitOlderCompletedRuns: true,
          keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
-@@ -4241,6 +4245,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4251,6 +4255,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      });
      const unread = turnItems.filter((item) => item.type === "notification" || isUnreadSteer(item));
      if (unread.length === 0) return;
@@ -129,7 +129,7 @@ index 57232cf27a..125c065df3 100644
      const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
        messageRunIds: [
          ...new Set(unread.flatMap((item) => (item.runId === null ? [] : [item.runId]))),
-@@ -4389,8 +4394,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4399,8 +4404,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
    const resumeQueuedRuns = Effect.gen(function* () {
      const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
@@ -335,7 +335,7 @@ index 0f8d6a19f5..56263b9022 100644
          if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
            yield* orchestrator.autoArmLimitRecovery({
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index a8c0000260..b03cd0baf3 100644
+index 663af3a9ed..84b40e0bc1 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -75,6 +75,8 @@ import { createAttachmentId } from "../attachmentStore.ts";
@@ -347,7 +347,7 @@ index a8c0000260..b03cd0baf3 100644
  import * as SqlitePersistence from "../persistence/Sqlite.ts";
  import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
  import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-@@ -6366,6 +6368,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
+@@ -6363,6 +6365,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
      return { orchestrator, sink, now, threadId, runId, children, offer, complete, deliver };
    });
 
@@ -416,9 +416,9 @@ index a8c0000260..b03cd0baf3 100644
 +  }),
 +);
 +
- it.layer(layerTest)(
-   "idle parent notice hold",
-   (it) => {
+ it.layer(layerTest)("idle parent notice hold", (it) => {
+   it.effect("groups two child ends 30 seconds apart into one notice run", () =>
+     Effect.gen(function* () {
 diff --git a/apps/server/src/peer/RemoteDelegation.test.ts b/apps/server/src/peer/RemoteDelegation.test.ts
 index f8b51cb14d..9bf44332cd 100644
 --- a/apps/server/src/peer/RemoteDelegation.test.ts

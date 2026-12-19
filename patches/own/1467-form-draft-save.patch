@@ -42,10 +42,10 @@ index 5587f2b5..ab366699 100644
                  props.onChangeText(text);
                }}
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
-index a0baabf8..78ce902e 100644
+index f46e3870..48f3ea3f 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
-@@ -232,6 +232,7 @@ import { QuestionAttachments } from "./QuestionAttachments";
+@@ -247,6 +247,7 @@ import { QuestionAttachments } from "./QuestionAttachments";
  
  function setup(options?: {
    readonly hidden?: boolean;
@@ -53,7 +53,7 @@ index a0baabf8..78ce902e 100644
    readonly questions?: ReadonlyArray<UserInputQuestion>;
  }) {
    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-@@ -250,26 +251,29 @@ function setup(options?: {
+@@ -265,26 +266,29 @@ function setup(options?: {
      question: "Type your answer",
      options: [],
      multiSelect: false,
@@ -97,7 +97,7 @@ index a0baabf8..78ce902e 100644
    const input = () => container.querySelector("input")!;
    return {
      changes,
-@@ -277,6 +281,7 @@ function setup(options?: {
+@@ -292,6 +296,7 @@ function setup(options?: {
      focus,
      input,
      voice: () => harness.voice!,
@@ -105,7 +105,7 @@ index a0baabf8..78ce902e 100644
      pressMic: () => {
        const mic = [...container.querySelectorAll("button")].find(
          (button) => button.textContent === "Start voice input",
-@@ -475,3 +480,34 @@ it("omits raw audio recordingHandler when disabled or model lacks audio support"
+@@ -490,3 +495,34 @@ it("omits raw audio recordingHandler when disabled or model lacks audio support"
    harness.serverConfigs = new Map();
    harness.rawAudioEnabled = false;
  });
@@ -200,14 +200,15 @@ index 9e14c3b1..942559d7 100644
    const attachmentDrafts = appAtomRegistry.get(questionAttachmentDraftsAtom(prefix));
 diff --git a/apps/mobile/src/state/user-input-drafts.test.ts b/apps/mobile/src/state/user-input-drafts.test.ts
 new file mode 100644
-index 00000000..15292c33
+index 00000000..7afd8c62
 --- /dev/null
 +++ b/apps/mobile/src/state/user-input-drafts.test.ts
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,118 @@
 +import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 +
 +const disk = vi.hoisted(() => new Map<string, string>());
 +
++// oxlint-disable t3code/no-mock-soup-in-tests -- Simulate the Expo document directory across module reloads in the Node test runner.
 +vi.mock("expo-file-system", () => {
 +  class Directory {
 +    readonly uri: string;
@@ -236,6 +237,7 @@ index 00000000..15292c33
 +    disk.set(file.uri, contents);
 +  },
 +}));
++// oxlint-enable t3code/no-mock-soup-in-tests
 +
 +const DRAFTS_URI = "file:///documents/user-input-drafts/drafts.json";
 +

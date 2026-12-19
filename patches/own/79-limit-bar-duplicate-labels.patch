@@ -209,7 +209,7 @@ index b816fabbaa..50c21b2304 100644
        </View>
      );
 diff --git a/apps/web/src/components/usage/UsageLimitsPooled.tsx b/apps/web/src/components/usage/UsageLimitsPooled.tsx
-index 53431ca529..15c69e1b74 100644
+index 53431ca529..ba451a1036 100644
 --- a/apps/web/src/components/usage/UsageLimitsPooled.tsx
 +++ b/apps/web/src/components/usage/UsageLimitsPooled.tsx
 @@ -4,6 +4,7 @@ import {
@@ -321,18 +321,12 @@ index 53431ca529..15c69e1b74 100644
                className="min-w-0 truncate font-medium text-foreground"
              />
            ) : null}
-@@ -516,18 +539,26 @@ function SegmentTriggers({
+@@ -516,18 +539,20 @@ function SegmentTriggers({
            ) : null}
          </div>
        </PopoverTrigger>
 -      <LegendRow payload={payload} color={color} now={now} index={index} />
-+      <LegendRow
-+        payload={payload}
-+        qualifier={qualifier}
-+        color={color}
-+        now={now}
-+        index={index}
-+      />
++      <LegendRow payload={payload} qualifier={qualifier} color={color} now={now} index={index} />
      </>
    );
  }
@@ -349,16 +343,20 @@ index 53431ca529..15c69e1b74 100644
    readonly color: string;
    readonly now: number;
    readonly index: number;
-@@ -557,7 +588,7 @@ function LegendRow({
+@@ -557,7 +582,11 @@ function LegendRow({
          <span className="sr-only">{`${gt`Segment`} `}</span>
          <span className="relative">{index}</span>
        </span>
 -      <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
-+      <AccountName account={account} qualifier={qualifier} className="min-w-0 truncate font-medium text-foreground" />
++      <AccountName
++        account={account}
++        qualifier={qualifier}
++        className="min-w-0 truncate font-medium text-foreground"
++      />
        <span className="shrink-0 font-semibold text-foreground tabular-nums">
          {usageLimitDisplayPercent(remaining, showUsed)}%
        </span>
-@@ -599,6 +630,7 @@ function PoolBar({
+@@ -599,6 +628,7 @@ function PoolBar({
    readonly now: number;
  }) {
    const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
@@ -366,7 +364,7 @@ index 53431ca529..15c69e1b74 100644
    const gt = useGT();
    return (
      <div className="@container/pool min-w-0">
-@@ -606,11 +638,17 @@ function PoolBar({
+@@ -606,11 +636,17 @@ function PoolBar({
          className="grid gap-x-1 gap-y-1"
          style={{ gridTemplateColumns: `repeat(${pool.columns.length}, minmax(0, 1fr))` }}
        >
@@ -386,7 +384,7 @@ index 53431ca529..15c69e1b74 100644
                window={member.window}
                reset={restores.get(member.account.key)}
                refillPercent={member.refillPercent}
-@@ -627,12 +665,13 @@ function PoolBar({
+@@ -627,12 +663,13 @@ function PoolBar({
              >
                <AccountName
                  account={member.account}
@@ -403,7 +401,7 @@ index 53431ca529..15c69e1b74 100644
      </div>
    );
 diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
-index 5b50e62c03..1fa9792828 100644
+index b8bb6dffd3..c33c356509 100644
 --- a/packages/shared/src/usageLimits.test.ts
 +++ b/packages/shared/src/usageLimits.test.ts
 @@ -18,6 +18,7 @@ import {
@@ -414,7 +412,7 @@ index 5b50e62c03..1fa9792828 100644
    paceOf,
    paceRemainingPercent,
    usageLimitDisplayPercent,
-@@ -1232,4 +1233,265 @@ describe("sameUsageLimitCommandCoverage", () => {
+@@ -1317,4 +1318,274 @@ describe("sameUsageLimitCommandCoverage", () => {
      expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
      expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
    });
@@ -454,11 +452,17 @@ index 5b50e62c03..1fa9792828 100644
 +      new Map([
 +        [
 +          EnvironmentId.make("env-laptop"),
-+          { entry: { target: { label: "nobara-xmg" } }, serverConfig: { providers: [laptopProvider] } },
++          {
++            entry: { target: { label: "nobara-xmg" } },
++            serverConfig: { providers: [laptopProvider] },
++          },
 +        ],
 +        [
 +          EnvironmentId.make("env-cloud"),
-+          { entry: { target: { label: "omarchy-cloud" } }, serverConfig: { providers: [cloudProvider] } },
++          {
++            entry: { target: { label: "omarchy-cloud" } },
++            serverConfig: { providers: [cloudProvider] },
++          },
 +        ],
 +      ]),
 +    );
@@ -474,7 +478,10 @@ index 5b50e62c03..1fa9792828 100644
 +      new Map([
 +        [
 +          EnvironmentId.make("env-laptop"),
-+          { entry: { target: { label: "nobara-xmg" } }, serverConfig: { providers: [laptopProvider] } },
++          {
++            entry: { target: { label: "nobara-xmg" } },
++            serverConfig: { providers: [laptopProvider] },
++          },
 +        ],
 +        [
 +          EnvironmentId.make("env-cloud"),
@@ -681,10 +688,10 @@ index 5b50e62c03..1fa9792828 100644
 +  });
  });
 diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
-index 9c52302e2e..9a3916407f 100644
+index 18d4603c5d..608ec163d3 100644
 --- a/packages/shared/src/usageLimits.ts
 +++ b/packages/shared/src/usageLimits.ts
-@@ -696,6 +696,93 @@ function accountSortName(account: LimitAccount): string {
+@@ -758,6 +758,97 @@ function accountSortName(account: LimitAccount): string {
    return (account.displayName ?? account.email ?? account.key).toLowerCase();
  }
  
@@ -697,7 +704,9 @@ index 9c52302e2e..9a3916407f 100644
 +
 +function limitAccountEnvironmentLabel(account: LimitAccount): string | null {
 +  if (account.environments.length > 0) {
-+    const labels = [...new Set(account.environments.map((env) => env.label.trim()).filter(Boolean))];
++    const labels = [
++      ...new Set(account.environments.map((env) => env.label.trim()).filter(Boolean)),
++    ];
 +    if (labels.length > 0) return labels.join(", ");
 +  }
 +  return account.sourceLabel?.trim() || null;
@@ -757,7 +766,9 @@ index 9c52302e2e..9a3916407f 100644
 +    const value = extract(account);
 +    if (!value) continue;
 +    const normalized = value.toLowerCase();
-+    const sameValue = remaining.filter((peer) => (extract(peer) ?? "").toLowerCase() === normalized);
++    const sameValue = remaining.filter(
++      (peer) => (extract(peer) ?? "").toLowerCase() === normalized,
++    );
 +    if (sameValue.length >= remaining.length) continue;
 +    if (!seenParts.has(normalized)) {
 +      seenParts.add(normalized);
