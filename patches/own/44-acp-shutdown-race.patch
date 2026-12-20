@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 01c5c7667b..0272abced0 100644
+index cadc7d45..d8e17d86 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -2995,7 +2995,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3028,7 +3028,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          projection.thread.deletedAt !== null ||
          // A thread waiting to move, moving or moved starts nothing more here.
          (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
@@ -14,7 +14,7 @@ index 01c5c7667b..0272abced0 100644
        ) {
          return;
        }
-@@ -18950,6 +18953,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19162,6 +19165,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
          const selectedRun = queued.find((run) => run.id === selectedRunId);
          if (selectedRunId !== undefined) {
@@ -37,7 +37,7 @@ index 01c5c7667b..0272abced0 100644
            const selectedMessage = projection.messages.find(
              (message) => message.id === selectedRun?.userMessageId,
            );
-@@ -19493,14 +19512,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19746,14 +19765,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          }
        }
      }
@@ -66,10 +66,10 @@ index 01c5c7667b..0272abced0 100644
          }),
        );
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.test.ts b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-index 9530b3a8a2..5b7b26b4eb 100644
+index 65e93eaa..0ac5abe1 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.test.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-@@ -1896,6 +1896,71 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
+@@ -2215,6 +2215,71 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
    }).pipe(Effect.provide(layerTest)),
  );
  
@@ -142,10 +142,10 @@ index 9530b3a8a2..5b7b26b4eb 100644
    "SQL and memory shells count active subagents during a running turn without counting owed deliveries",
    () =>
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index d7900ee314..046e3a90bf 100644
+index 9a4b3912..dc045605 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -8695,7 +8695,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -9351,7 +9351,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                  AND json_extract(payload_json, '$.queueHeld') IS NOT 1)
              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
                WHERE thread_id = ${threadId}
@@ -159,13 +159,13 @@ index d7900ee314..046e3a90bf 100644
            }),
          )
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-index 437939e26c..3fed844178 100644
+index 007c6f89..db1114ee 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
 @@ -2834,6 +2834,198 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
    }),
  );
-
+ 
 +it.effect(
 +  "ProviderSessionManagerV2 still fails pending requests when the provider exits unexpectedly outside shutdown",
 +  () =>
@@ -362,10 +362,10 @@ index 437939e26c..3fed844178 100644
    "ProviderSessionManagerV2 archives a delivered delegated child only once across parent detaches",
    () =>
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-index 03f69e077a..dd4321c5de 100644
+index 3c23e2e1..1e67723c 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-@@ -375,6 +375,8 @@ interface LiveSessionEntry {
+@@ -376,6 +376,8 @@ interface LiveSessionEntry {
    readonly readyCompactions: Ref.Ref<ReadonlySet<string>>;
    readonly requestEventPermit: Semaphore.Semaphore;
    readonly scope: Scope.Closeable;
@@ -374,7 +374,7 @@ index 03f69e077a..dd4321c5de 100644
    /** Increases with every open, so a late release can tell a replacement took its session id. */
    readonly openGeneration: number;
    readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
-@@ -1756,6 +1758,7 @@ export const layerWithOptions = (
+@@ -1778,6 +1780,7 @@ export const layerWithOptions = (
          function* (input: {
            readonly providerSessionId: ProviderSessionId;
            readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
@@ -382,7 +382,7 @@ index 03f69e077a..dd4321c5de 100644
            readonly keepIfBusyOtherThan?: OwnBusyTurns;
            readonly keepIf?: Effect.Effect<boolean>;
          }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
-@@ -1764,6 +1767,9 @@ export const layerWithOptions = (
+@@ -1786,6 +1789,9 @@ export const layerWithOptions = (
            if (candidate === undefined) {
              return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
            }
@@ -392,7 +392,7 @@ index 03f69e077a..dd4321c5de 100644
            const remove = (keepRequested: boolean) =>
              Effect.zip(
                Ref.modify(sessions, (current) => {
-@@ -3382,7 +3388,7 @@ export const layerWithOptions = (
+@@ -3412,7 +3418,7 @@ export const layerWithOptions = (
            // Several adapters never end their event stream, and a parked pump retains the whole session.
            Stream.interruptWhen(Deferred.await(sessionClosed)),
            Stream.runForEach((nativeEvent) => {
@@ -401,7 +401,7 @@ index 03f69e077a..dd4321c5de 100644
              // Live output bypasses persistence and subscribers so floods cannot delay domain events.
              if (nativeEvent.type === "command_output.delta") {
                return refreshPinnedIdle(entry).pipe(
-@@ -3535,7 +3541,7 @@ export const layerWithOptions = (
+@@ -3566,7 +3572,7 @@ export const layerWithOptions = (
            Effect.exit,
            Effect.flatMap((exit) =>
              Effect.gen(function* () {
@@ -410,7 +410,7 @@ index 03f69e077a..dd4321c5de 100644
                const current = (yield* Ref.get(sessions)).get(
                  sessionKey(entry.runtime.providerSessionId),
                );
-@@ -3612,6 +3618,7 @@ export const layerWithOptions = (
+@@ -3643,6 +3649,7 @@ export const layerWithOptions = (
        // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
        const sessionScopes = yield* Scope.make("parallel");
        const shutdown = Effect.gen(function* () {
@@ -418,7 +418,7 @@ index 03f69e077a..dd4321c5de 100644
          const activeSessions = [...(yield* Ref.get(sessions)).values()];
          yield* Effect.forEach(
            activeSessions,
-@@ -3854,6 +3861,7 @@ export const layerWithOptions = (
+@@ -3885,6 +3892,7 @@ export const layerWithOptions = (
                  readyCompactions,
                  requestEventPermit: yield* Semaphore.make(1),
                  scope: sessionScope,
@@ -426,11 +426,11 @@ index 03f69e077a..dd4321c5de 100644
                  openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                  requestIdleRelease,
                  superseded,
-diff --git a/apps/server/src/orchestration-v2/RestartContinuation.ts b/apps/server/src/orchestration-v2/RestartContinuation.ts
-index f4352c323c..9799a8716b 100644
---- a/apps/server/src/orchestration-v2/RestartContinuation.ts
-+++ b/apps/server/src/orchestration-v2/RestartContinuation.ts
-@@ -68,8 +68,8 @@ function restartContinuationBlockReason(
+diff --git a/apps/server/src/orchestration-v2/RestartBackgroundNote.ts b/apps/server/src/orchestration-v2/RestartBackgroundNote.ts
+index 3d364914..f1936fea 100644
+--- a/apps/server/src/orchestration-v2/RestartBackgroundNote.ts
++++ b/apps/server/src/orchestration-v2/RestartBackgroundNote.ts
+@@ -671,8 +671,8 @@ export function restartContinuationBlockReason(
      (request) =>
        request.kind !== "dynamic_tool_call" &&
        request.kind !== "auth_refresh" &&
@@ -442,10 +442,10 @@ index f4352c323c..9799a8716b 100644
            request.responseCapability.type === "not_resumable" &&
            turn !== undefined &&
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 27341fd745..663af3a9ed 100644
+index 1595b580..5f7dae4b 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-@@ -6576,3 +6576,798 @@ it.layer(layerTest)("idle parent notice hold", (it) => {
+@@ -6962,3 +6962,798 @@ it.layer(layerTest)("idle parent notice hold", (it) => {
      }),
    );
  });
@@ -1245,7 +1245,7 @@ index 27341fd745..663af3a9ed 100644
 +  }).pipe(Effect.provide(layerTest)),
 +);
 diff --git a/apps/server/src/process/agentScope.test.ts b/apps/server/src/process/agentScope.test.ts
-index e071ec908e..b921b2d5b1 100644
+index e071ec90..b921b2d5 100644
 --- a/apps/server/src/process/agentScope.test.ts
 +++ b/apps/server/src/process/agentScope.test.ts
 @@ -42,10 +42,12 @@ const withFakeSystemd = <A, E>(
@@ -1309,7 +1309,7 @@ index e071ec908e..b921b2d5b1 100644
 +  );
  });
 diff --git a/apps/server/src/process/agentScope.ts b/apps/server/src/process/agentScope.ts
-index 2ce27f1f84..ba6002ea1f 100644
+index 2ce27f1f..ba6002ea 100644
 --- a/apps/server/src/process/agentScope.ts
 +++ b/apps/server/src/process/agentScope.ts
 @@ -96,6 +96,8 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
