@@ -1,0 +1,2060 @@
+diff --git a/apps/server/src/orchestration-v2/EventSink.ts b/apps/server/src/orchestration-v2/EventSink.ts
+index 6736999d..5e00938a 100644
+--- a/apps/server/src/orchestration-v2/EventSink.ts
++++ b/apps/server/src/orchestration-v2/EventSink.ts
+@@ -233,6 +233,8 @@ export interface EventSinkV2Shape {
+     readonly cancelUnsettledEffects?: EffectCancellation;
+     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
+     readonly updateDelegatedCompletionOnlyRunId?: RunId;
++    /** Move these pending turn items back into their owning run's ordinal range. */
++    readonly repositionTurnItems?: ReadonlySet<OrchestrationV2TurnItem["id"]>;
+   }) => Effect.Effect<
+     {
+       readonly receipt: CommandReceiptStore.CommandReceiptV2;
+@@ -554,6 +556,7 @@ const layerBase: Layer.Layer<
+       events: ReadonlyArray<OrchestrationV2DomainEvent>,
+       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
+       keepStoredContextUsage = false,
++      repositionTurnItems?: ReadonlySet<OrchestrationV2TurnItem["id"]>,
+     ) => {
+       const runOrdinals = new Map(
+         events.flatMap((event) =>
+@@ -575,6 +578,7 @@ const layerBase: Layer.Layer<
+               event.payload,
+               event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
+               event.payload.id === moveTurnItemToEnd,
++              repositionTurnItems?.has(event.payload.id) ?? false,
+             );
+             return { ...event, payload };
+           }),
+@@ -1180,6 +1184,9 @@ const layerBase: Layer.Layer<
+             runId === undefined
+               ? input.events
+               : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
++            undefined,
++            false,
++            input.repositionTurnItems,
+           );
+           const storedEvents = yield* eventStore.append({
+             commandId: input.commandId,
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index aebc6809..3155332a 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -256,6 +256,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
+ import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
+ import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
+ import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
++import { attachedQueuedItems, selectFusedQueuedBatch } from "./QueuedMessageFusion.ts";
+ import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+ import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
+ import {
+@@ -3006,6 +3007,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     return true;
+   });
+ 
++  // A checkpoint capture can defer Send now until an automatic wake drains the queue.
++  const deferredSingleQueuedRunStarts = new Map<ThreadId, RunId>();
++  function rememberQueueSelection(command: DispatchCommand) {
++    if (command.type === "queued-run.start") {
++      deferredSingleQueuedRunStarts.set(command.threadId, command.runId);
++    } else if (
++      command.type === "queue.resume" ||
++      command.type === "queued-run.reorder" ||
++      (command.type === "queued-run.cancel" &&
++        deferredSingleQueuedRunStarts.get(command.threadId) === command.runId)
++    ) {
++      deferredSingleQueuedRunStarts.delete(command.threadId);
++    }
++  }
++
+   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
+     function* (
+       threadId: ThreadId,
+@@ -3081,6 +3097,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         projection = yield* readCommandProjection(threadId, recentRuns);
+         storedQueuedRun = projection.runs.find((run) => run.id === runId);
+       }
++      const deferredSingleRunId = deferredSingleQueuedRunStarts.get(threadId);
++      if (
++        deferredSingleRunId !== undefined &&
++        !projection.runs.some((run) => run.id === deferredSingleRunId && run.status === "queued")
++      ) {
++        deferredSingleQueuedRunStarts.delete(threadId);
++      }
+       if (storedQueuedRun === undefined) {
+         return;
+       }
+@@ -3562,6 +3585,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+               )
+           : null;
+       const activeHandoff = handoff ?? legacyImportRecoveryHandoff;
++      const attached = attachedQueuedItems(queuedRun, projection.turnItems);
++      const single = deferredSingleRunId === queuedRun.id;
++      if (single) deferredSingleQueuedRunStarts.delete(threadId);
++      const absorbed =
++        options?.queuedRunId !== undefined || single
++          ? []
++          : yield* selectFusedQueuedBatch({
++              projection,
++              anchor: queuedRun,
++              ordinal,
++              providerThreadId: queuedProviderThread.id,
++              handoff:
++                activeHandoff !== null ||
++                activeProviderDiffers ||
++                queuedProviderThread.handoffIds.length > 0,
++              attached,
++              selection: (run) => queuedRunModelSelection(projection, run),
++              needsOwnTurn: (text) =>
++                targetAdapter
++                  .needsOwnTurn?.({ text, providerThreadId: queuedProviderThread.id })
++                  .pipe(Effect.orElseSucceed(() => false)) ?? Effect.succeed(false),
++            });
+       const mapQueuedStartError = Effect.mapError(
+         (cause: unknown) =>
+           new OrchestratorDispatchError({
+@@ -3665,48 +3710,88 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+           queueDelivery,
+         ),
+       };
++      const queuedPrompt = (
++        message: OrchestrationV2ConversationMessage,
++        id = idAllocator.derive.userTurnItem({ messageId: message.id }),
++      ): Extract<OrchestrationV2TurnItem, { type: "user_message" }> => ({
++        id,
++        threadId,
++        runId: queuedRun.id,
++        nodeId: rootNodeId,
++        providerThreadId: queuedProviderThread.id,
++        providerTurnId: null,
++        nativeItemRef: null,
++        parentItemId: null,
++        ordinal: ordinal * 100,
++        title: null,
++        type: "user_message",
++        messageId: message.id,
++        text: message.text,
++        attachments: message.attachments,
++        ...(message.context ? { context: message.context } : {}),
++        createdBy: message.createdBy,
++        creationSource: message.creationSource,
++        ...(message.scheduledTaskId === undefined
++          ? {}
++          : { scheduledTaskId: message.scheduledTaskId }),
++        ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
++        ...(message.linkedSender === undefined ? {} : { linkedSender: message.linkedSender }),
++        ...(message.idleCompaction === undefined ? {} : { idleCompaction: message.idleCompaction }),
++        inputIntent: "queued_turn",
++        status: "completed",
++        startedAt: message.createdAt,
++        completedAt: now,
++        updatedAt: now,
++      });
+       const userTurnItem: OrchestrationV2TurnItem = {
+-        ...(legacyQueuedTurnItem ?? {
+-          id: idAllocator.derive.userTurnItem({ messageId: queuedMessage.id }),
+-          threadId,
+-          runId: queuedRun.id,
+-          nodeId: rootNodeId,
+-          providerThreadId: queuedProviderThread.id,
+-          providerTurnId: null,
+-          nativeItemRef: null,
+-          parentItemId: null,
+-          ordinal: ordinal * 100,
+-          status: "completed",
+-          title: null,
+-          type: "user_message",
+-          messageId: queuedMessage.id,
+-          text: queuedMessage.text,
+-          attachments: queuedMessage.attachments,
+-          ...(queuedMessage.context ? { context: queuedMessage.context } : {}),
+-          createdBy: queuedMessage.createdBy,
+-          creationSource: queuedMessage.creationSource,
+-          ...(queuedMessage.scheduledTaskId === undefined
+-            ? {}
+-            : { scheduledTaskId: queuedMessage.scheduledTaskId }),
+-          ...(queuedMessage.senderThreadId === undefined
+-            ? {}
+-            : { senderThreadId: queuedMessage.senderThreadId }),
+-          ...(queuedMessage.linkedSender === undefined
+-            ? {}
+-            : { linkedSender: queuedMessage.linkedSender }),
+-          ...(queuedMessage.idleCompaction === undefined
+-            ? {}
+-            : { idleCompaction: queuedMessage.idleCompaction }),
+-        }),
++        ...(legacyQueuedTurnItem ?? queuedPrompt(queuedMessage)),
+         ...(freshContext ? { freshContext: true } : {}),
+         providerThreadId: queuedProviderThread.id,
+         inputIntent: "queued_turn",
+         status: "completed",
+-        startedAt: now,
++        startedAt: attached.length + absorbed.length > 0 ? queuedMessage.createdAt : now,
+         completedAt: now,
+         updatedAt: now,
+         ...(activeHandoff === null ? modelSwitchSince(projection, queuedRun.modelSelection) : {}),
+       };
++      const fusedEvents: Array<Omit<OrchestrationV2DomainEvent, "id">> = [];
++      const target = {
++        threadId,
++        runId: queuedRun.id,
++        nodeId: rootNodeId,
++        providerInstanceId: queuedRun.providerInstanceId,
++        occurredAt: now,
++      };
++      for (const item of attached) {
++        fusedEvents.push({
++          ...target,
++          type: "turn-item.updated",
++          payload: {
++            ...item,
++            providerThreadId: queuedProviderThread.id,
++            status: "completed",
++            startedAt: projection.messages.find((m) => m.id === item.messageId)?.createdAt ?? now,
++            completedAt: now,
++            updatedAt: now,
++          },
++        });
++      }
++      for (const { run, message } of absorbed) {
++        // Rebuild declined steers from their edited message, retaining only the old item ID.
++        const legacy = projection.turnItems.find(
++          (item) =>
++            item.type === "user_message" && item.runId === run.id && item.messageId === message.id,
++        );
++        fusedEvents.push(
++          ...queuedRunCancellationEvents(projection, run, now),
++          {
++            ...target,
++            type: "message.updated",
++            payload: { ...message, runId: queuedRun.id, nodeId: rootNodeId, updatedAt: now },
++          },
++          { ...target, type: "turn-item.updated", payload: queuedPrompt(message, legacy?.id) },
++        );
++      }
+       const handoffTurnItem: OrchestrationV2TurnItem | null =
+         activeHandoff === null
+           ? null
+@@ -3936,6 +4021,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+               yield* notificationTasks(threadId, queuedMessage, projection.subagents),
+             ),
+           },
++          ...fusedEvents,
+           {
+             type: "run.updated",
+             threadId,
+@@ -19428,6 +19514,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       ),
+     );
+     if (command.type === "queue.resume" || command.type === "queued-run.start") {
++      rememberQueueSelection(command);
+       yield* mapDispatchError(command)(
+         startNextQueuedRun(command.threadId, {
+           userStarted: true,
+@@ -19772,6 +19859,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         }
+       }
+     }
++    rememberQueueSelection(command);
+     const cancelledMessageQuestion =
+       (command.type === "thread.user-input.dismiss" ||
+         (command.type === "runtime-request.respond" &&
+diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
+index dc045605..ec048314 100644
+--- a/apps/server/src/orchestration-v2/ProjectionStore.ts
++++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
+@@ -15,6 +15,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+ import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
+ import { makeThreadFind } from "./ThreadFind.ts";
+ import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
++import { fusedQueuedItems, hasSteeringRestart } from "./QueuedMessageFusion.ts";
+ import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+ import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
+ import type {
+@@ -7792,18 +7793,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+             const { runs, attempts, providerTurns, omittedCompletedRuns } = needsHistory
+               ? yield* turnStartRecords(threadId, runId, undefined, contextHandoffs)
+               : recent;
++            const run = runs.find((source) => source.id === runId);
++            const unsentSource = unsentManualContinuationSource(run, {
++              runs,
++              attempts,
++              providerTurns,
++            });
++            const target = unsentSource ?? run;
++            const canFuse = target !== undefined && !hasSteeringRestart(target, attempts);
++            const sourcePrompts =
++              unsentSource !== undefined && canFuse
++                ? yield* sql<PayloadRow>`
++                  SELECT payload_json FROM orchestration_v2_projection_turn_items
++                  INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
++                  WHERE thread_id = ${threadId} AND run_id = ${unsentSource.id} AND type = 'user_message'
++                  ORDER BY ordinal ASC, turn_item_id ASC
++                `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)))
++                : [];
++            const fusedMessageIds = canFuse
++              ? fusedQueuedItems(
++                  target,
++                  unsentSource === undefined ? currentRunTurnItems : sourcePrompts,
++                ).map((item) => item.messageId)
++              : [];
++            const messageIds = [
++              ...[run, unsentSource].flatMap((source) =>
++                source === undefined ? [] : [source.userMessageId],
++              ),
++              ...fusedMessageIds,
++            ];
+             // contextBoundaryOrdinal checks fresh-context prompts to ignore scheduled fresh runs.
+             const freshContextRunIds = runs
+-              .filter((candidate) => candidate.freshContext === true && candidate.id !== runId)
++              .filter(
++                (candidate) =>
++                  candidate.freshContext === true &&
++                  candidate.id !== runId &&
++                  (sourcePrompts.length === 0 || candidate.id !== unsentSource?.id),
++              )
+               .map((candidate) => candidate.id);
+             const freshContextPrompts =
+               freshContextRunIds.length === 0
+                 ? []
+                 : yield* readCommandPrompts(threadId, freshContextRunIds);
+             const turnItems =
+-              freshContextPrompts.length === 0
++              freshContextPrompts.length === 0 && sourcePrompts.length === 0
+                 ? currentRunTurnItems
+-                : [...currentRunTurnItems, ...freshContextPrompts].toSorted(
++                : [...currentRunTurnItems, ...sourcePrompts, ...freshContextPrompts].toSorted(
+                     (left, right) =>
+                       left.ordinal - right.ordinal ||
+                       (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+@@ -7815,15 +7850,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+               WHERE bindings.thread_id = ${threadId}
+               ORDER BY sessions.updated_at ASC, sessions.provider_session_id ASC
+             `.pipe(Effect.flatMap(decodeRows(decodeProviderSessionPayload, threadId)));
+-            const run = runs.find((source) => source.id === runId);
+-            const unsentSource = unsentManualContinuationSource(run, {
+-              runs,
+-              attempts,
+-              providerTurns,
+-            });
+-            const messageIds = [run, unsentSource].flatMap((source) =>
+-              source === undefined ? [] : [source.userMessageId],
+-            );
+             const messages = yield* sql<PayloadRow>`
+               SELECT payload_json FROM orchestration_v2_projection_messages
+               WHERE +thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
+diff --git a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
+index d59c2abf..44214f4e 100644
+--- a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
++++ b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
+@@ -7,6 +7,7 @@ import {
+   type RunAttemptId,
+   type OrchestrationV2RestartCancelledBackgroundWork,
+   type OrchestrationV2Subagent,
++  type OrchestrationV2Run,
+   type OrchestrationV2ThreadProjection,
+   isOrchestrationV2WorkActive,
+   ThreadId,
+@@ -32,6 +33,7 @@ import {
+   restartStopRequested,
+ } from "./RestartContinuation.ts";
+ import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
++import { attachedQueuedItems, hasSteeringRestart } from "./QueuedMessageFusion.ts";
+ import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+ import {
+   endOrphanedNativeSubagent,
+@@ -570,34 +572,110 @@ export const make = Effect.gen(function* () {
+           });
+         }
+       }
++      const threadId = projection.thread.id;
++      const readError = Effect.mapError(
++        (cause: unknown) =>
++          new ProviderRuntimeRecoveryError({ operation: "read-projections", threadId, cause }),
++      );
+       const retryableItems =
+         retryableRuns.length === 0
+           ? []
+           : (yield* projections
+-              .getThreadRecords(projection.thread.id, ["turnItems"], {
++              .getThreadRecords(threadId, ["turnItems"], {
+                 turnItemTypes: ["user_message"],
+                 turnItemRunIds: retryableRuns.map((run) => run.id),
+               })
+-              .pipe(
+-                Effect.mapError(
+-                  (cause) =>
+-                    new ProviderRuntimeRecoveryError({
+-                      operation: "read-projections",
+-                      threadId: projection.thread.id,
+-                      cause,
+-                    }),
+-                ),
+-              )).turnItems;
++              .pipe(readError)).turnItems;
++      // Queue controls address one message per run. Undo absorption before exposing a held queue.
++      const extras = retryableRuns.flatMap((run) =>
++        hasSteeringRestart(run, projection.attempts)
++          ? []
++          : attachedQueuedItems(run, retryableItems),
++      );
++      const restored = new Map<OrchestrationV2Run["userMessageId"], OrchestrationV2Run>();
++      const repositionTurnItems = new Set<
++        OrchestrationV2ThreadProjection["turnItems"][number]["id"]
++      >();
++      if (extras.length > 0) {
++        const messageIds = extras.map((item) => item.messageId);
++        const cancelled = yield* projections
++          .getThreadRecords(threadId, ["runs", "messages"], {
++            runStatuses: ["cancelled"],
++            messageIds,
++          })
++          .pipe(readError);
++        const absorbedByMessage = new Map<
++          OrchestrationV2Run["userMessageId"],
++          OrchestrationV2Run
++        >();
++        for (const run of cancelled.runs) {
++          if (run.startedAt !== null || !messageIds.includes(run.userMessageId)) continue;
++          const existing = absorbedByMessage.get(run.userMessageId);
++          if (existing === undefined || run.ordinal > existing.ordinal) {
++            absorbedByMessage.set(run.userMessageId, run);
++          }
++        }
++        const absorbed = [...absorbedByMessage.values()];
++        const { attempts, nodes } = yield* projections
++          .getThreadRecords(threadId, ["attempts", "nodes"], {
++            attemptIds: absorbed.flatMap((run) =>
++              run.activeAttemptId === null ? [] : [run.activeAttemptId],
++            ),
++            nodeIds: absorbed.flatMap((run) => (run.rootNodeId === null ? [] : [run.rootNodeId])),
++          })
++          .pipe(readError);
++        for (const run of absorbed) {
++          const message = cancelled.messages.find((m) => m.id === run.userMessageId);
++          const attempt = attempts.find((a) => a.id === run.activeAttemptId);
++          const node = nodes.find((n) => n.id === run.rootNodeId);
++          if (!message || !attempt || !node) continue;
++          restored.set(message.id, run);
++          const target = {
++            threadId,
++            runId: run.id,
++            nodeId: node.id,
++            providerInstanceId: run.providerInstanceId,
++            occurredAt: now,
++          };
++          events.push(
++            {
++              ...target,
++              id: yield* allocateEventId(),
++              type: "run-attempt.updated",
++              payload: { ...attempt, status: "pending", startedAt: null, completedAt: null },
++            },
++            {
++              ...target,
++              id: yield* allocateEventId(),
++              type: "node.updated",
++              payload: { ...node, status: "pending", startedAt: null, completedAt: null },
++            },
++            {
++              ...target,
++              id: yield* allocateEventId(),
++              type: "message.updated",
++              payload: { ...message, runId: run.id, nodeId: node.id, updatedAt: now },
++            },
++          );
++        }
++      }
+       for (const item of retryableItems) {
+-        if (item.type !== "user_message" || !retryableMessageIds.has(item.messageId)) continue;
++        if (item.type !== "user_message") continue;
++        const owner = restored.get(item.messageId);
++        if (!owner && !retryableMessageIds.has(item.messageId)) continue;
++        if (owner) repositionTurnItems.add(item.id);
++        const runId = owner?.id ?? item.runId;
+         events.push({
+           id: yield* allocateEventId(),
+           type: "turn-item.updated",
+-          threadId: projection.thread.id,
+-          ...(item.runId === null ? {} : { runId: item.runId }),
++          threadId,
++          ...(runId === null ? {} : { runId }),
+           occurredAt: now,
+           payload: {
+             ...item,
++            ...(owner
++              ? { runId, nodeId: owner.rootNodeId, providerThreadId: owner.providerThreadId }
++              : {}),
+             inputIntent: "queued_turn",
+             status: "pending",
+             startedAt: null,
+@@ -608,7 +686,12 @@ export const make = Effect.gen(function* () {
+       }
+       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
+       const heldRuns = [
+-        ...retryableRuns,
++        ...retryableRuns.flatMap((run) => [
++          run,
++          ...extras.flatMap((item) =>
++            item.runId === run.id ? (restored.get(item.messageId) ?? []) : [],
++          ),
++        ]),
+         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
+       ];
+       for (const [index, run] of heldRuns.entries()) {
+@@ -627,6 +710,7 @@ export const make = Effect.gen(function* () {
+           payload: {
+             ...run,
+             status: "queued",
++            completedAt: null,
+             queueHeld: true,
+             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
+           },
+@@ -1111,6 +1195,7 @@ export const make = Effect.gen(function* () {
+               effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
+               reason: detail,
+             },
++            ...(repositionTurnItems.size === 0 ? {} : { repositionTurnItems }),
+           })
+           .pipe(
+             Effect.mapError(
+diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+index f326b013..aaa4d495 100644
+--- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
++++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+@@ -65,6 +65,11 @@ import {
+ import type * as TaskFolders from "../workspace/TaskFolders.ts";
+ import * as DelegateLaunches from "./DelegateLaunches.ts";
+ import * as EventSink from "./EventSink.ts";
++import {
++  fusedQueuedItems,
++  hasSteeringRestart,
++  fusedPromptCharLength,
++} from "./QueuedMessageFusion.ts";
+ import { withMessageReferences } from "./NotificationMailbox.ts";
+ import {
+   backgroundCompactionApplyReason,
+@@ -212,7 +217,7 @@ function nextProviderTurnOrdinal(
+ 
+ /**
+  * The run whose ready end checkpoint is still the baseline before `run`: the last run, when every
+- * run since is a queued message steered into it while it ran, after anything that message did.
++ * run since is a queued message fused with or steered into it.
+  */
+ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(function* (
+   runs: ReadonlyArray<OrchestrationV2Run>,
+@@ -231,7 +236,11 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
+       previous.status === "cancelled" && previous.checkpointId === null
+         ? yield* readPrompt(previous.userMessageId)
+         : null;
+-    if (prompt?.type === "user_message" && prompt.inputIntent === "promoted_queued_to_steer") {
++    if (
++      prompt?.type === "user_message" &&
++      (prompt.inputIntent === "promoted_queued_to_steer" ||
++        (prompt.inputIntent === "queued_turn" && prompt.runId !== previous.id))
++    ) {
+       owners.push(prompt.runId);
+       continue;
+     }
+@@ -1171,6 +1180,17 @@ export const layer: Layer.Layer<
+           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
+           : undefined;
+       const providerMessage = unsentResumeMessage ?? message;
++      const sourceRun = resumeSource ?? run;
++      const restarted = hasSteeringRestart(sourceRun, projection.attempts);
++      const fusedMessages = [providerMessage];
++      if (!restarted) {
++        for (const item of fusedQueuedItems(sourceRun, projection.turnItems)) {
++          const extra = projection.messages.find((m) => m.id === item.messageId);
++          if (extra !== undefined) fusedMessages.push(extra);
++        }
++      }
++      const single = fusedMessages.length === 1;
++      const slashCommand = single && isSlashCommandMessage(providerMessage);
+       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
+         function* (failed: {
+           readonly signal: string;
+@@ -1203,8 +1223,9 @@ export const layer: Layer.Layer<
+         },
+       );
+       if (
+-        expandAssistantCitationsForProvider(providerMessage.text).length >
+-        PROVIDER_SEND_TURN_MAX_INPUT_CHARS
++        (single
++          ? expandAssistantCitationsForProvider(providerMessage.text).length
++          : fusedPromptCharLength(fusedMessages)) > PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+       ) {
+         yield* writeBeforeStart({
+           run,
+@@ -1228,6 +1249,7 @@ export const layer: Layer.Layer<
+         return;
+       }
+       if (
++        single &&
+         providerMessage.attachments.length === 0 &&
+         providerMessage.text.trimStart().startsWith("/")
+       ) {
+@@ -1332,6 +1354,7 @@ export const layer: Layer.Layer<
+       // removed; the next message recreates it. Automatic compactions restore it as before, so
+       // a finished thread never gets this error without anyone asking to compact.
+       if (
++        single &&
+         isCompactionCommandMessage(providerMessage) &&
+         idleCompactionOf(providerMessage) === undefined &&
+         Option.isSome(yield* findRemovedWorktree(projection.thread))
+@@ -1623,6 +1646,7 @@ export const layer: Layer.Layer<
+       // session holds none of the conversation: compacting it would summarize nothing.
+       if (
+         session.injectHistory === undefined &&
++        single &&
+         providerMessage.attachments.length === 0 &&
+         providerMessage.text.trim().toLowerCase() === "/compact" &&
+         handoffs.some(
+@@ -1787,11 +1811,12 @@ export const layer: Layer.Layer<
+             session.compactionThreshold?.(preparedCompaction.sourceNativeThreadId) ??
+             Effect.undefined
+           ),
+-          message: isCompactionCommandMessage(providerMessage)
+-            ? "compaction"
+-            : isSlashCommandMessage(providerMessage)
+-              ? "other_slash"
+-              : "normal",
++          message:
++            single && isCompactionCommandMessage(providerMessage)
++              ? "compaction"
++              : slashCommand
++                ? "other_slash"
++                : "normal",
+           run,
+           rootNode,
+           attempt,
+@@ -1822,32 +1847,31 @@ export const layer: Layer.Layer<
+       });
+       let effectiveHandoffs = handoffs;
+       let resumeFellBack = false;
+-      const slashCommand = isSlashCommandMessage(providerMessage);
+       const goalDriver =
+         session.driver === "codex" ||
+         session.driver === "claudeAgent" ||
+         session.providerSession.capabilities.turns.supportsNativeGoals === true;
+-      const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
+-      const followUp = resumeSource ?? run;
+-      const opensThread =
+-        followUp.ordinal === 1 &&
+-        !projection.attempts.some(
+-          (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
+-        );
+-      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
+-      // Keep the item ID in the handoff so the next turn knows the retry delivered it.
++      const goalCommand = single && goalDriver && parseGoalCommand(providerMessage) !== null;
++      const opensThread = sourceRun.ordinal === 1 && !restarted;
++      const references = new Map<MessageId, string>();
++      const promptMessages = fusedMessages.map((part, index) => {
++        const prompt = withMessageReferences(part, session, opensThread && index === 0);
++        if (prompt.text !== part.text) references.set(part.id, prompt.text);
++        return prompt;
++      });
++      // Keep item IDs in the handoff so the next turn knows the retry delivered them.
+       const historyWithPromptReference = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+-        promptMessage.text === providerMessage.text
++        references.size === 0
+           ? items
+-          : items.map((item) =>
+-              item.type === "user_message" && item.messageId === providerMessage.id
+-                ? { ...item, text: promptMessage.text }
+-                : item,
+-            );
++          : items.map((item) => {
++              if (item.type !== "user_message") return item;
++              const text = references.get(item.messageId);
++              return text === undefined ? item : { ...item, text };
++            });
+       const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
+         attempt,
+         attempts: projection.attempts,
+-        providerMessage: promptMessage,
++        promptMessages,
+         manualResume,
+         session,
+       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+@@ -1858,8 +1882,8 @@ export const layer: Layer.Layer<
+           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+       // A scheduled side session can leave the last visible answer outside the conversation we resume.
+       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
+-      const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
+-      let firstSend = followUp;
++      const earlierRuns = projection.runs.filter((source) => source.ordinal < sourceRun.ordinal);
++      let firstSend = sourceRun;
+       let previous = earlierRuns.pop();
+       while (
+         previous !== undefined &&
+@@ -1887,9 +1911,9 @@ export const layer: Layer.Layer<
+         previous.completedAt !== null &&
+         DateTime.isGreaterThanOrEqualTo(firstSend.requestedAt, previous.completedAt) &&
+         !run.freshContext &&
+-        !followUp.freshContext &&
++        !sourceRun.freshContext &&
+         (!manualResume ||
+-          (unsentResumeMessage !== undefined && !deliveredRunIds().has(followUp.id))) &&
++          (unsentResumeMessage !== undefined && !deliveredRunIds().has(sourceRun.id))) &&
+         attempt.reason !== "steering_restart" &&
+         eligibleReply(providerMessage)
+       ) {
+@@ -1899,7 +1923,7 @@ export const layer: Layer.Layer<
+           turnItemTypes: ["user_message", "assistant_message"],
+         });
+         const original =
+-          firstSend === followUp
++          firstSend === sourceRun
+             ? providerMessage
+             : yield* projectionStore.getRunMessage(threadId, firstSend.id);
+         if (original && eligibleReply(original) && isScheduledFreshRun(previous, turnItems)) {
+@@ -2157,12 +2181,33 @@ export const layer: Layer.Layer<
+       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
+         function* (context: ReturnType<typeof handoffContextForThread>) {
+           const { missedRunIds, coveredItemIds, missedRuns, acceptedAttempts } = context;
++          // A refused steering restart owes only the new input, even if a different
++          // provider accepted the original queued batch.
++          const restartedRoots = new Map(
++            missedRuns
++              .filter(
++                (source) =>
++                  deliveredRunIds().has(source.id) &&
++                  hasSteeringRestart(source, projection.attempts),
++              )
++              .map((source) => [source.id, source.rootNodeId]),
++          );
+           const missedHistory =
+             missedRunIds.size === 0
+               ? []
+               : (yield* projectionStore.getTurnStartHistory(input.threadId, [
+                   ...missedRunIds,
+-                ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
++                ])).filter(
++                  (item) =>
++                    item.runId !== null &&
++                    missedRunIds.has(item.runId) &&
++                    !(
++                      item.type === "user_message" &&
++                      item.inputIntent === "queued_turn" &&
++                      restartedRoots.has(item.runId) &&
++                      item.nodeId !== restartedRoots.get(item.runId)
++                    ),
++                );
+           const missedItems = missedHistory.filter(
+             (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
+           );
+diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts
+new file mode 100644
+index 00000000..ea0ec51e
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts
+@@ -0,0 +1,198 @@
++import { assert, it } from "@effect/vitest";
++import {
++  ChatAttachmentId,
++  EnvironmentId,
++  GuestMessageId,
++  NodeId,
++  PlanId,
++  ProviderThreadId,
++  RunId,
++  ScheduledTaskId,
++  ThreadId,
++  type OrchestrationV2ConversationMessage as Message,
++  type OrchestrationV2Run as Run,
++  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
++  withMessageSenderNote,
++} from "@t3tools/contracts";
++import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
++import * as DateTime from "effect/DateTime";
++import * as Effect from "effect/Effect";
++import { makeRun, makeMessage } from "../../testkit/PersistenceFixtures.ts";
++import {
++  carriedAttachments,
++  formatFusedQueuedMessages,
++  fusedPromptCharLength,
++  isFusableQueuedEntry,
++  selectFusedQueuedBatch,
++} from "./QueuedMessageFusion.ts";
++
++const threadId = ThreadId.make("queue");
++const providerThreadId = ProviderThreadId.make("target");
++const now = DateTime.makeUnsafe(0);
++const run = (ordinal: number, overrides: Partial<Run> = {}) =>
++  makeRun(threadId, RunId.make(`r${ordinal}`), now, {
++    ordinal,
++    providerThreadId,
++    status: "queued",
++    ...overrides,
++  });
++const message = (r: Run, overrides: Partial<Message> = {}) =>
++  makeMessage(threadId, r.userMessageId, now, {
++    runId: r.id,
++    role: "user",
++    text: r.id,
++    ...overrides,
++  });
++const first = run(1);
++const user = message(first);
++const agent = message(first, {
++  createdBy: "agent",
++  creationSource: "mcp",
++  senderThreadId: ThreadId.make("worker"),
++});
++const image = (n: number, sizeBytes = 1) => ({
++  type: "image" as const,
++  id: ChatAttachmentId.make(`image-${n}`),
++  name: "image.png",
++  mimeType: "image/png",
++  sizeBytes,
++});
++
++it("admits only ordinary queued human or MCP messages", () => {
++  assert.isTrue(isFusableQueuedEntry(first, user));
++  assert.isTrue(isFusableQueuedEntry(first, { ...user, creationSource: "mobile" }));
++  assert.isTrue(isFusableQueuedEntry(first, agent));
++  assert.isFalse(isFusableQueuedEntry(first, undefined));
++  for (const flags of [
++    { status: "running" },
++    { queueHeld: true },
++    { freshContext: true },
++    { outputSchema: {} },
++    { restartContinuationOfRunId: first.id },
++    { manualContinuationOfRunId: first.id },
++    { usageLimitContinuationOfRunId: first.id },
++    { sourcePlanRef: { threadId, planId: PlanId.make("p") } },
++    { delegatedTaskId: NodeId.make("task") },
++    { steerWhenReadyRunId: first.id },
++  ] satisfies Partial<Run>[])
++    assert.isFalse(isFusableQueuedEntry({ ...first, ...flags }, agent));
++  for (const flags of [
++    { role: "assistant" },
++    { creationSource: "server" },
++    { scheduledTaskId: ScheduledTaskId.make("scheduled") },
++    { notification: { source: { kind: "system" }, outcome: "completed", summary: "done" } },
++    { delegatedCompletion: { parentRunId: first.id, generation: 1, taskIds: [] } },
++    {
++      context: {
++        version: 1,
++        records: [],
++        guest: { guestMessageId: GuestMessageId.make("g"), name: "guest", text: "hello" },
++      },
++    },
++  ] satisfies Partial<Message>[])
++    assert.isFalse(isFusableQueuedEntry(first, { ...agent, ...flags }));
++  for (const text of ["/compact", " /goal clear", "/path/file", "$deploy", "  €skill:run"])
++    assert.isFalse(isFusableQueuedEntry(first, { ...agent, text, attachments: [image(1)] }));
++});
++
++it("preserves sender warnings, UTC headers, expanded quotes and single prompts", () => {
++  const linked = {
++    ...agent,
++    linkedSender: { environmentId: EnvironmentId.make("lab"), threadId, title: "lab" },
++  };
++  const text = formatFusedQueuedMessages([agent, linked]);
++  assert.include(text, '1/2 (agent thread "worker", 1970-01-01T00:00:00.000Z)');
++  assert.include(text, '2/2 (agent thread "queue" on linked environment "lab",');
++  for (const part of [agent, linked]) {
++    const single = withMessageSenderNote(part, part.text);
++    assert.include(text, single);
++    assert.equal(formatFusedQueuedMessages([part]), single);
++  }
++  const href = formatAssistantCitationHref({
++    version: 1,
++    environmentId: EnvironmentId.make("lab"),
++    threadId,
++    messageId: user.id,
++    text: "yes",
++    start: 0,
++    end: 3,
++    prefix: "",
++    suffix: "",
++  });
++  const batch = [user, { ...user, text: `[Assistant quote](${href})` }];
++  const prompt = formatFusedQueuedMessages(batch);
++  assert.include(prompt, "yes");
++  assert.notInclude(prompt, "t3-citation:");
++  assert.equal(fusedPromptCharLength(batch), prompt.length);
++});
++
++const select = Effect.fnUntraced(function* (
++  a: Partial<Message>,
++  b: Partial<Message>,
++  flags: Partial<Run> = {},
++) {
++  const second = run(2, flags);
++  const third = run(3);
++  return (yield* selectFusedQueuedBatch({
++    anchor: first,
++    ordinal: 1,
++    providerThreadId,
++    handoff: false,
++    attached: [],
++    projection: {
++      runs: [third, first, second],
++      messages: [message(third), message(first, a), message(second, b)],
++      turnItems: [],
++      providerTurns: [],
++    },
++    selection: (r) => r.modelSelection,
++    needsOwnTurn: () => Effect.succeed(false),
++  })).map((entry) => entry.run.ordinal);
++});
++
++it.effect("stops at the first incompatible entry in delivery order", () =>
++  Effect.gen(function* () {
++    assert.deepEqual(yield* select({}, { creationSource: "mobile" }), [2, 3]);
++    assert.deepEqual(yield* select({}, { createdBy: "agent", creationSource: "mcp" }), []);
++    assert.deepEqual(yield* select({}, { text: "/compact" }), []);
++    assert.deepEqual(
++      yield* select({}, {}, { modelSelection: { ...first.modelSelection, model: "other" } }),
++      [],
++    );
++    assert.deepEqual(yield* select({}, {}, { queueHeld: true }), []);
++  }),
++);
++
++it.effect("respects exact character, count, byte and duplicate boundaries", () =>
++  Effect.gen(function* () {
++    const room =
++      PROVIDER_SEND_TURN_MAX_INPUT_CHARS - fusedPromptCharLength([user, { ...user, text: "" }]);
++    assert.deepEqual(yield* select({}, { text: "x".repeat(room) }), [2]);
++    assert.deepEqual(yield* select({}, { text: "x".repeat(room + 1) }), []);
++    const hundred = Array.from({ length: 100 }, (_, i) => image(i));
++    assert.deepEqual(yield* select({ attachments: hundred }, { attachments: [image(101)] }), []);
++    assert.deepEqual(yield* select({ attachments: [image(0)] }, { attachments: [image(0)] }), []);
++    const eighty = Array.from({ length: 8 }, (_, i) => image(i, 10 * 1024 * 1024));
++    assert.deepEqual(yield* select({ attachments: eighty }, {}), [2, 3]);
++    assert.deepEqual(yield* select({ attachments: eighty }, { attachments: [image(8)] }), []);
++  }),
++);
++
++it("does not assume missing retry prompts or unknown cross-provider answers are safe", () => {
++  const missed = run(1, { status: "failed" });
++  const other = run(1, { status: "interrupted", providerThreadId: ProviderThreadId.make("other") });
++  const done = run(2, { status: "completed" });
++  const reserve = (runs: Run[], messages: Message[] = []) =>
++    carriedAttachments(
++      { runs, messages, providerTurns: [], turnItems: [] },
++      3,
++      providerThreadId,
++      true,
++    );
++  assert.isUndefined(reserve([missed]));
++  assert.isUndefined(reserve([other, done]));
++  assert.isUndefined(reserve([other, done], [message(done, { text: "/compact" })]));
++  assert.deepEqual(reserve([other, done], [message(done)]), []);
++  assert.isUndefined(reserve([run(1, { status: "cancelled", startedAt: now })]));
++  assert.deepEqual(reserve([run(1, { status: "cancelled", startedAt: null })]), []);
++});
+diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusion.ts b/apps/server/src/orchestration-v2/QueuedMessageFusion.ts
+new file mode 100644
+index 00000000..76c89506
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/QueuedMessageFusion.ts
+@@ -0,0 +1,229 @@
++import {
++  type ChatAttachment,
++  type ModelSelection,
++  type OrchestrationV2ConversationMessage as Message,
++  type OrchestrationV2Run as Run,
++  type OrchestrationV2ThreadProjection as Projection,
++  type OrchestrationV2TurnItem,
++  type ProviderThreadId,
++  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
++  getProviderAttachmentLimitError,
++  isCompactionCommandMessage,
++  isDeliveredProviderTurn,
++  parseGoalCommand,
++  withMessageSenderNote,
++} from "@t3tools/contracts";
++import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
++import { modelSelectionsEqual } from "@t3tools/shared/model";
++import * as DateTime from "effect/DateTime";
++import * as Effect from "effect/Effect";
++import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
++import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
++import { isProviderCommand } from "./runOutput.ts";
++
++const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
++
++export function isFusableQueuedEntry(run: Run, message: Message | undefined): message is Message {
++  return (
++    run.status === "queued" &&
++    !run.queueHeld &&
++    !run.freshContext &&
++    run.outputSchema === undefined &&
++    run.restartContinuationOfRunId === undefined &&
++    run.manualContinuationOfRunId === undefined &&
++    run.usageLimitContinuationOfRunId === undefined &&
++    run.sourcePlanRef === undefined &&
++    run.delegatedTaskId === undefined &&
++    run.steerWhenReadyRunId === undefined &&
++    message?.role === "user" &&
++    // Includes stale PR watches and watches still waiting for a read.
++    message.notification === undefined &&
++    message.delegatedCompletion === undefined &&
++    message.scheduledTaskId === undefined &&
++    message.context?.guest === undefined &&
++    ((message.createdBy === "agent" && message.creationSource === "mcp") ||
++      (message.createdBy === "user" &&
++        (message.creationSource === "web" || message.creationSource === "mobile"))) &&
++    !LEADING_COMMAND.test(message.text) &&
++    !isSlashCommandMessage(message) &&
++    !isProviderCommand(message) &&
++    !isCompactionCommandMessage(message) &&
++    parseGoalCommand(message) === null
++  );
++}
++
++type UserItem = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
++
++function isQueuedPrompt(run: Run, item: OrchestrationV2TurnItem): item is UserItem {
++  return (
++    item.type === "user_message" &&
++    item.runId === run.id &&
++    item.nodeId === run.rootNodeId &&
++    item.inputIntent === "queued_turn"
++  );
++}
++
++export function attachedQueuedItems(run: Run, items: readonly OrchestrationV2TurnItem[]) {
++  return items
++    .filter(
++      (item): item is UserItem => isQueuedPrompt(run, item) && item.messageId !== run.userMessageId,
++    )
++    .toSorted((a, b) => a.ordinal - b.ordinal);
++}
++
++// Only a queued primary can start a fused provider prompt. Recovery must still account for
++// every attached item while restoring the primary to the queue.
++export function fusedQueuedItems(run: Run, items: readonly OrchestrationV2TurnItem[]) {
++  return items.some((item) => isQueuedPrompt(run, item) && item.messageId === run.userMessageId)
++    ? attachedQueuedItems(run, items)
++    : [];
++}
++
++export function hasSteeringRestart(run: Run, attempts: Projection["attempts"]) {
++  return attempts.some((a) => a.runId === run.id && a.reason === "steering_restart");
++}
++
++export function formatPromptPart(message: Message | UserItem) {
++  return withMessageSenderNote(
++    message,
++    projectComposerContextForProvider({
++      text: message.text,
++      records: message.context?.records ?? [],
++    }),
++  );
++}
++
++function senderLabel(message: Message) {
++  if (message.createdBy !== "agent") return "user";
++  if (message.linkedSender !== undefined) {
++    return `agent thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)}`;
++  }
++  return message.senderThreadId === undefined
++    ? "agent"
++    : `agent thread ${JSON.stringify(message.senderThreadId)}`;
++}
++
++export function formatFusedQueuedMessages(messages: readonly Message[]) {
++  const count = messages.length;
++  if (count === 1) return formatPromptPart(messages[0]!);
++  return [
++    `[T3 Code: ${count} queued messages arrived while this thread was busy and are combined into this turn in arrival order. Address all of them in one response.]`,
++    ...messages.map(
++      (message, index) =>
++        `--- Queued message ${index + 1}/${count} (${senderLabel(message)}, ${DateTime.formatIso(message.createdAt)}) ---\n${formatPromptPart(message)}`,
++    ),
++  ].join("\n\n");
++}
++
++export const fusedPromptCharLength = (messages: readonly Message[]) =>
++  formatFusedQueuedMessages(messages).length;
++
++// Reserve files that retry or a provider handoff may put ahead of the current prompt.
++// A bounded command projection can omit older prompts. Unknown capacity means send just the head.
++export function carriedAttachments(
++  projection: Pick<Projection, "runs" | "messages" | "providerTurns" | "turnItems">,
++  ordinal: number,
++  providerThreadId: ProviderThreadId,
++  handoff: boolean,
++): ChatAttachment[] | undefined {
++  const delivered = new Set(
++    projection.providerTurns.filter(isDeliveredProviderTurn).map((t) => t.runAttemptId),
++  );
++  const dropped = new Set(
++    projection.providerTurns.filter((t) => !isDeliveredProviderTurn(t)).map((t) => t.runAttemptId),
++  );
++  const messages = new Map(projection.messages.map((m) => [m.id, m]));
++  let lastPrompt = 0;
++  let lastAnswered = 0;
++  const candidates: Run[] = [];
++  for (const run of projection.runs) {
++    if (run.ordinal >= ordinal) continue;
++    const same = run.providerThreadId === providerThreadId;
++    const accepted = delivered.has(run.activeAttemptId);
++    const message = messages.get(run.userMessageId);
++    if (message !== undefined && !isSlashCommandMessage(message)) {
++      if (same && accepted) lastPrompt = Math.max(lastPrompt, run.ordinal);
++      if (run.status === "completed") lastAnswered = Math.max(lastAnswered, run.ordinal);
++    }
++    const failed = run.status === "failed" || run.status === "interrupted";
++    if (
++      same
++        ? !accepted &&
++          (failed ||
++            (run.status === "cancelled" &&
++              (dropped.has(run.activeAttemptId) || run.startedAt !== null)))
++        : handoff && run.providerThreadId !== null && failed
++    )
++      candidates.push(run);
++  }
++  const missed = candidates.filter(
++    (r) => r.ordinal > (r.providerThreadId === providerThreadId ? lastPrompt : lastAnswered),
++  );
++  if (missed.length === 0) return [];
++  const ids = new Set(missed.map((r) => r.id));
++  const seen = new Set<Message["id"]>();
++  const files = new Map<string, ChatAttachment>();
++  for (const item of projection.turnItems) {
++    if (item.type !== "user_message" || item.runId === null || !ids.has(item.runId)) continue;
++    seen.add(item.messageId);
++    for (const file of item.attachments) {
++      if (!files.has(file.id)) files.set(file.id, file);
++    }
++  }
++  return missed.every((r) => seen.has(r.userMessageId)) ? [...files.values()] : undefined;
++}
++
++export const selectFusedQueuedBatch = Effect.fnUntraced(function* (input: {
++  projection: Pick<Projection, "runs" | "messages" | "providerTurns" | "turnItems">;
++  anchor: Run;
++  ordinal: number;
++  providerThreadId: ProviderThreadId;
++  handoff: boolean;
++  attached: readonly UserItem[];
++  selection: (run: Run) => ModelSelection;
++  needsOwnTurn: (text: string) => Effect.Effect<boolean>;
++}) {
++  const { projection, anchor, attached } = input;
++  const absorbed: Array<{ run: Run; message: Message }> = [];
++  const queue = queuedRunsInDeliveryOrder(projection);
++  const index = queue.findIndex((run) => run.id === anchor.id);
++  if (index < 0 || index === queue.length - 1) return absorbed;
++  const messages = new Map(projection.messages.map((m) => [m.id, m]));
++  const first = messages.get(anchor.userMessageId);
++  if (!isFusableQueuedEntry(anchor, first) || (yield* input.needsOwnTurn(first.text)))
++    return absorbed;
++  const carried = carriedAttachments(
++    projection,
++    input.ordinal,
++    input.providerThreadId,
++    input.handoff,
++  );
++  if (!carried) return absorbed;
++  const batch = [first];
++  for (const item of attached) {
++    const message = messages.get(item.messageId);
++    if (!message) return absorbed;
++    batch.push(message);
++  }
++  const files = [...carried, ...batch.flatMap((m) => m.attachments)];
++  for (const run of queue.slice(index + 1)) {
++    const message = messages.get(run.userMessageId);
++    if (
++      !isFusableQueuedEntry(run, message) ||
++      message.createdBy !== first.createdBy ||
++      !modelSelectionsEqual(anchor.modelSelection, input.selection(run)) ||
++      (yield* input.needsOwnTurn(message.text))
++    )
++      break;
++    files.push(...message.attachments);
++    batch.push(message);
++    if (
++      new Set(files.map((f) => f.id)).size !== files.length ||
++      getProviderAttachmentLimitError(files) !== undefined ||
++      fusedPromptCharLength(batch) > PROVIDER_SEND_TURN_MAX_INPUT_CHARS
++    )
++      break;
++    absorbed.push({ run, message });
++  }
++  return absorbed;
++});
+diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
+new file mode 100644
+index 00000000..c1ba39e1
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
+@@ -0,0 +1,458 @@
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
++import { assert, it } from "@effect/vitest";
++import {
++  ChatAttachmentId,
++  ChatImageAttachment,
++  CommandId,
++  MessageId,
++  ProjectId,
++  ProviderInstanceId,
++  type RunId,
++} from "@t3tools/contracts";
++import * as DateTime from "effect/DateTime";
++import * as Effect from "effect/Effect";
++import * as Fiber from "effect/Fiber";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as Ref from "effect/Ref";
++import * as TestClock from "effect/testing/TestClock";
++
++import {
++  makeCapturingCodexAdapter,
++  type CapturedTurn,
++} from "../../testkit/CapturingCodexAdapter.ts";
++import { TEST_MODEL_SELECTION, runEvent } from "../../testkit/PersistenceFixtures.ts";
++import { layerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
++import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
++import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import * as ServerSettings from "../serverSettings.ts";
++import * as CommandReceiptStore from "./CommandReceiptStore.ts";
++import { EffectOutboxV2 } from "./EffectOutbox.ts";
++import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
++import { EventSinkV2 } from "./EventSink.ts";
++import { OrchestratorV2 } from "./Orchestrator.ts";
++import { layerFromAdapters } from "./ProviderAdapterRegistry.ts";
++import * as ThreadManagement from "./ThreadManagementService.ts";
++
++const t = Thread.ref("fusion");
++const story = Story.make({
++  name: "queued-fusion",
++  providers: { codex: { driver: "codex", supportsResumeTurn: true } },
++});
++const image = (n: number, mib = 1) =>
++  ChatImageAttachment.make({
++    type: "image",
++    name: `${n}.png`,
++    mimeType: "image/png",
++    sizeBytes: mib * 1024 * 1024,
++    id: ChatAttachmentId.make(`fusion-${String(n).padStart(8, "0")}-1234-1234-1234-123456789abc`),
++  });
++const worker = (n: number) =>
++  Thread.queue(t, `report-${n}`, {
++    createdBy: "agent",
++    creationSource: "mcp",
++    senderThreadId: Thread.ref(`worker-${n}`),
++    attachments: [image(n)],
++  });
++
++it.effect(
++  "drains three worker reports in one provider call and keeps human authority separate",
++  () =>
++    story(
++      Story.runningTurn(t, "busy"),
++      Story.when(worker(1)),
++      Story.advance("1 second"),
++      Story.when(worker(2)),
++      Story.advance("1 second"),
++      Story.when(worker(3)),
++      Story.when(Thread.queue(t, "human")),
++      Story.emit(Provider.turnCompleted(t)),
++      Story.call(Provider.startTurn, {
++        text: /3 queued messages[\s\S]*1\/3 \(agent thread "thread:worker-1", [^\n]+Z\)[\s\S]*report-1[\s\S]*2\/3 [\s\S]*report-2[\s\S]*3\/3 [\s\S]*report-3$/,
++        attachments: ["1.png", "2.png", "3.png"],
++      }),
++      Story.succeed(Provider.startTurn),
++      Story.emit(Provider.turnRunning(t)),
++      Story.runs(t, ["completed", "running", "cancelled", "cancelled", "queued"]),
++      Story.projection(t, ({ runs, messages, turnItems, attempts, nodes }) => {
++        const anchor = runs[1]!;
++        const prompts = turnItems.filter(
++          (item) => item.runId === anchor.id && item.type === "user_message",
++        );
++        assert.lengthOf(prompts, 3);
++        for (const [index, item] of prompts.entries()) {
++          const run = runs[index + 1]!;
++          const message = messages.find((m) => m.id === run.userMessageId)!;
++          assert.equal(message.runId, anchor.id);
++          assert.equal(message.nodeId, anchor.rootNodeId);
++          assert.include(item, {
++            messageId: message.id,
++            senderThreadId: Thread.ref(`worker-${index + 1}`),
++            status: "completed",
++            inputIntent: "queued_turn",
++          });
++          assert.equal(DateTime.formatIso(item.startedAt!), DateTime.formatIso(message.createdAt));
++          if (index > 0) {
++            assert.isNull(run.startedAt);
++            assert.equal(nodes.find((n) => n.id === run.rootNodeId)?.status, "cancelled");
++            assert.equal(attempts.find((a) => a.id === run.activeAttemptId)?.status, "cancelled");
++          }
++        }
++      }),
++      Story.emit(Provider.turnCompleted(t)),
++      Story.turnStarts(t, "human"),
++      Story.emit(Provider.turnCompleted(t)),
++    ),
++);
++
++const queueABC = ["alpha", "beta", "gamma"].map((text, index) =>
++  Story.when(Thread.queue(t, text, { attachments: [image(index + 1)] })),
++);
++const abc = {
++  text: /3 queued messages[\s\S]*alpha[\s\S]*beta[\s\S]*gamma$/,
++  attachments: ["1.png", "2.png", "3.png"],
++};
++const accept = [Story.succeed(Provider.startTurn), Story.emit(Provider.turnRunning(t))];
++
++it.effect.each(["count", "bytes", "duplicate ID", "characters"] as const)(
++  "leaves the next message queued at the %s boundary",
++  (limit) => {
++    const first = limit === "characters" ? "a".repeat(60_000) : "first";
++    const second = limit === "characters" ? "b".repeat(60_000) : "second";
++    const attachments =
++      limit === "count"
++        ? Array.from({ length: 100 }, (_, i) => image(i, 0.25))
++        : limit === "bytes"
++          ? Array.from({ length: 8 }, (_, i) => image(i, 10))
++          : [image(0)];
++    return story(
++      Story.runningTurn(t, "busy"),
++      Story.when(
++        Thread.queue(t, first, { attachments }),
++        Thread.queue(t, second, { attachments: [image(limit === "duplicate ID" ? 0 : 101)] }),
++      ),
++      Story.emit(Provider.turnCompleted(t)),
++      Story.turnStarts(t, first),
++      Story.runs(t, ["completed", "running", "queued"]),
++      Story.emit(Provider.turnCompleted(t)),
++      Story.turnStarts(t, second),
++      Story.emit(Provider.turnCompleted(t)),
++    );
++  },
++);
++
++it.effect("uses a separate message reference for each long worker report", () => {
++  const report = (name: string) =>
++    Thread.queue(t, name.repeat(500), {
++      createdBy: "agent",
++      creationSource: "mcp",
++      senderThreadId: Thread.ref(name),
++    });
++  return Story.make({
++    name: "fusion-references",
++    providers: { codex: { prefersMessageReferences: true } },
++  })(
++    Story.runningTurn(t, "busy"),
++    Story.when(report("first"), report("second")),
++    Story.emit(Provider.turnCompleted(t)),
++    Story.turnStarts(
++      t,
++      /thread:first[\s\S]*t3_thread_read .*"itemId":"([^"]+)"[\s\S]*thread:second[\s\S]*t3_thread_read .*"itemId":"(?!\1")/,
++    ),
++    Story.emit(Provider.turnCompleted(t)),
++  );
++});
++
++it.effect.each([false, true])(
++  "continues only the dropped prompt after steering restart = %s",
++  (restart) =>
++    story(
++      Story.runningTurn(t, "busy"),
++      ...queueABC,
++      Story.emit(Provider.turnCompleted(t)),
++      Story.call(Provider.startTurn, abc),
++      accept,
++      ...(restart
++        ? [
++            Story.when(Thread.restart(t, "replacement", { attachments: [image(4)] })),
++            Story.turnInterrupts(t),
++            Story.call(Provider.startTurn, { text: "replacement", attachments: ["4.png"] }),
++            accept,
++          ]
++        : []),
++      Story.emit(Provider.turnInterrupted(t, { promptDropped: true })),
++      Story.when(Thread.continue(t)),
++      Story.call(
++        Provider.startTurn,
++        restart
++          ? { text: /^(?![\s\S]*(alpha|beta|gamma))[\s\S]*replacement$/, attachments: ["4.png"] }
++          : abc,
++      ),
++      accept,
++      Story.emit(Provider.turnCompleted(t)),
++    ),
++);
++
++it.effect.each(["resume", "reorder", "select"] as const)(
++  "restores separate held prompts after a crash before acceptance, then %s",
++  (action) => {
++    let cancelled: RunId[] = [];
++    return story(
++      Story.runningTurn(t, "busy"),
++      ...queueABC,
++      Story.emit(Provider.turnCompleted(t)),
++      Story.call(Provider.startTurn, abc),
++      Story.projection(t, ({ runs }) => {
++        cancelled = runs.slice(2).map((r) => r.id);
++      }),
++      Story.reconcile("startup", { abortInFlightCalls: true }),
++      Story.runs(t, ["completed", "queued:held", "queued:held", "queued:held"]),
++      Story.shell(t, (shell) => assert.notInclude(cancelled, shell.latestRunId)),
++      Story.projection(t, ({ runs, messages, attempts, nodes, turnItems }) => {
++        for (const [i, run] of runs.slice(1).entries()) {
++          assert.equal(run.queuePosition, i + 1);
++          assert.isNull(run.completedAt);
++          assert.equal(messages.find((m) => m.id === run.userMessageId)?.runId, run.id);
++          assert.equal(attempts.find((a) => a.id === run.activeAttemptId)?.status, "pending");
++          assert.equal(nodes.find((n) => n.id === run.rootNodeId)?.status, "pending");
++          assert.include(
++            turnItems.find((item) => item.runId === run.id && item.type === "user_message"),
++            {
++              messageId: run.userMessageId,
++              providerThreadId: run.providerThreadId,
++              status: "pending",
++            },
++          );
++        }
++      }),
++      ...(action === "resume"
++        ? [
++            Story.when(Thread.resumeQueue(t)),
++            Story.call(Provider.startTurn, abc),
++            accept,
++            Story.runs(t, ["completed", "running", "cancelled", "cancelled"]),
++          ]
++        : action === "reorder"
++          ? [
++              Story.when(Thread.reorderQueued(t, 2, 1)),
++              Story.when(Thread.resumeQueue(t)),
++              Story.call(Provider.startTurn, {
++                text: /Queued message 1\/3 .*\nalpha\n\n--- Queued message 2\/3 .*\ngamma\n\n--- Queued message 3\/3 .*\nbeta$/,
++                attachments: ["1.png", "3.png", "2.png"],
++              }),
++              accept,
++              Story.runs(t, ["completed", "running", "cancelled", "cancelled"]),
++            ]
++          : [
++              Story.when(Thread.editQueued(t, 1, { text: "edited" })),
++              Story.when(Thread.cancelQueued(t, 2)),
++              Story.when(Thread.startQueued(t, 1)),
++              Story.turnStarts(t, "edited"),
++              Story.runs(t, ["completed", "queued", "cancelled:held", "running"]),
++              Story.when(Thread.promoteQueued(t, 0)),
++              Story.call(Provider.steerTurn, { text: "alpha" }),
++              Story.succeed(Provider.steerTurn),
++            ]),
++      Story.emit(Provider.turnCompleted(t)),
++    );
++  },
++);
++
++it.effect.each([false, true])(
++  "reserves 1 MiB of missed images before adding 80 MiB, provider switch = %s",
++  (switching) => {
++    const capacity = Story.make({
++      name: "fusion-capacity",
++      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
++    });
++    const selection = switching
++      ? {
++          modelSelection: {
++            instanceId: ProviderInstanceId.make("claude"),
++            model: "claude-sonnet-4-6",
++          },
++        }
++      : {};
++    const images = (start: number) => Array.from({ length: 4 }, (_, i) => image(start + i, 10));
++    return capacity(
++      Story.when(Thread.create(t)),
++      Story.when(Thread.send(t, "missed", { attachments: [image(0)] })),
++      Story.call(Provider.startTurn, { text: "missed" }),
++      Story.when(
++        Thread.queue(t, "first", { ...selection, attachments: images(1) }),
++        Thread.queue(t, "second", { ...selection, attachments: images(5) }),
++      ),
++      Story.fail(Provider.startTurn, Provider.startError("refused", { refusedBeforePrompt: true })),
++      ...(switching
++        ? [Story.call(Provider.unloadThread), Story.succeed(Provider.unloadThread)]
++        : [Story.when(Thread.resumeQueue(t))]),
++      Story.call(Provider.startTurn, {
++        text: /first$/,
++        attachments: ["0.png", "1.png", "2.png", "3.png", "4.png"],
++      }),
++      accept,
++      Story.runs(t, ["failed", "running", "queued"]),
++      Story.emit(Provider.turnCompleted(t)),
++      Story.turnStarts(t, /second$/),
++      Story.emit(Provider.turnCompleted(t)),
++    );
++  },
++);
++
++it.effect("stops at the first adapter-owned turn", () =>
++  Story.make({
++    name: "own-turn",
++    providers: {
++      codex: { driver: "codex", needsOwnTurn: ({ text }) => Effect.succeed(text === "special") },
++    },
++  })(
++    Story.runningTurn(t, "busy"),
++    Story.when(Thread.queue(t, "one"), Thread.queue(t, "special"), Thread.queue(t, "three")),
++    Story.emit(Provider.turnCompleted(t)),
++    Story.turnStarts(t, "one"),
++    Story.emit(Provider.turnCompleted(t)),
++    Story.turnStarts(t, "special"),
++    Story.emit(Provider.turnCompleted(t)),
++    Story.turnStarts(t, "three"),
++  ),
++);
++
++// Control the checkpoint outbox separately from provider starts, as on a slow capture.
++it.effect.each(["send-now", "automatic"] as const)(
++  "preserves %s delivery through checkpoint capture and waitForThread",
++  (mode) =>
++    Effect.gen(function* () {
++      const captured = yield* Ref.make<readonly CapturedTurn[]>([]);
++      const adapter = makeCapturingCodexAdapter(captured, {
++        response: "ok",
++        modelSelection: TEST_MODEL_SELECTION,
++      });
++      const databaseLayer = SqlitePersistence.layerMemory;
++      const runtime = layerWithRegistry({ name: "fusion-capture" }, layerFromAdapters([adapter]), {
++        databaseLayer,
++        runEffectWorker: false,
++      });
++      const layer = ThreadManagement.layer.pipe(
++        Layer.provideMerge(
++          Layer.mergeAll(
++            runtime,
++            CommandReceiptStore.layer.pipe(Layer.provide(databaseLayer)),
++            ServerSettings.layerTest(),
++          ),
++        ),
++        Layer.provide(NodeCrypto.layer),
++      );
++      yield* Effect.gen(function* () {
++        const orchestrator = yield* OrchestratorV2;
++        const threads = yield* ThreadManagement.ThreadManagementService;
++        const outbox = yield* EffectOutboxV2;
++        const sink = yield* EventSinkV2;
++        const worker = yield* OrchestrationEffectWorkerV2;
++        const projectId = ProjectId.make("project:fusion");
++        const threadId = Thread.ref("capture");
++        yield* orchestrator.dispatch({
++          type: "thread.create",
++          commandId: CommandId.make("create"),
++          threadId,
++          projectId,
++          title: "Capture",
++          modelSelection: TEST_MODEL_SELECTION,
++          runtimeMode: "full-access",
++          interactionMode: "default",
++          branch: null,
++          worktreePath: null,
++          createdBy: "user",
++          creationSource: "web",
++        });
++        const send = (text: string) =>
++          threads.sendToThread({
++            threadId,
++            projectId,
++            commandId: CommandId.make(text),
++            messageId: MessageId.make(text),
++            text,
++            attachments: [],
++            mode: text === "busy" ? "auto" : "queue",
++            createdBy: "agent",
++            creationSource: "mcp",
++            senderThreadId: Thread.ref(text),
++          });
++        const { run: busy } = yield* send("busy");
++        const { run: first } = yield* send("first");
++        const { run: selected } = yield* send("selected");
++        const { run: last } = yield* send("last");
++        const { checkpointScopes } = yield* orchestrator.getThreadProjection(threadId);
++        yield* outbox.cancelUnsettled({
++          threadId,
++          effectTypes: ["provider-turn.start"],
++          reason: "simulate completed predecessor",
++        });
++        const now = yield* DateTime.now;
++        const captureId = `effect:checkpoint.capture:${busy.id}`;
++        const commandId = CommandId.make("capture");
++        yield* sink.writeWithEffects({
++          commandId,
++          events: [
++            runEvent(
++              "complete",
++              "run.updated",
++              { ...busy, status: "completed", startedAt: now, completedAt: now },
++              now,
++            ),
++          ],
++          effects: [
++            {
++              id: captureId,
++              commandId,
++              threadId,
++              request: {
++                type: "checkpoint.capture",
++                runId: busy.id,
++                scopeId: checkpointScopes[0]!.id,
++              },
++              availableAt: now,
++            },
++          ],
++        });
++        if (mode === "send-now") {
++          const start = {
++            type: "queued-run.start" as const,
++            commandId: CommandId.make("start"),
++            threadId,
++            runId: selected.id,
++          };
++          yield* orchestrator.dispatch(start);
++          yield* orchestrator.dispatch(start);
++        }
++        const queued = Effect.map(orchestrator.getThreadProjection(threadId), (p) =>
++          p.runs.filter((r) => r.status === "queued").map((r) => r.id),
++        );
++        assert.lengthOf(yield* queued, 3);
++        const workerId = "capture-worker";
++        assert.equal(Option.getOrThrow(yield* outbox.claimNext({ workerId })).id, captureId);
++        yield* outbox.fail({ workerId, effectId: captureId, error: "capture failed" });
++        yield* orchestrator.resumeQueuedRuns;
++        assert.deepEqual(yield* queued, mode === "send-now" ? [first.id, last.id] : []);
++        const waiter = yield* threads
++          .waitForThread({ threadId, projectId, runId: selected.id, timeoutMs: 60_000 })
++          .pipe(Effect.forkChild);
++        yield* TestClock.adjust("1 millis");
++        assert.isUndefined(waiter.pollUnsafe());
++        yield* worker.runOnce();
++        const result = yield* Fiber.join(waiter);
++        const anchor = mode === "send-now" ? selected : first;
++        assert.equal(result.run?.id, anchor.id);
++        assert.equal(result.run?.status, "completed");
++        assert.equal((yield* send("selected")).run.id, anchor.id);
++        const turns = yield* Ref.get(captured);
++        assert.lengthOf(turns, 1);
++        if (mode === "send-now")
++          assert.equal(
++            turns[0]!.text,
++            '[T3 Code: the agent in T3 thread "thread:selected" sent this message, not the user.]\n\nselected',
++          );
++        else
++          assert.match(turns[0]!.text, /3 queued messages[\s\S]*first[\s\S]*selected[\s\S]*last$/);
++      }).pipe(Effect.provide(layer));
++    }),
++);
+diff --git a/apps/server/src/orchestration-v2/TurnItemPositionStore.ts b/apps/server/src/orchestration-v2/TurnItemPositionStore.ts
+index 5b238f17..6f06630e 100644
+--- a/apps/server/src/orchestration-v2/TurnItemPositionStore.ts
++++ b/apps/server/src/orchestration-v2/TurnItemPositionStore.ts
+@@ -32,6 +32,7 @@ export interface TurnItemPositionStoreV2Shape {
+     item: OrchestrationV2TurnItem,
+     runOrdinal?: number,
+     moveToEnd?: boolean,
++    reposition?: boolean,
+   ) => Effect.Effect<OrchestrationV2TurnItem, TurnItemPositionStoreError>;
+ }
+ 
+@@ -124,13 +125,18 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
+     return TurnItemPositionStoreV2.of({
+       allocate,
+       // Per-event normalization shares the enclosing orchestration span.
+-      normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
++      normalize: Effect.fnUntraced(function* (
++        item,
++        runOrdinal,
++        moveToEnd = false,
++        reposition = false,
++      ) {
+         return yield* allocate({
+           threadId: item.threadId,
+           turnItemId: item.id,
+           runId: item.runId,
+           // Queued steers keep their submission order until their run starts (see Orchestrator).
+-          keepExisting: item.status === "pending",
++          keepExisting: item.status === "pending" && !reposition,
+           moveToEnd,
+           ...(runOrdinal === undefined ? {} : { runOrdinal }),
+         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
+diff --git a/apps/server/src/orchestration-v2/TurnStartReads.test.ts b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
+index 846955dc..003a9adb 100644
+--- a/apps/server/src/orchestration-v2/TurnStartReads.test.ts
++++ b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
+@@ -19,6 +19,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+ import * as Layer from "effect/Layer";
+ import * as SqlClient from "effect/sql/SqlClient";
+ import { limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
++import * as Statement from "effect/sql/Statement";
++import {
++  makeThread,
++  makeRun,
++  makeMessage,
++  threadCreatedEvent,
++  runEvent,
++  messageUpdatedEvent,
++  turnItemUpdatedEvent,
++} from "../../testkit/PersistenceFixtures.ts";
++import { makeCheckpoint, checkpointCapturedEvent } from "../../testkit/CheckpointFixtures.ts";
++import { findBaselineSourceOrdinal } from "./ProviderTurnStartService.ts";
+ import * as SqlitePersistence from "../persistence/Sqlite.ts";
+ import * as ProjectionStore from "./ProjectionStore.ts";
+ 
+@@ -652,3 +664,111 @@ it.effect(
+       assert.strictEqual(again.runs[0], first.runs[0]);
+     }).pipe(Effect.provide(layerDatabase)),
+ );
++
++it.effect(
++  "adds no SQL for a fused start and seeks each absorbed prompt once on the next turn",
++  () =>
++    Effect.gen(function* () {
++      const store = yield* ProjectionStore.ProjectionStoreV2;
++      const threadId = ThreadId.make("fusion-reads");
++      const now = yield* DateTime.now;
++      const anchor = makeRun(threadId, RunId.make("r1"), now, {
++        status: "starting",
++        rootNodeId: NodeId.make("root"),
++      });
++      const itemId = (id: MessageId) => TurnItemId.make(`turn-item:message:${id}`);
++      const statements: string[] = [];
++      const measure = Effect.provideService(Statement.CurrentTransformer, (statement) => {
++        statements.push(statement.compile()[0]);
++        return Effect.succeed(statement);
++      });
++      yield* store.apply(threadCreatedEvent("thread", makeThread(threadId, now)));
++      const putPrompt = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
++        yield* store.apply(runEvent(run.id, "run.created", run));
++        const message = makeMessage(threadId, run.userMessageId, now, {
++          runId: anchor.id,
++          nodeId: anchor.rootNodeId,
++          role: "user",
++        });
++        yield* store.apply(messageUpdatedEvent(message.id, message));
++        yield* store.apply(
++          turnItemUpdatedEvent(itemId(message.id), {
++            id: itemId(message.id),
++            type: "user_message",
++            threadId,
++            runId: anchor.id,
++            nodeId: anchor.rootNodeId,
++            providerThreadId: null,
++            providerTurnId: null,
++            nativeItemRef: null,
++            parentItemId: null,
++            ordinal: run.ordinal,
++            status: "completed",
++            title: null,
++            startedAt: now,
++            completedAt: now,
++            updatedAt: now,
++            messageId: message.id,
++            text: message.text,
++            attachments: [],
++            createdBy: "user",
++            creationSource: "web",
++            inputIntent: "queued_turn",
++          }),
++        );
++      });
++      yield* putPrompt(anchor);
++      const start = store.getTurnStartContext(threadId, anchor.id).pipe(measure);
++      assert.lengthOf((yield* start).messages, 1);
++      const single = statements.splice(0);
++      assert.isAbove(single.length, 0);
++      for (const ordinal of [2, 3]) {
++        yield* putPrompt(
++          makeRun(threadId, RunId.make(`r${ordinal}`), now, {
++            ordinal,
++            status: "cancelled",
++            startedAt: null,
++            completedAt: now,
++          }),
++        );
++      }
++      const fused = yield* start;
++      assert.lengthOf(fused.messages, 3);
++      assert.lengthOf(statements, single.length);
++      const checkpoint = makeCheckpoint(threadId, CheckpointScopeId.make("scope"), 1, now, {
++        runId: anchor.id,
++        appRunOrdinal: 1,
++      });
++      yield* store.apply(checkpointCapturedEvent("checkpoint", checkpoint));
++      yield* store.apply(
++        runEvent("done", "run.updated", {
++          ...anchor,
++          status: "completed",
++          startedAt: now,
++          completedAt: now,
++          checkpointId: checkpoint.id,
++        }),
++      );
++      const next = makeRun(threadId, RunId.make("r4"), now, { ordinal: 4, status: "starting" });
++      yield* store.apply(runEvent(next.id, "run.created", next));
++      const { runs } = yield* store.getTurnStartContext(threadId, next.id);
++      statements.length = 0;
++      const baseline = yield* findBaselineSourceOrdinal(
++        runs,
++        next,
++        (messageId) =>
++          store.getTurnItem({ threadId, itemId: itemId(messageId) }).pipe(Effect.orDie),
++        (id) =>
++          store
++            .getThreadRecords(threadId, ["checkpoints"], { checkpointIds: [id] })
++            .pipe(Effect.orDie),
++      ).pipe(measure);
++      assert.equal(baseline, 1);
++      const seeks = statements.filter((sql) =>
++        sql.includes("FROM orchestration_v2_projection_turn_items"),
++      );
++      assert.lengthOf(seeks, 2);
++      for (const sql of seeks) assert.match(sql, /WHERE turn_item_id = /);
++      assert.isAtMost(statements.length, 4);
++    }).pipe(Effect.provide(layerDatabase)),
++);
+diff --git a/apps/server/src/orchestration-v2/restartSteerPrompt.ts b/apps/server/src/orchestration-v2/restartSteerPrompt.ts
+index 3c825c01..0eb6ef3c 100644
+--- a/apps/server/src/orchestration-v2/restartSteerPrompt.ts
++++ b/apps/server/src/orchestration-v2/restartSteerPrompt.ts
+@@ -1,26 +1,26 @@
+-import {
+-  type OrchestrationV2ConversationMessage,
+-  type OrchestrationV2RunAttempt,
+-  withMessageSenderNote,
++import type {
++  OrchestrationV2ConversationMessage,
++  OrchestrationV2RunAttempt,
+ } from "@t3tools/contracts";
+ import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+ import * as Effect from "effect/Effect";
+ 
+ import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+ import { withMessageReferences } from "./NotificationMailbox.ts";
+ import * as ProjectionStore from "./ProjectionStore.ts";
++import { formatFusedQueuedMessages, formatPromptPart } from "./QueuedMessageFusion.ts";
+ import { isProviderCommand } from "./runOutput.ts";
+ 
+ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSteerPrompt")(
+   function* (input: {
+     readonly attempt: OrchestrationV2RunAttempt;
+     readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
+-    readonly providerMessage: OrchestrationV2ConversationMessage;
++    readonly promptMessages: readonly OrchestrationV2ConversationMessage[];
+     readonly manualResume: boolean;
+     readonly session: ProviderAdapterSessionRuntime;
+   }) {
+-    const { attempt, providerMessage } = input;
++    const { attempt, promptMessages } = input;
++    const providerMessage = promptMessages[0]!;
+     const store = yield* ProjectionStore.ProjectionStoreV2;
+     // Read after the interrupt settles so late receipts from the previous turn are visible.
+     const carriedSteers =
+@@ -53,22 +53,19 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
+             )
+             .toSorted((a, b) => a.ordinal - b.ordinal)
+         : [];
+-    const promptMessages = [...carriedSteers, providerMessage];
+-    const promptText = promptMessages
+-      .map((part, index) => {
+-        const text = withMessageSenderNote(
+-          part,
+-          projectComposerContextForProvider({
+-            text: part.text,
+-            records: part.context?.records ?? [],
+-          }),
+-        );
+-        return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
+-          ? `User message:\n${text}`
+-          : text;
+-      })
+-      .join("\n\n");
+-    const promptAttachments = promptMessages.flatMap((part) => part.attachments);
++    const parts = [...carriedSteers, ...promptMessages];
++    const promptText =
++      carriedSteers.length === 0
++        ? formatFusedQueuedMessages(promptMessages)
++        : parts
++            .map((part, index) => {
++              const text = formatPromptPart(part);
++              return part.createdBy === "user" && parts[index - 1]?.createdBy === "agent"
++                ? `User message:\n${text}`
++                : text;
++            })
++            .join("\n\n");
++    const promptAttachments = parts.flatMap((part) => part.attachments);
+     return {
+       promptText,
+       promptAttachments,
+diff --git a/apps/server/stories/ProviderSwitch.story.ts b/apps/server/stories/ProviderSwitch.story.ts
+index ef55968a..7abd66e2 100644
+--- a/apps/server/stories/ProviderSwitch.story.ts
++++ b/apps/server/stories/ProviderSwitch.story.ts
+@@ -565,7 +565,14 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
+             status: "completed",
+           }),
+         ),
+-        Story.when(Thread.queue(t1, "what was the code", { modelSelection: codexModel })),
++        // Keep the second queued turn separate across the actor boundary to verify session reuse.
++        Story.when(
++          Thread.queue(t1, "what was the code", {
++            modelSelection: codexModel,
++            createdBy: "agent",
++            creationSource: "mcp",
++          }),
++        ),
+         Story.emit(Provider.assistantMessage(t1, "CLAUDE_AFTER_COMPACTION")),
+         Story.emit(Provider.turnCompleted(t1)),
+ 
+@@ -579,7 +586,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
+           },
+         ),
+         Story.emit(Provider.turnCompleted(t1)),
+-        Story.turnStarts(t1, "what was the code", { provider: codex }),
++        Story.turnStarts(t1, /what was the code$/, { provider: codex }),
+         Story.emit(Provider.turnCompleted(t1)),
+         Story.projection(t1, (p) => {
+           const runs = p.runs.toSorted((left, right) => left.ordinal - right.ordinal);
+diff --git a/apps/server/stories/QueueAndHolds.story.ts b/apps/server/stories/QueueAndHolds.story.ts
+index fd913c6d..f0a7edc7 100644
+--- a/apps/server/stories/QueueAndHolds.story.ts
++++ b/apps/server/stories/QueueAndHolds.story.ts
+@@ -198,20 +198,29 @@ describe("Spec: Queue and Holds", () => {
+       Story.turnStarts(t1, "continue"),
+       Story.when(Thread.resumeQueue(t1)),
+       Story.emit(Provider.turnCompleted(t1)),
+-      Story.turnStarts(t1, "first-queued"),
+-      Story.emit(Provider.turnCompleted(t1)),
+-      Story.turnStarts(t1, "second-queued"),
++      Story.turnStarts(
++        t1,
++        /Queued message 1\/2 .*\nfirst-queued\n\n--- Queued message 2\/2 .*\nsecond-queued$/,
++      ),
+       Story.emit(Provider.turnCompleted(t1)),
+       Story.projection(t1, (p) => {
+-        const texts = p.runs.map(
+-          (run) => p.messages.find((msg) => msg.id === run.userMessageId)?.text,
++        const executed = p.runs.filter((run) => run.status !== "cancelled");
++        assert.deepEqual(
++          executed.map((run) => p.messages.find((msg) => msg.id === run.userMessageId)?.text),
++          ["active", "continue", "first-queued"],
+         );
+-        assert.deepEqual(texts, ["active", "continue", "first-queued", "second-queued"]);
+-        const ordinals = p.runs.map((run) => run.ordinal);
++        const ordinals = executed.map((run) => run.ordinal);
+         assert.deepEqual(
+           ordinals,
+           ordinals.toSorted((a, b) => a - b),
+         );
++        assert.deepEqual(
++          p.turnItems
++            .filter((item) => item.type === "user_message")
++            .toSorted((a, b) => a.ordinal - b.ordinal)
++            .map((item) => item.text),
++          ["active", "continue", "first-queued", "second-queued"],
++        );
+       }),
+     );
+   });
+diff --git a/apps/server/stories/SteeringAndStop.story.ts b/apps/server/stories/SteeringAndStop.story.ts
+index 24c493d1..aca87520 100644
+--- a/apps/server/stories/SteeringAndStop.story.ts
++++ b/apps/server/stories/SteeringAndStop.story.ts
+@@ -273,30 +273,40 @@ describe("Spec: Steering & Completion Races", () => {
+     },
+   );
+ 
+-  it.effect("drains queued messages in FIFO order after each turn completes", () => {
+-    const t1 = Thread.ref("fifo-queue");
+-    return story(
+-      Story.runningTurn(t1, "first"),
+-      Story.when(Thread.queue(t1, "second")),
+-      Story.when(Thread.queue(t1, "third")),
+-      Story.runs(t1, ["running", "queued", "queued"]),
++  it.effect(
++    "fuses consecutive human prompts and preserves FIFO across an own-turn boundary",
++    () => {
++      const t1 = Thread.ref("fifo-queue");
++      return story(
++        Story.runningTurn(t1, "first"),
++        Story.when(Thread.queue(t1, "second")),
++        Story.when(Thread.queue(t1, "third")),
++        Story.when(Thread.queue(t1, "/review")),
++        Story.when(Thread.queue(t1, "last")),
++        Story.runs(t1, ["running", "queued", "queued", "queued", "queued"]),
+ 
+-      Story.emit(Provider.turnCompleted(t1)),
+-      Story.turnStarts(t1, "second"),
+-      Story.runs(t1, ["completed", "running", "queued"]),
++        Story.emit(Provider.turnCompleted(t1)),
++        Story.turnStarts(
++          t1,
++          /Queued message 1\/2 .*\nsecond\n\n--- Queued message 2\/2 .*\nthird$/,
++        ),
++        Story.runs(t1, ["completed", "running", "cancelled", "queued", "queued"]),
+ 
+-      Story.emit(Provider.turnCompleted(t1)),
+-      Story.turnStarts(t1, "third"),
+-      Story.emit(Provider.turnCompleted(t1)),
+-      Story.runs(t1, ["completed", "completed", "completed"]),
+-      Story.projection(t1, (p) => {
+-        assert.deepEqual(
+-          p.messages.filter((m) => m.role === "user").map((m) => m.text),
+-          ["first", "second", "third"],
+-        );
+-      }),
+-    );
+-  });
++        Story.emit(Provider.turnCompleted(t1)),
++        Story.turnStarts(t1, "/review"),
++        Story.emit(Provider.turnCompleted(t1)),
++        Story.turnStarts(t1, "last"),
++        Story.emit(Provider.turnCompleted(t1)),
++        Story.runs(t1, ["completed", "completed", "cancelled", "completed", "completed"]),
++        Story.projection(t1, (p) => {
++          assert.deepEqual(
++            p.messages.filter((m) => m.role === "user").map((m) => m.text),
++            ["first", "second", "third", "/review", "last"],
++          );
++        }),
++      );
++    },
++  );
+ 
+   it.effect("starts a selected held message once and preserves the remaining queue order", () => {
+     const t1 = Thread.ref("start-selected-held");
+@@ -789,9 +799,9 @@ describe("Regressions: Steering & Stop Safety", () => {
+       Story.runs(target, ["running", "queued", "queued"]),
+ 
+       Story.emit(Provider.turnCompleted(target)),
+-      Story.turnStarts(target, /next task/),
++      Story.turnStarts(target, /2 queued messages[\s\S]*next task[\s\S]*late ping$/),
+       Story.emit(Provider.turnCompleted(target)),
+-      Story.turnStarts(target, /late ping/),
++      Story.runs(target, ["completed", "completed", "cancelled"]),
+     );
+   });
+ 
+@@ -913,7 +923,8 @@ describe("Regressions: Steering & Stop Safety", () => {
+       const altModel = { instanceId: codex, model: "alt-model" };
+       return story(
+         Story.runningTurn(t1, "first"),
+-        Story.when(Thread.queue(t1, "before")),
++        // An agent prompt stays separate so the unread human steer can be promoted again.
++        Story.when(Thread.queue(t1, "before", { createdBy: "agent", creationSource: "mcp" })),
+         Story.when(Thread.steer(t1, "steer")),
+         Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
+         Story.succeed(Provider.steerTurn),
+@@ -922,7 +933,7 @@ describe("Regressions: Steering & Stop Safety", () => {
+ 
+         // Turn 1 ends without consuming the steer: "before" runs first, "steer" waits behind it on its own model.
+         Story.emit(Provider.turnCompleted(t1)),
+-        Story.turnStarts(t1, "before"),
++        Story.turnStarts(t1, /before$/),
+         Story.projection(t1, (p) => {
+           const queued = p.runs
+             .filter((run) => run.status === "queued")
