@@ -208,6 +208,24 @@
       "summary": "Uses T3CODE_BOOT_FENCE_FILE to hold automatic recovery and timed wakes for claimed thread trees while the server accepts settlement and archive commands.",
       "check": "In apps/server run vp test run src/orchestration-v2/{BootFence,ProjectionRecovery,runtimeLayer,UsageLimitRecoveryWorker,PullRequestWatchReactor,EffectWorker}.test.ts src/peer/RemoteDelegation.test.ts src/scheduledTasks/ScheduledTaskService{,.webhook}.test.ts. Fenced threads skip restarts, queue starts, child wakes, PR watch notifications, due tasks and webhook replay. Unclaimed threads recover normally. thread.settle and thread.archive work while fenced and a valid replacement list clears the hold. Tracked in t3code-patches issue 88.",
       "dropWhen": "Upstream can hold restart continuations, queued work, child completion delivery and scheduled wakes for selected threads before startup recovery while allowing settlement and archive through the API."
+    },
+    {
+      "id": "113-antigravity-secret-request-detach",
+      "bug": 113,
+      "file": "patches/own/113-antigravity-secret-request-detach.patch",
+      "title": "Keep Antigravity secret cards open past 3 minutes",
+      "summary": "Detaches unanswered Antigravity request_secret cards after 120 seconds and wakes the thread with the file path or one-use secretRef when answered, up to the requested timeout.",
+      "check": "In packages/contracts run vp test run src/orchestrationV2.test.ts and in apps/server run vp test run src/orchestration-v2/ThreadLaunchService.test.ts src/secrets/SecretRequests.test.ts src/mcp/OrchestratorMcpService.test.ts src/orchestration-v2/ProjectionStore.test.ts src/orchestration-v2/ProjectionRecovery.test.ts src/orchestration-v2/SecretRequestRecord.test.ts. Antigravity request_secret with timeoutMs > 120s returns synchronously if answered within 120s, otherwise detaches atomically under answerLock and returns status pending without closing the card; answering after completion materializes owner-only 0600 file(s) or one-use secretRef and wakes the owning run's provider and modelSelection without plaintext secrets in events or messages; boot-fenced threads reject retryably without poisoning receipts; provider switches, Stop (including parent stopping idle children), user messages (detachedOnly on queue/idle, preserving synchronous queued-message behavior and atomic thread.create launches), and expiry sweep cancel detached cards; ProjectionStore keeps pending badges/reminders active and excludes open detached cards from auto-settlement using indexed queries; Codex and Claude stay unchanged. Tracked in t3code-patches issue 113.",
+      "dropWhen": "Upstream T3 Code honors request_secret timeouts beyond Antigravity's 3m0s MCP client deadline (via detached wake-on-answer or native ACP support) without cancelling the secret card, breaking boot-fence/provider ownership, or exposing plaintext secrets."
+    },
+    {
+      "id": "114-form-unsent-composer-draft",
+      "bug": 114,
+      "file": "patches/own/114-form-unsent-composer-draft.patch",
+      "title": "Show and insert unsent composer draft in question forms",
+      "summary": "Shows an unobtrusive unsent-draft strip inside open question forms on web, mobile, and mobile-nitro so typed composer text can be previewed and inserted or appended into the active answer box.",
+      "check": "Run vp test run src/state/pendingUserInput.test.ts in packages/client-runtime, vp test run src/components/chat/ComposerPendingUserInputPanel.browser.test.tsx src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx in apps/web, vp test run src/features/threads/PendingUserInputCard.voice.test.tsx src/features/threads/QuestionAttachments.voice.test.tsx src/state/use-composer-drafts.test.ts in apps/mobile, and vp test run src/features/thread/pendingUserInputDraft.test.ts src/state/composerDrafts.test.ts in apps/mobile-nitro. The strip appears only when the thread's own composer draft has non-empty transferable prose (isolated from queued-message edit buffers), supports inline expand/collapse, inserts or appends prose into the active/focused answer box without restoring displaced attachments, clears only transferred text while keeping attachments and inline context tokens intact (syncing via 80-composer-draft-sync and preserving 1467-form-draft-save hydration), disables insert during active dictation/raw-audio recording, and offers Copy on radio-only questions. Morgan authorized this UX exception on 2026-12-20 in t3code-patches issue 114.",
+      "dropWhen": "Upstream T3 Code web, mobile, and mobile-nitro question forms expose a thread's unsent composer draft for inline preview and 1-click insert/append or copy without losing composer attachments."
     }
   ]
 }
