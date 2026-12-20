@@ -9,7 +9,7 @@ decisions.
 
 - `patches.json` is the list. Upstream PRs come first, each pinned to a head
   SHA with its saved diff in `patches/upstream/`. Own patches follow, each with
-  its Shell bug, its check and a `dropWhen` line, in `patches/own/`. At most 24
+  its Shell bug, its check and a `dropWhen` line, in `patches/own/`. At most 25
   own patches, bug fixes only. Morgan allowed these exceptions:
   - `1448-form-free-text-mic`, the mic button in the free-text answer of a
     question form (and raw-audio form attachments on web and mobile), in Shell
@@ -52,6 +52,11 @@ decisions.
     answer box (clearing only transferred text while keeping attachments), or
     copied on radio-only forms, authorized by Morgan on 2026-12-20 in
     [t3code-patches issue 114](https://github.com/Mgdev-25/t3code-patches/issues/114).
+  - `115-queued-message-fusion`, fusing consecutive compatible queued waiting
+    messages (agent MCP messages or human messages, separated by actor class)
+    into a single provider turn without a database migration, authorized by
+    Morgan on 2026-12-20 in
+    [t3code-patches issue 115](https://github.com/Mgdev-25/t3code-patches/issues/115).
 - `.github/workflows/nightly.yml` runs with no model. Its cron asks for a run
   every 30 minutes, but GitHub drops most of these runs. So the Shell timer
   `patch-store-gate` on Morgan's PC also starts it for each new nightly with no
