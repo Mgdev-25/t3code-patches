@@ -1,3 +1,802 @@
+diff --git a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/FileVoiceRecorder.kt b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/FileVoiceRecorder.kt
+new file mode 100644
+index 00000000..c9e9e3ff
+--- /dev/null
++++ b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/FileVoiceRecorder.kt
+@@ -0,0 +1,478 @@
++package expo.modules.t3voicetranscription
++
++import android.content.Context
++import android.media.AudioDeviceInfo
++import android.media.AudioFormat
++import android.media.AudioManager
++import android.media.AudioRecord
++import android.media.AudioRecordingConfiguration
++import android.media.MediaRecorder
++import android.net.Uri
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import androidx.annotation.RequiresApi
++import expo.modules.audio.RecordingInputRoute
++import expo.modules.audio.getMapFromDeviceInfo
++import expo.modules.audio.recordingInputs
++import expo.modules.audio.recordingInputUid
++import expo.modules.kotlin.AppContext
++import expo.modules.kotlin.sharedobjects.SharedObject
++import java.io.File
++import java.io.FileOutputStream
++import java.util.UUID
++import kotlin.math.abs
++import kotlin.math.log10
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.CoroutineStart
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.NonCancellable
++import kotlinx.coroutines.TimeoutCancellationException
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.job
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeout
++
++internal interface FileCaptureSource {
++  val capacityBytes: Int
++  val audioSessionId: Int
++
++  fun start()
++
++  suspend fun read(buffer: ByteArray, blocking: Boolean): Int
++
++  fun stop()
++
++  fun setPreferredDevice(device: AudioDeviceInfo): Boolean
++
++  fun release()
++}
++
++private class AudioRecordFileCaptureSource(
++  private val recorder: AudioRecord,
++  override val capacityBytes: Int
++) : FileCaptureSource {
++  override val audioSessionId: Int get() = recorder.audioSessionId
++
++  override fun start() {
++    recorder.startRecording()
++    check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
++      "The microphone could not start."
++    }
++  }
++
++  override suspend fun read(buffer: ByteArray, blocking: Boolean): Int = recorder.read(
++    buffer,
++    0,
++    buffer.size,
++    if (blocking) AudioRecord.READ_BLOCKING else AudioRecord.READ_NON_BLOCKING
++  )
++
++  override fun stop() {
++    if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
++      recorder.stop()
++    }
++  }
++
++  override fun setPreferredDevice(device: AudioDeviceInfo): Boolean =
++    recorder.setPreferredDevice(device)
++
++  override fun release() {
++    recorder.release()
++  }
++}
++
++/**
++ * Persistent PCM voice recorder for Android environment, cloud, and raw-audio captures.
++ * Streams 16 kHz mono 16-bit PCM directly into app files storage so background transitions,
++ * mic preemption, or sudden process termination never leave an unfinalized MP4 container.
++ */
++@RequiresApi(31)
++internal class FileVoiceRecorder(
++  private val context: Context,
++  appContext: AppContext,
++  private val scope: CoroutineScope,
++  private val onRelease: (String) -> Unit,
++  private val sourceFactory: ((Int) -> FileCaptureSource)? = null,
++  private val registerSilenceCallback: ((Int, () -> Unit) -> (() -> Unit))? = null
++) : SharedObject(appContext) {
++  val id = UUID.randomUUID().toString()
++  private val lock = Any()
++  private val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
++  private val route = RecordingInputRoute(manager)
++
++  private var source: FileCaptureSource? = null
++  private var currentFile: File? = null
++  private var captureJob: Job? = null
++  private var inputSelection: Job? = null
++  private var inputCanceled = false
++  private var finished = false
++  private var finalizedUrl: String? = null
++  private var interruptionError: String? = null
++  private var unregisterSilenceCallback: (() -> Unit)? = null
++
++  @Volatile private var stopping = false
++
++  @Volatile private var recording = false
++
++  @Volatile private var clientSilenced = false
++
++  @Volatile var bytes = 0L
++    private set
++
++  @Volatile var metering = -160.0
++    private set
++
++  val uri: String?
++    get() = synchronized(lock) {
++      finalizedUrl ?: currentFile?.let { Uri.fromFile(it).toString() }
++    }
++
++  @Suppress("TooGenericExceptionCaught")
++  fun prepare() {
++    val previousSource = synchronized(lock) {
++      check(!recording && captureJob?.isActive != true) { "Another voice recording is active." }
++      inputCanceled = false
++      stopping = false
++      clientSilenced = false
++      finished = false
++      finalizedUrl = null
++      interruptionError = null
++      bytes = 0L
++      metering = -160.0
++      val prev = source
++      source = null
++      currentFile = null
++      captureJob = null
++      prev
++    }
++    if (previousSource != null) {
++      runCatching { previousSource.stop() }
++      runCatching { previousSource.release() }
++      route.close()
++    }
++
++    val capacity = maxOf(
++      32000,
++      AudioRecord.getMinBufferSize(
++        16000,
++        AudioFormat.CHANNEL_IN_MONO,
++        AudioFormat.ENCODING_PCM_16BIT
++      )
++    )
++    val nextSource = sourceFactory?.invoke(capacity) ?: createDefaultSource(capacity)
++    try {
++      val dir = File(context.filesDir, VOICE_RECORDINGS_DIR).apply { mkdirs() }
++      val file = File(dir, "recording-${UUID.randomUUID()}.pcm")
++      synchronized(lock) {
++        source = nextSource
++        currentFile = file
++      }
++    } catch (error: Throwable) {
++      runCatching { nextSource.release() }
++      throw error
++    }
++  }
++
++  private fun createDefaultSource(capacity: Int): FileCaptureSource {
++    val recorder = AudioRecord.Builder()
++      .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
++      .setAudioFormat(
++        AudioFormat.Builder()
++          .setSampleRate(16000)
++          .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
++          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
++          .build()
++      )
++      .setBufferSizeInBytes(capacity)
++      .build()
++    if (recorder.state != AudioRecord.STATE_INITIALIZED) {
++      recorder.release()
++      error("The microphone could not prepare.")
++    }
++    return AudioRecordFileCaptureSource(recorder, capacity)
++  }
++
++  fun record() {
++    val job = synchronized(lock) {
++      val preparedSource = requireNotNull(source) { "The microphone is not prepared." }
++      val preparedFile = requireNotNull(currentFile) { "The microphone is not prepared." }
++      check(captureJob == null && !finished) { "The microphone is already recording." }
++      stopping = false
++      recording = true
++      scope.launch(start = CoroutineStart.LAZY) {
++        captureLoop(preparedSource, preparedFile)
++      }.also { captureJob = it }
++    }
++    job.start()
++  }
++
++  private suspend fun captureLoop(activeSource: FileCaptureSource, file: File) {
++    var stream: FileOutputStream? = null
++    var startError: Throwable? = null
++    try {
++      activeSource.start()
++      val unregister = installSilenceCallback(activeSource.audioSessionId)
++      synchronized(lock) { unregisterSilenceCallback = unregister }
++      stream = FileOutputStream(file)
++      val buffer = ByteArray(3200)
++      var drained = 0
++      while (true) {
++        currentCoroutineContext().ensureActive()
++        val draining = stopping
++        val count = activeSource.read(buffer, !draining)
++        if (count < 0) {
++          recordInterruption("Voice recording was interrupted.")
++          break
++        }
++        if (count == 0) {
++          if (!draining) {
++            recordInterruption("Voice recording was interrupted.")
++          }
++          break
++        }
++        val evenCount = count - (count % 2)
++        if (evenCount > 0) {
++          stream.write(buffer, 0, evenCount)
++          stream.flush()
++          bytes += evenCount
++          updateMetering(buffer, evenCount)
++        }
++        if (clientSilenced && bytes >= 16000L && !draining) {
++          stopForInterruption("Voice recording was interrupted.")
++          break
++        }
++        if (draining) {
++          drained += evenCount
++          if (drained >= activeSource.capacityBytes + buffer.size) break
++        }
++      }
++    } catch (error: CancellationException) {
++      if (!stopping) {
++        recordInterruption("Voice recording was interrupted.")
++      }
++    } catch (error: Throwable) {
++      startError = error
++      recordInterruption(error.message ?: "Voice recording was interrupted.")
++    } finally {
++      withContext(NonCancellable) {
++        runCatching { stream?.flush() }
++        runCatching { stream?.close() }
++        val unregister = synchronized(lock) {
++          val cb = unregisterSilenceCallback
++          unregisterSilenceCallback = null
++          cb
++        }
++        runCatching { unregister?.invoke() }
++        runCatching { activeSource.stop() }
++        runCatching { activeSource.release() }
++        route.close()
++
++        val hasAudio = file.exists() && file.length() >= 2L
++        if (!hasAudio) {
++          runCatching { file.delete() }
++        }
++        val resolvedUrl = if (hasAudio) Uri.fromFile(file).toString() else null
++        val errorMessage = synchronized(lock) {
++          recording = false
++          finished = true
++          finalizedUrl = resolvedUrl
++          if (source === activeSource) source = null
++          interruptionError ?: startError?.message
++        }
++        emit(
++          "recordingStatusUpdate",
++          mapOf(
++            "id" to id,
++            "isFinished" to true,
++            "hasError" to (errorMessage != null || resolvedUrl == null),
++            "error" to errorMessage,
++            "url" to resolvedUrl
++          )
++        )
++      }
++    }
++  }
++
++  private fun installSilenceCallback(audioSessionId: Int): () -> Unit {
++    if (registerSilenceCallback != null) {
++      return registerSilenceCallback.invoke(audioSessionId) {
++        stopForInterruption("Voice recording was interrupted.")
++      }
++    }
++    var sawUnsilenced = false
++    val callback = object : AudioManager.AudioRecordingCallback() {
++      override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
++        val mine = configs.firstOrNull { it.clientAudioSessionId == audioSessionId } ?: return
++        if (!mine.isClientSilenced) {
++          sawUnsilenced = true
++          clientSilenced = false
++        } else {
++          clientSilenced = true
++          if (sawUnsilenced || bytes >= 16000L) {
++            stopForInterruption("Voice recording was interrupted.")
++          }
++        }
++      }
++    }
++    val handler = Looper.getMainLooper()?.let(::Handler)
++    return runCatching<() -> Unit> {
++      manager.registerAudioRecordingCallback(callback, handler)
++      val unregister: () -> Unit = {
++        runCatching { manager.unregisterAudioRecordingCallback(callback) }
++      }
++      unregister
++    }.getOrElse { {} }
++  }
++
++  private fun updateMetering(buffer: ByteArray, count: Int) {
++    var peak = 0
++    var i = 0
++    while (i + 1 < count) {
++      val sample = ((buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)).toShort()
++      peak = maxOf(peak, abs(sample.toInt()))
++      i += 2
++    }
++    metering = if (peak == 0) -160.0 else 20.0 * log10(peak / 32768.0)
++  }
++
++  private fun recordInterruption(message: String) {
++    synchronized(lock) {
++      if (interruptionError == null) interruptionError = message
++    }
++  }
++
++  fun stopForBackground() {
++    stopWithReason("Voice input stopped when the app moved to the background.")
++  }
++
++  fun stopForInterruption(message: String) {
++    stopWithReason(message)
++  }
++
++  private fun stopWithReason(message: String) {
++    val activeSource = synchronized(lock) {
++      if (captureJob == null || finished || stopping) return
++      stopping = true
++      if (interruptionError == null) interruptionError = message
++      source
++    }
++    runCatching { activeSource?.stop() }
++  }
++
++  suspend fun stop(): Bundle {
++    val selection = synchronized(lock) { inputSelection }
++    selection?.cancel()
++    selection?.join()
++    val (job, activeSource) = synchronized(lock) {
++      stopping = true
++      captureJob to source
++    }
++    runCatching { activeSource?.stop() }
++    if (job != null) {
++      try {
++        withTimeout(2000) { job.join() }
++      } catch (_: TimeoutCancellationException) {
++        job.cancel()
++        withContext(NonCancellable) { job.join() }
++      }
++    } else if (activeSource != null) {
++      synchronized(lock) {
++        if (source === activeSource) source = null
++        finished = true
++      }
++      runCatching { activeSource.stop() }
++      runCatching { activeSource.release() }
++      route.close()
++    }
++    val (url, durationMillis) = synchronized(lock) {
++      val resolved = finalizedUrl ?: currentFile
++        ?.takeIf { it.exists() && it.length() >= 2L }
++        ?.let { Uri.fromFile(it).toString() }
++      resolved to (bytes / 32L)
++    }
++    return Bundle().apply {
++      putBoolean("canRecord", false)
++      putBoolean("isRecording", false)
++      putLong("durationMillis", durationMillis)
++      if (url != null) {
++        putString("url", url)
++      }
++    }
++  }
++
++  fun status() = synchronized(lock) {
++    mapOf(
++      "canRecord" to (source != null),
++      "isRecording" to recording,
++      "durationMillis" to (bytes / 32L),
++      "fileSize" to (currentFile?.length() ?: 0L),
++      "metering" to metering,
++      "mediaServicesDidReset" to false,
++      "url" to (finalizedUrl ?: currentFile?.let { Uri.fromFile(it).toString() })
++    )
++  }
++
++  fun inputs() = recordingInputs(manager).let { inputs ->
++    inputs.map { getMapFromDeviceInfo(it, inputs) }
++  }
++
++  @Suppress("TooGenericExceptionCaught")
++  suspend fun setInput(uid: String) {
++    val job = currentCoroutineContext().job
++    synchronized(lock) {
++      check(!inputCanceled) { "Microphone selection was cancelled." }
++      inputSelection = job
++    }
++    try {
++      val inputs = recordingInputs(manager)
++      val selected = inputs.firstOrNull { recordingInputUid(it, inputs) == uid }
++        ?: error("The preferred microphone is disconnected.")
++      route.select(selected)
++      val routed = recordingInputs(manager)
++      val preferred = routed.firstOrNull { it.isSource && recordingInputUid(it, routed) == uid }
++        ?: error("The preferred microphone is disconnected.")
++      val active = synchronized(lock) { source }
++      check(active?.setPreferredDevice(preferred) == true) { "Could not select the microphone." }
++    } catch (error: Throwable) {
++      route.close()
++      throw error
++    } finally {
++      synchronized(lock) { if (inputSelection === job) inputSelection = null }
++    }
++  }
++
++  fun cancelInputSelection() {
++    val job = synchronized(lock) {
++      inputCanceled = true
++      inputSelection
++    }
++    job?.cancel()
++  }
++
++  override fun sharedObjectDidRelease() {
++    super.sharedObjectDidRelease()
++    cancelInputSelection()
++    val (job, activeSource, unregister) = synchronized(lock) {
++      stopping = true
++      val cb = unregisterSilenceCallback
++      unregisterSilenceCallback = null
++      Triple(captureJob, source, cb)
++    }
++    runCatching { unregister?.invoke() }
++    runCatching { activeSource?.stop() }
++    job?.cancel()
++    if (job == null && activeSource != null) {
++      runCatching { activeSource.release() }
++      route.close()
++    }
++    onRelease(id)
++  }
++
++  companion object {
++    internal const val VOICE_RECORDINGS_DIR = "voice-recordings"
++  }
++}
+diff --git a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt
+index 8daf10cc..56dfc557 100644
+--- a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt
++++ b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt
+@@ -25,6 +25,7 @@ class T3VoiceTranscriptionModule : Module() {
+   private val lock = Any()
+   private var operation: Pair<Int, Job>? = null
+   private val recorders = ConcurrentHashMap<String, LiveVoiceRecorder>()
++  private val fileRecorders = ConcurrentHashMap<String, FileVoiceRecorder>()
+ 
+   override fun definition() = ModuleDefinition {
+     Name("T3VoiceTranscription")
+@@ -90,6 +91,7 @@ class T3VoiceTranscriptionModule : Module() {
+ 
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+       defineLiveRecorder()
++      defineFileRecorder()
+     }
+ 
+     AsyncFunction("cancel") { id: Int, promise: Promise ->
+@@ -100,8 +102,13 @@ class T3VoiceTranscriptionModule : Module() {
+       }
+     }
+ 
++    OnActivityEntersBackground {
++      fileRecorders.values.toList().forEach { it.stopForBackground() }
++    }
++
+     OnDestroy {
+       recorders.values.toList().forEach { it.sharedObjectDidRelease() }
++      fileRecorders.values.toList().forEach { it.sharedObjectDidRelease() }
+       scope.cancel()
+     }
+   }
+@@ -110,8 +117,48 @@ class T3VoiceTranscriptionModule : Module() {
+     AsyncFunction("decodeRecording").Coroutine { uri: String ->
+       val context = requireNotNull(appContext.reactContext)
+       withContext(Dispatchers.IO) {
+-        require(android.net.Uri.parse(uri).scheme == "file") { "Expected a local recording." }
+-        withRecordedPcm(context, uri) { pcm -> pcm.readBytes() }
++        val parsed = android.net.Uri.parse(uri)
++        require(parsed.scheme == "file") { "Expected a local recording." }
++        val filePath = parsed.path
++        if (filePath != null && filePath.endsWith(".pcm", ignoreCase = true)) {
++          val file = java.io.File(filePath).canonicalFile
++          val allowedRoots = listOf(context.filesDir.canonicalFile, context.cacheDir.canonicalFile)
++          require(allowedRoots.any { root ->
++            file.path == root.path || file.path.startsWith(root.path + java.io.File.separator)
++          }) { "Expected an app-owned recording." }
++          val raw = file.readBytes()
++          requireCompleteAudio(raw.size >= 2) {
++            "The recording did not contain complete audio samples."
++          }
++          if (raw.size % 2 == 1) raw.copyOf(raw.size - 1) else raw
++        } else {
++          withRecordedPcm(context, uri) { pcm -> pcm.readBytes() }
++        }
++      }
++    }
++  }
++
++  private fun ModuleDefinitionBuilder.defineFileRecorder() {
++    Class(FileVoiceRecorder::class) {
++      Constructor {
++        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
++        FileVoiceRecorder(requireNotNull(appContext.reactContext), appContext, scope, {
++          fileRecorders.remove(it)
++        }).also { fileRecorders[it.id] = it }
++      }
++      Property("uri") { recorder -> recorder.uri }
++      AsyncFunction("prepareToRecordAsync") Coroutine { recorder: FileVoiceRecorder ->
++        withContext(Dispatchers.IO) { recorder.prepare() }
++      }
++      Function("record") { recorder: FileVoiceRecorder -> recorder.record() }
++      AsyncFunction("stop") Coroutine { recorder: FileVoiceRecorder -> recorder.stop() }
++      Function("getStatus") { recorder: FileVoiceRecorder -> recorder.status() }
++      Function("getAvailableInputs") { recorder: FileVoiceRecorder -> recorder.inputs() }
++      AsyncFunction("setInput") Coroutine { recorder: FileVoiceRecorder, uid: String ->
++        recorder.setInput(uid)
++      }
++      Function("cancelInputSelection") { recorder: FileVoiceRecorder ->
++        recorder.cancelInputSelection()
+       }
+     }
+   }
+diff --git a/apps/mobile/modules/t3-voice-transcription/android/src/test/java/expo/modules/t3voicetranscription/FileVoiceRecorderTest.kt b/apps/mobile/modules/t3-voice-transcription/android/src/test/java/expo/modules/t3voicetranscription/FileVoiceRecorderTest.kt
+new file mode 100644
+index 00000000..3f6f5e07
+--- /dev/null
++++ b/apps/mobile/modules/t3-voice-transcription/android/src/test/java/expo/modules/t3voicetranscription/FileVoiceRecorderTest.kt
+@@ -0,0 +1,224 @@
++package expo.modules.t3voicetranscription
++
++import android.content.Context
++import android.media.AudioDeviceInfo
++import android.net.Uri
++import com.facebook.react.bridge.BridgeReactContext
++import expo.modules.kotlin.AppContext
++import expo.modules.kotlin.ModulesProvider
++import expo.modules.kotlin.modules.Module
++import java.io.File
++import java.lang.ref.WeakReference
++import kotlinx.coroutines.channels.Channel
++import kotlinx.coroutines.test.runTest
++import org.junit.Assert.assertArrayEquals
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.RuntimeEnvironment
++import org.robolectric.annotation.Config
++
++@RunWith(RobolectricTestRunner::class)
++@Config(manifest = Config.NONE, sdk = [31])
++class FileVoiceRecorderTest {
++  private class FakeSource : FileCaptureSource {
++    override val capacityBytes = 32000
++    override val audioSessionId = 42
++    val chunks = Channel<IntArray>(Channel.UNLIMITED)
++    val readStarted = Channel<Unit>(Channel.UNLIMITED)
++    var stopped = false
++    var released = false
++
++    override fun start() = Unit
++
++    override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
++      readStarted.trySend(Unit)
++      val next = if (blocking) {
++        chunks.receiveCatching().getOrNull() ?: return 0
++      } else {
++        chunks.tryReceive().getOrNull() ?: return 0
++      }
++      if (next.size == 1 && next[0] < 0) return next[0]
++      for (i in next.indices) buffer[i] = next[i].toByte()
++      return next.size
++    }
++
++    override fun stop() {
++      stopped = true
++      chunks.close()
++    }
++
++    override fun setPreferredDevice(device: AudioDeviceInfo) = true
++
++    override fun release() {
++      released = true
++    }
++  }
++
++  @Test fun backgroundStopFinalizesPcmInFilesDirAndMakesStopIdempotent() = runTest {
++    withAppContext { context, appContext ->
++      val source = FakeSource()
++      val recorder = FileVoiceRecorder(
++        context = context,
++        appContext = appContext,
++        scope = this,
++        onRelease = {},
++        sourceFactory = { source },
++        registerSilenceCallback = { _, _ -> {} }
++      )
++      try {
++        recorder.prepare()
++        val preparedUri = recorder.uri
++        assertNotNull(preparedUri)
++        assertTrue(preparedUri!!.contains("/voice-recordings/recording-"))
++        assertTrue(preparedUri.endsWith(".pcm"))
++
++        recorder.record()
++        source.chunks.send(intArrayOf(10, 20, 30, 40))
++        source.readStarted.receive()
++        source.readStarted.receive()
++
++        recorder.stopForBackground()
++        val firstBundle = recorder.stop()
++        val secondBundle = recorder.stop()
++
++        assertTrue(source.stopped)
++        assertTrue(source.released)
++        assertEquals(preparedUri, firstBundle.getString("url"))
++        assertEquals(preparedUri, secondBundle.getString("url"))
++        assertFalse(firstBundle.getBoolean("isRecording"))
++
++        val file = File(Uri.parse(preparedUri).path!!)
++        assertTrue(file.exists())
++        assertArrayEquals(byteArrayOf(10, 20, 30, 40), file.readBytes())
++        file.delete()
++      } finally {
++        recorder.sharedObjectDidRelease()
++      }
++    }
++  }
++
++  @Test fun silenceCallbackPreservesCapturedAudioOnMicPreemption() = runTest {
++    withAppContext { context, appContext ->
++      val source = FakeSource()
++      var triggerSilenced: (() -> Unit)? = null
++      var unregistered = false
++      val recorder = FileVoiceRecorder(
++        context = context,
++        appContext = appContext,
++        scope = this,
++        onRelease = {},
++        sourceFactory = { source },
++        registerSilenceCallback = { _, onSilenced ->
++          triggerSilenced = onSilenced
++          { unregistered = true }
++        }
++      )
++      try {
++        recorder.prepare()
++        val uri = recorder.uri!!
++        recorder.record()
++        source.chunks.send(intArrayOf(1, 2, 3, 4, 5, 6))
++        source.readStarted.receive()
++        source.readStarted.receive()
++
++        assertNotNull(triggerSilenced)
++        triggerSilenced!!.invoke()
++        val bundle = recorder.stop()
++
++        assertTrue(unregistered)
++        assertEquals(uri, bundle.getString("url"))
++        val file = File(Uri.parse(uri).path!!)
++        assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6), file.readBytes())
++        file.delete()
++      } finally {
++        recorder.sharedObjectDidRelease()
++      }
++    }
++  }
++
++  @Test fun readErrorPreservesAlreadyCapturedBytes() = runTest {
++    withAppContext { context, appContext ->
++      val source = FakeSource()
++      val recorder = FileVoiceRecorder(
++        context = context,
++        appContext = appContext,
++        scope = this,
++        onRelease = {},
++        sourceFactory = { source },
++        registerSilenceCallback = { _, _ -> {} }
++      )
++      try {
++        recorder.prepare()
++        val uri = recorder.uri!!
++        recorder.record()
++        source.chunks.send(intArrayOf(7, 8, 9, 10))
++        source.chunks.send(intArrayOf(-3)) // AudioRecord.ERROR_DEAD_OBJECT
++        val bundle = recorder.stop()
++
++        assertEquals(uri, bundle.getString("url"))
++        val file = File(Uri.parse(uri).path!!)
++        assertArrayEquals(byteArrayOf(7, 8, 9, 10), file.readBytes())
++        file.delete()
++      } finally {
++        recorder.sharedObjectDidRelease()
++      }
++    }
++  }
++
++  @Test fun emptyRecordingDeletesFileAndOmitsUrl() = runTest {
++    withAppContext { context, appContext ->
++      val source = FakeSource()
++      val recorder = FileVoiceRecorder(
++        context = context,
++        appContext = appContext,
++        scope = this,
++        onRelease = {},
++        sourceFactory = { source },
++        registerSilenceCallback = { _, _ -> {} }
++      )
++      try {
++        recorder.prepare()
++        val uri = recorder.uri!!
++        // Background before record() is a no-op so preparing stays intact.
++        recorder.stopForBackground()
++        assertFalse(source.stopped)
++
++        recorder.record()
++        source.readStarted.receive()
++        val bundle = recorder.stop()
++
++        assertNull(bundle.getString("url"))
++        assertFalse(File(Uri.parse(uri).path!!).exists())
++      } finally {
++        recorder.sharedObjectDidRelease()
++      }
++    }
++  }
++
++  private suspend fun withAppContext(block: suspend (Context, AppContext) -> Unit) {
++    val context = RuntimeEnvironment.getApplication()
++    val reactContext = BridgeReactContext(context)
++    val appContext = AppContext(
++      object : ModulesProvider {
++        override fun getModulesMap() = emptyMap<Class<out Module>, String?>()
++      },
++      expo.modules.core.ModuleRegistry(emptyList(), emptyList()),
++      WeakReference(reactContext)
++    )
++    try {
++      block(context, appContext)
++    } finally {
++      appContext.javaClass.declaredMethods.first {
++        it.name.startsWith("onDestroy") && it.parameterCount == 0
++      }
++        .invoke(appContext)
++      reactContext.destroy()
++    }
++  }
++}
 diff --git a/apps/mobile/src/features/issues/IssueCommentComposer.tsx b/apps/mobile/src/features/issues/IssueCommentComposer.tsx
 index df6afb93..d479d8c4 100644
 --- a/apps/mobile/src/features/issues/IssueCommentComposer.tsx
@@ -72,7 +871,7 @@ index df6afb93..d479d8c4 100644
                />
                {props.audiences ? (
 diff --git a/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
-index 03b9ca30..35b527dc 100644
+index 306978d1..26196d27 100644
 --- a/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
 +++ b/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
 @@ -562,7 +562,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
@@ -666,10 +1465,10 @@ index 48f3ea3f..3b529d48 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/threads/ThreadComposer.tsx b/apps/mobile/src/features/threads/ThreadComposer.tsx
-index 52909df1..c504f639 100644
+index f7123415..78b59484 100644
 --- a/apps/mobile/src/features/threads/ThreadComposer.tsx
 +++ b/apps/mobile/src/features/threads/ThreadComposer.tsx
-@@ -602,6 +602,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+@@ -611,6 +611,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
          floating={!showsCommandMenu}
          error={voiceInput.state.error}
          code={voiceInput.state.errorCode}
@@ -815,10 +1614,10 @@ index 8357645e..59cf33b4 100644
            </>
 diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
 new file mode 100644
-index 00000000..2e7ff3d5
+index 00000000..76e3d84b
 --- /dev/null
 +++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,545 @@
 +import { AsyncResult, Atom } from "effect/reactivity";
 +import { expect, it, vi } from "vite-plus/test";
 +
@@ -830,17 +1629,62 @@ index 00000000..2e7ff3d5
 +vi.mock("react-native-reanimated", () => ({ makeMutable: () => ({ set() {} }) }));
 +vi.mock("../showcase/nativeShowcaseScene", () => ({ getNativeShowcaseScene: () => null }));
 +const deletedFiles = vi.hoisted(() => [] as string[]);
-+vi.mock("expo-file-system", () => ({
-+  File: class {
++const persistedDisk = vi.hoisted(() => ({
++  files: new Map<string, { contents: string; size: number; modified: number }>(),
++}));
++vi.mock("@react-navigation/native", () => ({
++  StackActions: { push: vi.fn(), pop: vi.fn() },
++}));
++vi.mock("../../lib/rootNavigation", () => ({
++  rootNavigationRef: { isReady: () => false, getRootState: () => null, dispatch: vi.fn() },
++}));
++vi.mock("../../lib/atomic-file", () => ({
++  writeFileAtomically: async (file: { readonly uri: string }, contents: string) => {
++    persistedDisk.files.set(file.uri, {
++      contents,
++      size: contents.length,
++      modified: Date.now(),
++    });
++  },
++}));
++vi.mock("expo-file-system", () => {
++  class File {
 +    readonly uri: string;
-+    constructor(uri: string) {
-+      this.uri = uri;
++    constructor(parentOrUri: string | { readonly uri: string }, name?: string) {
++      this.uri =
++        typeof parentOrUri === "string"
++          ? parentOrUri
++          : `${parentOrUri.uri}/${name ?? ""}`;
++    }
++    get exists(): boolean {
++      return persistedDisk.files.has(this.uri);
++    }
++    get size(): number {
++      return persistedDisk.files.get(this.uri)?.size ?? 0;
++    }
++    get modificationTime(): number {
++      return persistedDisk.files.get(this.uri)?.modified ?? 0;
++    }
++    async text(): Promise<string> {
++      return persistedDisk.files.get(this.uri)?.contents ?? "";
 +    }
 +    delete() {
 +      deletedFiles.push(this.uri);
++      persistedDisk.files.delete(this.uri);
 +    }
-+  },
-+}));
++  }
++  class Directory {
++    readonly uri: string;
++    constructor(parent: { readonly uri: string }, name: string) {
++      this.uri = `${parent.uri}/${name}`;
++    }
++    create() {}
++    list(): Array<File> {
++      return [];
++    }
++  }
++  return { Directory, File, Paths: { document: { uri: "file:///documents" } } };
++});
 +vi.mock("expo-keep-awake", () => ({
 +  activateKeepAwakeAsync: async () => {},
 +  deactivateKeepAwake: async () => {},
@@ -852,7 +1696,10 @@ index 00000000..2e7ff3d5
 +  setAudioModeAsync: vi.fn(async () => {}),
 +  setIsAudioActiveAsync: async () => {},
 +}));
-+vi.mock("../../native/voiceRecorder", () => ({ createVoiceRecorder: vi.fn() }));
++vi.mock("../../native/voiceRecorder", () => ({
++  createVoiceRecorder: vi.fn(),
++  createBatchVoiceRecorder: vi.fn(),
++}));
 +vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: async () => null }));
 +vi.mock("../../state/preferences", async () => {
 +  const { AsyncResult, Atom } = await import("effect/reactivity");
@@ -862,10 +1709,23 @@ index 00000000..2e7ff3d5
 +    saveMobilePreferences: { name: "saveMobilePreferences", run: () => Effect.void },
 +  };
 +});
++const grantSource = await vi.hoisted(async () => {
++  const { AsyncResult, Atom } = await import("effect/reactivity");
++  return Atom.make<AsyncResult.AsyncResult<{ id: string; destination: unknown } | null>>(
++    AsyncResult.success(null),
++  );
++});
 +vi.mock("./voiceDestination", async () => {
-+  const { Atom } = await import("effect/reactivity");
++  const { AsyncResult, Atom } = await import("effect/reactivity");
++  const voiceGrantStateAtom = Atom.make((get) => {
++    const stored = get(grantSource);
++    if (AsyncResult.isInitial(stored)) return { ready: false as const, grant: null };
++    return { ready: true as const, grant: AsyncResult.getOrElse(stored, () => null) };
++  });
++  const voiceGrantAtom = Atom.make((get) => get(voiceGrantStateAtom).grant);
 +  return {
-+    voiceGrantAtom: Atom.make(null),
++    voiceGrantStateAtom,
++    voiceGrantAtom,
 +    voiceSpeechStatusAtom: Atom.family(() => Atom.make(AsyncResult.initial())),
 +    cloudVoiceKeysAtom: Atom.family(() => Atom.make(AsyncResult.initial())),
 +    voiceRouteAtom: Atom.make(null),
@@ -875,17 +1735,20 @@ index 00000000..2e7ff3d5
 +// oxlint-enable t3code/no-mock-soup-in-tests
 +
 +import type { MicrophoneEntry } from "../../lib/microphonePriority";
-+import { createVoiceRecorder } from "../../native/voiceRecorder";
++import { createBatchVoiceRecorder, createVoiceRecorder } from "../../native/voiceRecorder";
 +import { appAtomRegistry } from "../../state/atom-registry";
 +import { notifyComposerDraftReset } from "../../state/composer-draft-reset-signal";
 +import { mobilePreferencesAtom } from "../../state/preferences";
-+import { voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
++import { voiceRouteAtom } from "./voiceDestination";
 +import { voiceInputAtom } from "./VoiceInputProvider";
 +import { createVoiceInputTarget } from "./voiceInputSession";
 +
++const setGrant = (grant: { id: string; destination: unknown } | null) => {
++  appAtomRegistry.set(grantSource, AsyncResult.success(grant));
++};
++
 +it("keeps a failed recording across reconnects, and deletes it on draft reset or destination change", async () => {
 +  deletedFiles.length = 0;
-+  const grantAtom = voiceGrantAtom as unknown as Atom.Writable<unknown, unknown>;
 +  const routeAtom = voiceRouteAtom as unknown as Atom.Writable<unknown, unknown>;
 +  const preferences = mobilePreferencesAtom as Atom.Writable<
 +    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>,
@@ -915,6 +1778,7 @@ index 00000000..2e7ff3d5
 +    release() {},
 +  });
 +  vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue(makeRecorder());
++  vi.mocked(createBatchVoiceRecorder, { partial: true }).mockReturnValue(makeRecorder());
 +  const audioModule = (await import("expo-audio")).AudioModule as unknown as {
 +    AudioRecorder?: new () => ReturnType<typeof makeRecorder>;
 +  };
@@ -930,7 +1794,7 @@ index 00000000..2e7ff3d5
 +      transcribe,
 +    }),
 +  };
-+  appAtomRegistry.set(grantAtom, {
++  setGrant({
 +    id: "grant-1",
 +    destination: { kind: "environment", environmentId: "env-1" },
 +  });
@@ -974,7 +1838,7 @@ index 00000000..2e7ff3d5
 +    );
 +    await session.controller.stop();
 +    expect(session.controller.currentState.hasRetryRecording).toBe(true);
-+    appAtomRegistry.set(grantAtom, null);
++    setGrant(null);
 +    expect(session.controller.currentState.phase).toBe("idle");
 +    expect(deletedFiles).toEqual(["file:///saved.m4a"]);
 +
@@ -992,7 +1856,7 @@ index 00000000..2e7ff3d5
 +        transcribe,
 +      }),
 +    };
-+    appAtomRegistry.set(grantAtom, {
++    setGrant({
 +      id: "grant-cloud",
 +      destination: { kind: "cloud", environmentId: "env-1", provider: "openai" },
 +    });
@@ -1017,7 +1881,7 @@ index 00000000..2e7ff3d5
 +
 +    // Raw audio mode preserves interrupted recordings even when voiceGrantAtom is null (on-device).
 +    deletedFiles.length = 0;
-+    appAtomRegistry.set(grantAtom, null);
++    setGrant(null);
 +    appAtomRegistry.set(routeAtom, null);
 +    const prefsWithRaw = mobilePreferencesAtom as Atom.Writable<
 +      AsyncResult.AsyncResult<{
@@ -1059,7 +1923,6 @@ index 00000000..2e7ff3d5
 +
 +it("preserves a recording when a selected Bluetooth microphone disconnects mid-recording", async () => {
 +  deletedFiles.length = 0;
-+  const grantAtom = voiceGrantAtom as unknown as Atom.Writable<unknown, unknown>;
 +  const routeAtom = voiceRouteAtom as unknown as Atom.Writable<unknown, unknown>;
 +  const preferences = mobilePreferencesAtom as Atom.Writable<
 +    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>,
@@ -1095,6 +1958,7 @@ index 00000000..2e7ff3d5
 +    setInput() {},
 +    release() {},
 +  };
++  vi.mocked(createBatchVoiceRecorder, { partial: true }).mockReturnValue(btRecorder);
 +  const audioModule = (await import("expo-audio")).AudioModule as unknown as {
 +    AudioRecorder?: new () => typeof btRecorder;
 +  };
@@ -1103,7 +1967,7 @@ index 00000000..2e7ff3d5
 +  } as unknown as new () => typeof btRecorder;
 +
 +  const transcribe = vi.fn(async () => "saved after mic drop");
-+  appAtomRegistry.set(grantAtom, {
++  setGrant({
 +    id: "grant-bt",
 +    destination: { kind: "environment", environmentId: "env-1" },
 +  });
@@ -1156,26 +2020,242 @@ index 00000000..2e7ff3d5
 +    appAtomRegistry.reset();
 +  }
 +});
++
++it("persists an interrupted recording across process restart and hydrates it for the exact thread once grant settles", async () => {
++  deletedFiles.length = 0;
++  persistedDisk.files.clear();
++  const routeAtom = voiceRouteAtom as unknown as Atom.Writable<unknown, unknown>;
++  const preferences = mobilePreferencesAtom as Atom.Writable<
++    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>,
++    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>
++  >;
++  appAtomRegistry.set(preferences, AsyncResult.success({ microphones: [] }));
++
++  const recordingUri = "file:///documents/voice-recordings/recording-restart.pcm";
++  persistedDisk.files.set(recordingUri, {
++    contents: "pcm-data",
++    size: 4096,
++    modified: Date.now(),
++  });
++  const makeRecorder = () => ({
++    uri: recordingUri,
++    prepareToRecordAsync: async () => {},
++    record() {},
++    stop: async () => {},
++    getStatus: () => ({
++      canRecord: true,
++      isRecording: false,
++      durationMillis: 0,
++      fileSize: 4096,
++      mediaServicesDidReset: false,
++      url: recordingUri,
++    }),
++    addListener: () => ({ remove() {} }),
++    getAvailableInputs: () => [],
++    setInput() {},
++    release() {},
++  });
++  vi.mocked(createBatchVoiceRecorder, { partial: true }).mockReturnValue(makeRecorder());
++
++  const transcribe = vi.fn(async () => "survived restart");
++  const transcriber = {
++    prepare: async () => ({
++      locale: "en-US",
++      preflightOnly: true,
++      start: async () => null,
++      transcribe,
++    }),
++  };
++  setGrant({
++    id: "grant-restart",
++    destination: { kind: "environment", environmentId: "env-1" },
++  });
++  appAtomRegistry.set(routeAtom, { transcriber });
++
++  // First process: start recording in Thread A and switch apps.
++  const firstUnmount = appAtomRegistry.mount(voiceInputAtom);
++  const firstSession = appAtomRegistry.get(voiceInputAtom).session;
++  try {
++    await firstSession.start(
++      createVoiceInputTarget("env-1:thread-a", () => "", vi.fn(), { start: 0, end: 0 }),
++    );
++    await firstSession.controller.appMovedToBackground();
++    expect(firstSession.controller.currentState.hasRetryRecording).toBe(true);
++    await vi.waitFor(() =>
++      expect(persistedDisk.files.has("file:///documents/voice-recordings/pending.json")).toBe(true),
++    );
++  } finally {
++    firstUnmount();
++    appAtomRegistry.reset();
++  }
++
++  // Second process (after Android kills & recreates app): single async grantSource starts initial.
++  const commitA = vi.fn();
++  appAtomRegistry.set(preferences, AsyncResult.success({ microphones: [] }));
++  appAtomRegistry.set(grantSource, AsyncResult.initial());
++  appAtomRegistry.set(routeAtom, null);
++  const secondUnmount = appAtomRegistry.mount(voiceInputAtom);
++  const secondSession = appAtomRegistry.get(voiceInputAtom).session;
++  try {
++    // Allow manifest load microtasks to settle before grant hydrates.
++    await Promise.resolve();
++    await Promise.resolve();
++    expect(secondSession.controller.currentState.phase).toBe("idle");
++
++    // Starting a fresh recording in Thread B before Thread A hydrates must NOT overwrite Thread A's manifest.
++    await secondSession.start(
++      createVoiceInputTarget("env-1:thread-b", () => "", vi.fn(), { start: 0, end: 0 }),
++    );
++    expect(secondSession.controller.currentState.phase).toBe("idle");
++    expect(
++      JSON.parse(
++        persistedDisk.files.get("file:///documents/voice-recordings/pending.json")!.contents,
++      ).recording.ownerKey,
++    ).toBe("env-1:thread-a");
++
++    // Single async grant source resolves from initial -> success(grant): both ready and grant update atomically!
++    appAtomRegistry.set(routeAtom, { transcriber });
++    setGrant({
++      id: "grant-restart",
++      destination: { kind: "environment", environmentId: "env-1" },
++    });
++
++    await vi.waitFor(() => expect(secondSession.controller.currentState.hasRetryRecording).toBe(true));
++    expect(secondSession.ownerKey).toBe("env-1:thread-a");
++    expect(deletedFiles).toEqual([]);
++
++    // During retry (preparing/transcribing), pending.json must stay populated until upload completes.
++    const uploadGate = Promise.withResolvers<string>();
++    transcribe.mockReturnValueOnce(uploadGate.promise);
++    const retrying = secondSession.retry(
++      createVoiceInputTarget("env-1:thread-a", () => "", commitA, { start: 0, end: 0 }),
++    );
++    await vi.waitFor(() =>
++      expect(secondSession.controller.currentState.phase).toBe("transcribing"),
++    );
++    expect(
++      JSON.parse(
++        persistedDisk.files.get("file:///documents/voice-recordings/pending.json")!.contents,
++      ).recording,
++    ).toMatchObject({ ownerKey: "env-1:thread-a", uri: recordingUri });
++
++    uploadGate.resolve("survived restart");
++    await retrying;
++    expect(transcribe).toHaveBeenCalledWith(recordingUri, expect.anything());
++    expect(commitA).toHaveBeenCalledWith(
++      "survived restart",
++      { start: 16, end: 16 },
++      expect.any(Function),
++    );
++    expect(secondSession.controller.currentState.phase).toBe("idle");
++    expect(deletedFiles).toContain(recordingUri);
++    await vi.waitFor(() =>
++      expect(
++        JSON.parse(
++          persistedDisk.files.get("file:///documents/voice-recordings/pending.json")!.contents,
++        ),
++      ).toEqual({ schemaVersion: 1, recording: null }),
++    );
++  } finally {
++    secondSession.controller.cancel();
++    secondUnmount();
++    appAtomRegistry.reset();
++    setGrant(null);
++  }
++});
 diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
-index 5a0ea832..755a4887 100644
+index 5a0ea832..08049559 100644
 --- a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
 +++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
-@@ -1,4 +1,5 @@
+@@ -1,7 +1,10 @@
 -import { useMessages } from "gt-react-native";
++import { StackActions } from "@react-navigation/native";
++import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { msg, useMessages } from "gt-react-native";
 +import { translatableMessage } from "@t3tools/client-runtime/errors";
  import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
  import { useAtomValue } from "@effect/atom-react";
- import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
-@@ -18,6 +19,7 @@ import {
+-import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
++import { RecordingPresets, type RecordingStatus } from "expo-audio";
+ import { File } from "expo-file-system";
+ import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+ import { useCallback, useSyncExternalStore } from "react";
+@@ -16,8 +19,10 @@ import {
+   preferredMicrophoneInput,
+   rememberMicrophones,
  } from "../../lib/microphonePriority";
++import { rootNavigationRef } from "../../lib/rootNavigation";
  import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
- import { createVoiceRecorder } from "../../native/voiceRecorder";
+-import { createVoiceRecorder } from "../../native/voiceRecorder";
++import { createBatchVoiceRecorder, createVoiceRecorder } from "../../native/voiceRecorder";
 +import { composerDraftResetEventAtom } from "../../state/composer-draft-reset-signal";
  import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
  import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
  import {
-@@ -133,6 +135,7 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -26,6 +31,12 @@ import {
+   type VoiceTranscriber,
+ } from "@t3tools/client-runtime/voice-input";
+ import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
++import {
++  loadPersistedVoiceRecording,
++  savePersistedVoiceRecording,
++  type PersistedVoiceRecording,
++  type PersistedVoiceRoute,
++} from "./savedVoiceRecording";
+ import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
+ import { VoiceInputSession } from "./voiceInputSession";
+ import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
+@@ -33,6 +44,7 @@ import {
+   postProcessVoiceTranscript,
+   cloudVoiceKeysAtom,
+   voiceGrantAtom,
++  voiceGrantStateAtom,
+   voiceRouteAtom,
+   voiceSpeechStatusAtom,
+ } from "./voiceDestination";
+@@ -53,10 +65,41 @@ const VOICE_RECORDING_OPTIONS = {
+   sampleRate: RecordingPresets.HIGH_QUALITY.sampleRate,
+   numberOfChannels: RecordingPresets.HIGH_QUALITY.numberOfChannels,
+   bitRate: RecordingPresets.HIGH_QUALITY.bitRate,
++  directory: "document" as const,
+   isMeteringEnabled: true,
+   ...(Platform.OS === "ios" ? IOS_RECORDING_OPTIONS : ANDROID_RECORDING_OPTIONS),
+ };
+ 
++function openPersistedVoiceRoute(route: PersistedVoiceRoute | null): (() => void) | undefined {
++  if (!route) return undefined;
++  return () => {
++    if (!rootNavigationRef.isReady()) return;
++    const root = rootNavigationRef.getRootState();
++    if (!root) return;
++    const { routes, index } = root;
++    const at = routes.findLastIndex((entry) => {
++      if (entry.name !== "Thread") return false;
++      const current = entry.params as ReactNavigation.RootParamList["Thread"] | undefined;
++      if (route.kind === "new-task") return current?.draft?.draftId === route.draftId;
++      return (
++        current?.threadId === route.threadId && current?.environmentId === route.environmentId
++      );
++    });
++    if (at !== -1) {
++      if (at !== index) rootNavigationRef.dispatch(StackActions.pop(index - at));
++      return;
++    }
++    const params: ReactNavigation.RootParamList["Thread"] =
++      route.kind === "new-task"
++        ? { draft: { draftId: route.draftId } }
++        : {
++            environmentId: EnvironmentId.make(route.environmentId),
++            threadId: ThreadId.make(route.threadId),
++          };
++    rootNavigationRef.dispatch(StackActions.push("Thread", params));
++  };
++}
++
+ function keepScreenAwake(tag: string): () => void {
+   const activation = activateKeepAwakeAsync(tag);
+   void activation.catch(() => {});
+@@ -133,6 +176,7 @@ export const voiceInputAtom = Atom.make((get) => {
    let keepAwakeSequence = 0;
    let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
    let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
@@ -1183,16 +2263,46 @@ index 5a0ea832..755a4887 100644
    const permission = createVoiceRecordingPermission(() => {
      void session.controller.appMovedToBackground();
    });
-@@ -168,6 +171,8 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -144,7 +188,7 @@ export const voiceInputAtom = Atom.make((get) => {
+     create: (destination) =>
+       destination === "local"
+         ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
+-        : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
++        : createBatchVoiceRecorder(VOICE_RECORDING_OPTIONS),
+     onStatus: (status: RecordingStatus) => {
+       session.controller.handleRecorderStatus({
+         isFinished: status.isFinished,
+@@ -167,10 +211,27 @@ export const voiceInputAtom = Atom.make((get) => {
+       return preferredMicrophoneInput(inputs, order);
      },
    });
++  let disposed = false;
++  let lastPersistedKey: string | null = null;
++  let pendingHydration: PersistedVoiceRecording | null = null;
++  let hydrationResolved = false;
++  let hydrationPromise: Promise<void> = Promise.resolve();
++  const initialGrantState = registry.get(voiceGrantStateAtom);
++  let observedGrantReady = initialGrantState.ready;
++  let lastGrantId: string | null = initialGrantState.ready
++    ? (initialGrantState.grant?.id ?? null)
++    : null;
    const session: VoiceInputSession = new VoiceInputSession({
 +    retryFailedRecording: () =>
 +      session.getSnapshot().rawAudio || registry.get(voiceGrantAtom) !== null,
      recorder,
-     canStart: (rawAudio) =>
-       rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
-@@ -213,16 +218,23 @@ export const voiceInputAtom = Atom.make((get) => {
+-    canStart: (rawAudio) =>
+-      rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
++    beforeStart: () => hydrationPromise,
++    canStart: (rawAudio) => {
++      if (!hydrationResolved || pendingHydration !== null) return false;
++      return rawAudio
++        ? registry.get(rawAudioChoiceAtom) === true
++        : registry.get(voiceInputAvailableAtom);
++    },
+     postProcess: postProcessVoiceTranscript,
+     getTranscriber: () => {
+       const route = registry.get(voiceRouteAtom);
+@@ -213,17 +274,126 @@ export const voiceInputAtom = Atom.make((get) => {
      deleteRecording: (uri) => new File(uri).delete(),
      sampleRecording: () => {
        const status = recorder.getStatus();
@@ -1218,26 +2328,158 @@ index 5a0ea832..755a4887 100644
    });
 -  get.subscribe(voiceRouteAtom, () => {
 -    if (!session.getSnapshot().rawAudio) session.controller.cancel();
--  });
++  const persistSnapshot = () => {
++    const snap = session.getSnapshot();
++    const { state, ownerKey, label, rawAudio } = snap;
++    const uri = session.controller.activeRecordingUri;
++    const preservable = rawAudio || registry.get(voiceGrantAtom) !== null;
++    // Keep the persisted record alive while a retry or upload/attachment is in flight so
++    // an OS kill mid-retry still recovers the audio on next launch.
++    if (
++      (state.phase === "preparing" ||
++        state.phase === "transcribing" ||
++        state.phase === "post-processing") &&
++      lastPersistedKey !== null
++    ) {
++      return;
++    }
++    let next: PersistedVoiceRecording | null = null;
++    if (
++      ownerKey !== null &&
++      uri !== null &&
++      preservable &&
++      (state.phase === "recording" || (state.phase === "error" && state.hasRetryRecording === true))
++    ) {
++      next = {
++        ownerKey,
++        uri,
++        rawAudio,
++        label,
++        grantId: rawAudio ? null : (registry.get(voiceGrantAtom)?.id ?? null),
++        error:
++          state.phase === "error" && state.error
++            ? state.error
++            : "Voice input stopped when the app moved to the background.",
++        errorCode:
++          state.phase === "error" && state.errorCode ? state.errorCode : "interrupted",
++        createdAt: Date.now(),
++        route: session.route,
++      };
++    }
++    const key = next
++      ? `${next.ownerKey}\0${next.uri}\0${next.rawAudio}\0${next.grantId ?? ""}\0${next.error}\0${next.errorCode}`
++      : null;
++    if (key === lastPersistedKey) return;
++    if (key === null && !hydrationResolved && lastPersistedKey === null) return;
++    lastPersistedKey = key;
++    void savePersistedVoiceRecording(next);
++  };
++
++  const tryHydratePersisted = () => {
++    if (disposed || pendingHydration === null) return;
++    const candidate = pendingHydration;
++    if (session.controller.currentState.phase !== "idle") {
++      pendingHydration = null;
++      return;
++    }
++    if (candidate.rawAudio) {
++      const prefs = registry.get(mobilePreferencesAtom);
++      if (!AsyncResult.isSuccess(prefs)) return;
++      if (prefs.value.dictationEnabled === false || prefs.value.rawAudioEnabled !== true) {
++        pendingHydration = null;
++        try {
++          new File(candidate.uri).delete();
++        } catch {}
++        lastPersistedKey = null;
++        void savePersistedVoiceRecording(null);
++        return;
++      }
++    } else {
++      const { ready, grant } = registry.get(voiceGrantStateAtom);
++      if (!ready) return;
++      if (!grant || grant.id !== candidate.grantId) {
++        pendingHydration = null;
++        try {
++          new File(candidate.uri).delete();
++        } catch {}
++        lastPersistedKey = null;
++        void savePersistedVoiceRecording(null);
++        return;
++      }
++    }
++    pendingHydration = null;
++    lastPersistedKey = `${candidate.ownerKey}\0${candidate.uri}\0${candidate.rawAudio}\0${candidate.grantId ?? ""}\0${candidate.error}\0${candidate.errorCode}`;
++    session.restoreSavedRecording({
++      ownerKey: candidate.ownerKey,
++      uri: candidate.uri,
++      rawAudio: candidate.rawAudio,
++      label: candidate.label,
++      error: candidate.error,
++      errorCode: candidate.errorCode,
++      route: candidate.route,
++      open: openPersistedVoiceRoute(candidate.route),
++    });
++  };
++
++  const unsubscribePersist = session.subscribe(persistSnapshot);
++  hydrationPromise = loadPersistedVoiceRecording().then((loaded) => {
++    hydrationResolved = true;
++    if (disposed || loaded === null) return;
++    pendingHydration = loaded;
++    tryHydratePersisted();
+   });
++
    get.subscribe(rawAudioChoiceAtom, (enabled) => {
++    tryHydratePersisted();
      const { rawAudio, state } = session.getSnapshot();
      if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
-@@ -238,6 +250,15 @@ export const voiceInputAtom = Atom.make((get) => {
+       session.controller.cancel();
+@@ -238,9 +408,44 @@ export const voiceInputAtom = Atom.make((get) => {
        session.controller.cancel();
      }
    });
 +  // Environment and cloud routes change on reconnect, which must not discard a saved recording.
-+  get.subscribe(voiceGrantAtom, () => {
++  // Reading ready + grant from one derived atom prevents hydration glitches when storedGrant settles.
++  get.subscribe(voiceGrantStateAtom, ({ ready, grant }) => {
++    if (!ready) return;
++    const nextGrantId = grant?.id ?? null;
++    if (!observedGrantReady) {
++      observedGrantReady = true;
++      lastGrantId = nextGrantId;
++      tryHydratePersisted();
++      return;
++    }
++    if (nextGrantId === lastGrantId) {
++      tryHydratePersisted();
++      return;
++    }
++    lastGrantId = nextGrantId;
 +    if (!session.getSnapshot().rawAudio) session.controller.cancel();
 +  });
 +  get.subscribe(composerDraftResetEventAtom, (event) => {
-+    if (event && session.ownerKey !== null && event.matches(session.ownerKey)) {
++    if (!event) return;
++    if (pendingHydration !== null && event.matches(pendingHydration.ownerKey)) {
++      const dropped = pendingHydration;
++      pendingHydration = null;
++      try {
++        new File(dropped.uri).delete();
++      } catch {}
++      lastPersistedKey = null;
++      void savePersistedVoiceRecording(null);
++    }
++    if (session.ownerKey !== null && event.matches(session.ownerKey)) {
 +      session.controller.cancel();
 +    }
 +  });
    get.addFinalizer(() => {
++    disposed = true;
++    unsubscribePersist();
      permission.dispose();
-     session.dispose();
+-    session.dispose();
++    session.dispose({ preserveRetry: true });
+     recorder.release();
+   });
+   return { session, audioLevels };
 diff --git a/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts b/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts
 index aa26c0a2..bd564c0a 100644
 --- a/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts
@@ -1471,11 +2713,350 @@ index a4a9d462..feb7c1cf 100644
      release,
    };
  }
+diff --git a/apps/mobile/src/features/voice-input/savedVoiceRecording.test.ts b/apps/mobile/src/features/voice-input/savedVoiceRecording.test.ts
+new file mode 100644
+index 00000000..4bc4800e
+--- /dev/null
++++ b/apps/mobile/src/features/voice-input/savedVoiceRecording.test.ts
+@@ -0,0 +1,141 @@
++import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
++
++const disk = vi.hoisted(() => ({
++  files: new Map<string, { contents: string; size: number; modified: number }>(),
++  deleted: [] as string[],
++}));
++
++// oxlint-disable t3code/no-mock-soup-in-tests -- Simulate Expo document storage across reloads in Node unit tests.
++vi.mock("expo-file-system", () => {
++  class File {
++    readonly uri: string;
++    constructor(parentOrUri: string | { readonly uri: string }, name?: string) {
++      this.uri =
++        typeof parentOrUri === "string"
++          ? parentOrUri
++          : `${parentOrUri.uri}/${name ?? ""}`;
++    }
++    get exists(): boolean {
++      return disk.files.has(this.uri);
++    }
++    get size(): number {
++      return disk.files.get(this.uri)?.size ?? 0;
++    }
++    get modificationTime(): number {
++      return disk.files.get(this.uri)?.modified ?? 0;
++    }
++    async text(): Promise<string> {
++      return disk.files.get(this.uri)?.contents ?? "";
++    }
++    delete(): void {
++      disk.deleted.push(this.uri);
++      disk.files.delete(this.uri);
++    }
++  }
++  class Directory {
++    readonly uri: string;
++    constructor(parent: { readonly uri: string }, name: string) {
++      this.uri = `${parent.uri}/${name}`;
++    }
++    create(): void {}
++    list(): Array<File> {
++      const prefix = `${this.uri}/`;
++      return [...disk.files.keys()]
++        .filter((uri) => uri.startsWith(prefix))
++        .map((uri) => new File(uri));
++    }
++  }
++  return { Directory, File, Paths: { document: { uri: "file:///documents" } } };
++});
++
++vi.mock("../../lib/atomic-file", () => ({
++  writeFileAtomically: async (file: { readonly uri: string }, contents: string) => {
++    disk.files.set(file.uri, { contents, size: contents.length, modified: Date.now() });
++  },
++}));
++// oxlint-enable t3code/no-mock-soup-in-tests
++
++import {
++  loadPersistedVoiceRecording,
++  savePersistedVoiceRecording,
++  type PersistedVoiceRecording,
++} from "./savedVoiceRecording";
++
++const MANIFEST_URI = "file:///documents/voice-recordings/pending.json";
++const AUDIO_URI = "file:///documents/voice-recordings/recording-1.pcm";
++
++describe("savedVoiceRecording", () => {
++  beforeEach(() => {
++    disk.files.clear();
++    disk.deleted.length = 0;
++  });
++
++  it("persists and reloads a non-empty recording for its exact thread", async () => {
++    disk.files.set(AUDIO_URI, { contents: "pcm-audio", size: 3200, modified: 1_000_000 });
++    const entry: PersistedVoiceRecording = {
++      ownerKey: "env-1:thread-1",
++      uri: AUDIO_URI,
++      rawAudio: false,
++      label: "Fix voice bug",
++      grantId: "grant-1",
++      error: "Voice input stopped when the app moved to the background.",
++      errorCode: "interrupted",
++      createdAt: 1_000_000,
++      route: { kind: "thread", environmentId: "env-1", threadId: "thread-1" },
++    };
++
++    await savePersistedVoiceRecording(entry);
++    expect(disk.files.has(MANIFEST_URI)).toBe(true);
++
++    const loaded = await loadPersistedVoiceRecording(1_005_000);
++    expect(loaded).toEqual(entry);
++    expect(disk.deleted).toEqual([]);
++  });
++
++  it("drops missing or empty audio files and sweeps stale orphaned PCM files", async () => {
++    const orphanUri = "file:///documents/voice-recordings/recording-orphan.pcm";
++    const freshUri = "file:///documents/voice-recordings/recording-fresh.pcm";
++    disk.files.set(AUDIO_URI, { contents: "", size: 0, modified: 1_000_000 });
++    disk.files.set(orphanUri, { contents: "old", size: 64, modified: 1_000_000 });
++    disk.files.set(freshUri, { contents: "new", size: 64, modified: 1_990_000 });
++    await savePersistedVoiceRecording({
++      ownerKey: "env-1:thread-1",
++      uri: AUDIO_URI,
++      rawAudio: true,
++      label: null,
++      grantId: null,
++      error: "Voice input stopped when the app moved to the background.",
++      errorCode: "interrupted",
++      createdAt: 1_000_000,
++      route: null,
++    });
++
++    const loaded = await loadPersistedVoiceRecording(2_000_000);
++    expect(loaded).toBeNull();
++    expect(disk.files.has(orphanUri)).toBe(false);
++    expect(disk.files.has(freshUri)).toBe(true);
++    expect(JSON.parse(disk.files.get(MANIFEST_URI)!.contents)).toEqual({
++      schemaVersion: 1,
++      recording: null,
++    });
++  });
++
++  it("drops expired recordings older than 7 days", async () => {
++    disk.files.set(AUDIO_URI, { contents: "pcm-audio", size: 3200, modified: 1_000 });
++    await savePersistedVoiceRecording({
++      ownerKey: "env-1:thread-1",
++      uri: AUDIO_URI,
++      rawAudio: false,
++      label: "Old thread",
++      grantId: "grant-1",
++      error: "Voice input stopped when the app moved to the background.",
++      errorCode: "interrupted",
++      createdAt: 1_000,
++      route: null,
++    });
++
++    const eightDaysLater = 1_000 + 8 * 24 * 60 * 60 * 1_000;
++    const loaded = await loadPersistedVoiceRecording(eightDaysLater);
++    expect(loaded).toBeNull();
++  });
++});
+diff --git a/apps/mobile/src/features/voice-input/savedVoiceRecording.ts b/apps/mobile/src/features/voice-input/savedVoiceRecording.ts
+new file mode 100644
+index 00000000..e647c747
+--- /dev/null
++++ b/apps/mobile/src/features/voice-input/savedVoiceRecording.ts
+@@ -0,0 +1,178 @@
++import type { VoiceInputErrorCode } from "@t3tools/client-runtime/voice-input";
++
++import { writeFileAtomically } from "../../lib/atomic-file";
++import { SerializedAsyncQueue } from "../../lib/serialized-async-queue";
++
++const SCHEMA_VERSION = 1;
++const RECORDINGS_DIRECTORY = "voice-recordings";
++const MANIFEST_FILE = "pending.json";
++const MAX_RECORDING_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
++const ORPHAN_GRACE_MS = 5 * 60 * 1_000;
++
++export type PersistedVoiceRoute =
++  | { readonly kind: "thread"; readonly environmentId: string; readonly threadId: string }
++  | { readonly kind: "new-task"; readonly draftId: string };
++
++export interface PersistedVoiceRecording {
++  readonly ownerKey: string;
++  readonly uri: string;
++  readonly rawAudio: boolean;
++  readonly label: string | null;
++  readonly grantId: string | null;
++  readonly error: string;
++  readonly errorCode: VoiceInputErrorCode;
++  readonly createdAt: number;
++  readonly route: PersistedVoiceRoute | null;
++}
++
++const persistenceQueue = new SerializedAsyncQueue();
++
++async function getRecordingsDirectory() {
++  const { Directory, Paths } = await import("expo-file-system");
++  const directory = new Directory(Paths.document, RECORDINGS_DIRECTORY);
++  directory.create({ idempotent: true, intermediates: true });
++  return directory;
++}
++
++async function getManifestFile() {
++  const { File } = await import("expo-file-system");
++  return new File(await getRecordingsDirectory(), MANIFEST_FILE);
++}
++
++function decodeRoute(value: unknown): PersistedVoiceRoute | null {
++  if (typeof value !== "object" || value === null) return null;
++  const record = value as Record<string, unknown>;
++  if (
++    record.kind === "thread" &&
++    typeof record.environmentId === "string" &&
++    record.environmentId.length > 0 &&
++    typeof record.threadId === "string" &&
++    record.threadId.length > 0
++  ) {
++    return {
++      kind: "thread",
++      environmentId: record.environmentId,
++      threadId: record.threadId,
++    };
++  }
++  if (
++    record.kind === "new-task" &&
++    typeof record.draftId === "string" &&
++    record.draftId.length > 0
++  ) {
++    return { kind: "new-task", draftId: record.draftId };
++  }
++  return null;
++}
++
++function decodeRecord(document: unknown): PersistedVoiceRecording | null {
++  if (typeof document !== "object" || document === null) return null;
++  const { schemaVersion, recording } = document as Record<string, unknown>;
++  if (schemaVersion !== SCHEMA_VERSION || typeof recording !== "object" || recording === null) {
++    return null;
++  }
++  const entry = recording as Record<string, unknown>;
++  if (
++    typeof entry.ownerKey !== "string" ||
++    entry.ownerKey.length === 0 ||
++    typeof entry.uri !== "string" ||
++    !entry.uri.startsWith("file://") ||
++    typeof entry.rawAudio !== "boolean" ||
++    typeof entry.error !== "string" ||
++    entry.error.length === 0 ||
++    typeof entry.errorCode !== "string" ||
++    typeof entry.createdAt !== "number" ||
++    !Number.isFinite(entry.createdAt)
++  ) {
++    return null;
++  }
++  return {
++    ownerKey: entry.ownerKey,
++    uri: entry.uri,
++    rawAudio: entry.rawAudio,
++    label: typeof entry.label === "string" && entry.label.length > 0 ? entry.label : null,
++    grantId: typeof entry.grantId === "string" && entry.grantId.length > 0 ? entry.grantId : null,
++    error: entry.error,
++    errorCode: entry.errorCode as VoiceInputErrorCode,
++    createdAt: entry.createdAt,
++    route: decodeRoute(entry.route),
++  };
++}
++
++function deleteFileQuietly(uri: string): void {
++  void import("expo-file-system")
++    .then(({ File }) => {
++      try {
++        new File(uri).delete();
++      } catch {}
++    })
++    .catch(() => {});
++}
++
++export function savePersistedVoiceRecording(
++  recording: PersistedVoiceRecording | null,
++): Promise<void> {
++  return persistenceQueue.run(async () => {
++    try {
++      const file = await getManifestFile();
++      await writeFileAtomically(
++        file,
++        JSON.stringify({ schemaVersion: SCHEMA_VERSION, recording }),
++      );
++    } catch (error) {
++      console.warn("[voice-input] could not persist saved recording", error);
++    }
++  });
++}
++
++export async function loadPersistedVoiceRecording(
++  now = Date.now(),
++): Promise<PersistedVoiceRecording | null> {
++  return persistenceQueue.run(async () => {
++    try {
++      const { File } = await import("expo-file-system");
++      const directory = await getRecordingsDirectory();
++      const manifest = new File(directory, MANIFEST_FILE);
++      let entry: PersistedVoiceRecording | null = null;
++      if (manifest.exists) {
++        try {
++          entry = decodeRecord(JSON.parse(await manifest.text()) as unknown);
++        } catch {
++          entry = null;
++        }
++      }
++      if (entry !== null) {
++        const audioFile = new File(entry.uri);
++        const expired = now - entry.createdAt > MAX_RECORDING_AGE_MS;
++        const hasAudio = audioFile.exists && (audioFile.size ?? 0) >= 2;
++        if (expired || !hasAudio) {
++          deleteFileQuietly(entry.uri);
++          entry = null;
++          await writeFileAtomically(
++            manifest,
++            JSON.stringify({ schemaVersion: SCHEMA_VERSION, recording: null }),
++          );
++        }
++      }
++      // Sweep orphaned PCM recordings left behind by an earlier crash without touching active files.
++      try {
++        const children = directory.list();
++        for (const child of children) {
++          if (!(child instanceof File)) continue;
++          if (child.uri === manifest.uri || child.uri === entry?.uri) continue;
++          if (!child.uri.endsWith(".pcm")) continue;
++          const modified = child.modificationTime ?? 0;
++          if (modified === 0 || now - modified > ORPHAN_GRACE_MS) {
++            try {
++              child.delete();
++            } catch {}
++          }
++        }
++      } catch {}
++      return entry;
++    } catch (error) {
++      console.warn("[voice-input] could not load saved recording", error);
++      return null;
++    }
++  });
++}
 diff --git a/apps/mobile/src/features/voice-input/useVoiceInputController.ts b/apps/mobile/src/features/voice-input/useVoiceInputController.ts
-index a54b46d4..280d177c 100644
+index a54b46d4..1c57f631 100644
 --- a/apps/mobile/src/features/voice-input/useVoiceInputController.ts
 +++ b/apps/mobile/src/features/voice-input/useVoiceInputController.ts
-@@ -30,6 +30,7 @@ export function useVoiceInputController(input: {
+@@ -13,6 +13,7 @@ import { selectedIssueKeyOf } from "../issues/issueParams";
+ import { appAtomRegistry } from "../../state/atom-registry";
+ import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
+ import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "./voiceDestination";
++import type { PersistedVoiceRoute } from "./savedVoiceRecording";
+ import { createVoiceInputTarget, type VoiceInputTarget } from "./voiceInputSession";
+ 
+ const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
+@@ -30,6 +31,7 @@ export function useVoiceInputController(input: {
    readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
    readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
    readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
@@ -1483,15 +3064,80 @@ index a54b46d4..280d177c 100644
  }) {
    const global = useGlobalVoiceInput();
    const { session } = global;
-@@ -84,6 +85,7 @@ export function useVoiceInputController(input: {
+@@ -55,20 +57,28 @@ export function useVoiceInputController(input: {
+     }, [input.hidden, input.ownerKey, session]),
+   );
+ 
+-  const start = useCallback(() => {
++  const buildTarget = useCallback((): VoiceInputTarget | null => {
+     const captured = latestInput.current;
+     const { ownerKey } = captured;
+-    if (
+-      !mounted.current ||
+-      !ownerKey ||
+-      ownerKey !== input.ownerKey ||
+-      captured.disabled ||
+-      captured.hidden ||
+-      !session.getSnapshot().focusedOwners.has(ownerKey)
+-    )
+-      return;
++    if (!mounted.current || !ownerKey || ownerKey !== input.ownerKey) return null;
+     const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
+-    void session.start({
++    const threadParams =
++      route.name === "Thread"
++        ? (route.params as ReactNavigation.RootParamList["Thread"] | undefined)
++        : undefined;
++    const persistedRoute: PersistedVoiceRoute | null =
++      route.name === "Thread"
++        ? isNewTaskDraftKey(ownerKey)
++          ? { kind: "new-task", draftId: ownerKey }
++          : threadParams?.environmentId && threadParams?.threadId
++            ? {
++                kind: "thread",
++                environmentId: String(threadParams.environmentId),
++                threadId: String(threadParams.threadId),
++              }
++            : null
++        : null;
++    return {
+       ...createVoiceInputTarget(
+         ownerKey,
+         captured.readDraftMessage,
+@@ -84,6 +94,8 @@ export function useVoiceInputController(input: {
        readResetGeneration: captured.readResetGeneration,
        waitForDraft: captured.waitForDraft,
        label: captured.label,
++      route: persistedRoute,
 +      ...(captured.retainWhileActive ? { retainWhileActive: captured.retainWhileActive } : {}),
        recordingHandler: captured.recordingHandler ?? null,
        open: () => {
          // The inspector's private stack can still report its thread after the pane closes.
-@@ -126,10 +128,14 @@ export function useVoiceInputController(input: {
+@@ -120,16 +132,36 @@ export function useVoiceInputController(input: {
+             : route.params;
+         rootNavigationRef.dispatch(StackActions.push(route.name, params));
+       },
+-    });
+-  }, [input.ownerKey, route.key, route.name, route.params, session]);
++    };
++  }, [input.ownerKey, route.key, route.name, route.params]);
++
++  const start = useCallback(() => {
++    const captured = latestInput.current;
++    const { ownerKey } = captured;
++    if (
++      !mounted.current ||
++      !ownerKey ||
++      ownerKey !== input.ownerKey ||
++      captured.disabled ||
++      captured.hidden ||
++      !session.getSnapshot().focusedOwners.has(ownerKey)
++    )
++      return;
++    const target = buildTarget();
++    if (target) void session.start(target);
++  }, [buildTarget, input.ownerKey, session]);
+   const owns = global.ownerKey === input.ownerKey;
    const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
    const state = owns && !globalNote ? global.state : IDLE_STATE;
    const isBusy = voiceInputBlocksSubmission(state);
@@ -1507,7 +3153,7 @@ index a54b46d4..280d177c 100644
    const micVisible =
      isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
    const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
-@@ -146,6 +152,7 @@ export function useVoiceInputController(input: {
+@@ -146,6 +178,7 @@ export function useVoiceInputController(input: {
      dictationEdit: session.dictationEditFor(input.ownerKey),
      isAvailable,
      state,
@@ -1515,12 +3161,12 @@ index a54b46d4..280d177c 100644
      audioLevels: global.audioLevels,
      elapsedSeconds: global.elapsedSeconds,
      draftHadText: owns && global.draftHadText,
-@@ -158,6 +165,9 @@ export function useVoiceInputController(input: {
+@@ -158,6 +191,9 @@ export function useVoiceInputController(input: {
        session.getSnapshot().pendingSendOwnerKey !== input.ownerKey,
      blocksSubmission: isBusy,
      start,
 +    retry: () => {
-+      if (owns) void session.retry();
++      if (owns) void session.retry(buildTarget() ?? undefined);
 +    },
      stop: global.stop,
      cancel: global.cancel,
@@ -1652,10 +3298,28 @@ index 6fa57172..5298e27e 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.ts b/apps/mobile/src/features/voice-input/voiceDestination.ts
-index 42386650..1a823b15 100644
+index 42386650..2fb48b5a 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.ts
 +++ b/apps/mobile/src/features/voice-input/voiceDestination.ts
-@@ -170,7 +170,7 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart:
+@@ -42,11 +42,14 @@ import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantSt
+ 
+ const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(Atom.keepAlive);
+ const choice = Atom.make<VoiceGrant | null | undefined>(undefined).pipe(Atom.keepAlive);
+-export const voiceGrantAtom = Atom.make((get) => {
++export const voiceGrantStateAtom = Atom.make((get) => {
+   const chosen = get(choice);
+-  if (chosen !== undefined) return chosen;
+-  return AsyncResult.getOrElse(get(storedGrant), () => null);
++  if (chosen !== undefined) return { ready: true as const, grant: chosen };
++  const stored = get(storedGrant);
++  if (AsyncResult.isInitial(stored)) return { ready: false as const, grant: null };
++  return { ready: true as const, grant: AsyncResult.getOrElse(stored, () => null) };
+ });
++export const voiceGrantAtom = Atom.make((get) => get(voiceGrantStateAtom).grant);
+ 
+ let choiceRevision = 0;
+ 
+@@ -170,7 +173,7 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart:
  }
  
  function environmentTranscriber(
@@ -1664,7 +3328,7 @@ index 42386650..1a823b15 100644
    canSend: () => boolean,
    speechLanguage: string,
    readSpeechCustomWords: () => SpeechCustomWords,
-@@ -178,9 +178,22 @@ function environmentTranscriber(
+@@ -178,9 +181,22 @@ function environmentTranscriber(
  ) {
    const provider = cloud?.provider;
    const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
@@ -1687,7 +3351,7 @@ index 42386650..1a823b15 100644
        if (provider) {
          await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
          return speechLanguage;
-@@ -208,8 +221,11 @@ function environmentTranscriber(
+@@ -208,8 +224,11 @@ function environmentTranscriber(
          : speechLanguage;
      },
      decode: decodeRecording,
@@ -1701,7 +3365,7 @@ index 42386650..1a823b15 100644
          await runSpeech(
            provider
              ? transcribeCloudPcm(
-@@ -233,7 +249,8 @@ function environmentTranscriber(
+@@ -233,7 +252,8 @@ function environmentTranscriber(
            signal,
            canSend,
          )
@@ -1711,7 +3375,7 @@ index 42386650..1a823b15 100644
    });
  }
  
-@@ -333,8 +350,8 @@ export const voiceRouteAtom = Atom.make((get) => {
+@@ -333,8 +353,8 @@ export const voiceRouteAtom = Atom.make((get) => {
      transcriber:
        connection &&
        environmentTranscriber(
@@ -1723,7 +3387,7 @@ index 42386650..1a823b15 100644
          readSpeechCustomWords,
          cloud,
 diff --git a/apps/mobile/src/features/voice-input/voiceInputSession.test.ts b/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
-index 2967c536..30ea88c5 100644
+index 2967c536..8d55efa2 100644
 --- a/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
 +++ b/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
 @@ -1,4 +1,5 @@
@@ -1747,7 +3411,7 @@ index 2967c536..30ea88c5 100644
      >
    >,
  ) {
-@@ -483,4 +490,292 @@ describe("global voice input", () => {
+@@ -483,4 +490,403 @@ describe("global voice input", () => {
        vi.useRealTimers();
      }
    });
@@ -2039,12 +3703,144 @@ index 2967c536..30ea88c5 100644
 +      session.dispose();
 +    }
 +  });
++
++  it("binds a hydrated recording strictly to its owning thread and ignores retries from other threads", async () => {
++    const deleted: Array<string> = [];
++    const opened = vi.fn();
++    const transcribe = vi.fn<PreparedVoiceTranscription["transcribe"]>(
++      async () => "recovered after restart",
++    );
++    const { session } = createSession({
++      retryFailedRecording: true,
++      deleteRecording: (uri) => deleted.push(uri),
++      getTranscriber: () => ({
++        prepare: async () => ({
++          locale: "en-US",
++          preflightOnly: true,
++          start: async () => null,
++          transcribe,
++        }),
++      }),
++    });
++    const commitA = vi.fn();
++    const commitB = vi.fn();
++    try {
++      expect(
++        session.restoreSavedRecording({
++          ownerKey: "env-1:thread-a",
++          uri: "file:///restored.pcm",
++          rawAudio: false,
++          label: "Thread A",
++          error: "Voice input stopped when the app moved to the background.",
++          errorCode: "interrupted",
++          route: { kind: "thread", environmentId: "env-1", threadId: "thread-a" },
++          open: opened,
++        }),
++      ).toBe(true);
++
++      expect(session.ownerKey).toBe("env-1:thread-a");
++      expect(session.label).toBe("Thread A");
++      expect(session.getSnapshot().state.hasRetryRecording).toBe(true);
++
++      // Retrying from the edge pill before Thread A mounts navigates to Thread A.
++      await session.retry();
++      expect(opened).toHaveBeenCalledOnce();
++      expect(transcribe).not.toHaveBeenCalled();
++
++      // A different thread cannot steal or retry Thread A's hydrated recording.
++      await session.retry(
++        createVoiceInputTarget("env-1:thread-b", () => "Draft B", commitB, { start: 7, end: 7 }),
++      );
++      expect(commitB).not.toHaveBeenCalled();
++      expect(transcribe).not.toHaveBeenCalled();
++      expect(deleted).toEqual([]);
++
++      // Retrying from Thread A binds the live draft and appends cleanly.
++      await session.retry(
++        createVoiceInputTarget("env-1:thread-a", () => "Existing", commitA, { start: 8, end: 8 }),
++      );
++      expect(transcribe).toHaveBeenCalledWith("file:///restored.pcm", expect.anything());
++      expect(commitA).toHaveBeenCalledWith(
++        "Existing recovered after restart",
++        { start: 32, end: 32 },
++        expect.any(Function),
++      );
++      expect(deleted).toEqual(["file:///restored.pcm"]);
++      expect(session.controller.currentState.phase).toBe("idle");
++    } finally {
++      session.dispose();
++    }
++  });
++
++  it("keeps restored raw-audio mode when retried before its handler is ready and adopts the refreshed handler", async () => {
++    const deleted: Array<string> = [];
++    const attached: Array<string> = [];
++    const { session } = createSession({
++      retryFailedRecording: true,
++      deleteRecording: (uri) => deleted.push(uri),
++    });
++    const commit = vi.fn();
++    try {
++      session.restoreSavedRecording({
++        ownerKey: "env-1:thread-raw",
++        uri: "file:///restored-raw.pcm",
++        rawAudio: true,
++        label: "Raw Thread",
++        error: "Voice input stopped when the app moved to the background.",
++        errorCode: "interrupted",
++        route: { kind: "thread", environmentId: "env-1", threadId: "thread-raw" },
++      });
++
++      // Retry before model capabilities / recordingHandler are ready keeps rawAudio === true.
++      await session.retry({
++        ...createVoiceInputTarget("env-1:thread-raw", () => "", commit, { start: 0, end: 0 }),
++        recordingHandler: null,
++      });
++      expect(session.getSnapshot().rawAudio).toBe(true);
++      expect(session.getSnapshot().state.hasRetryRecording).toBe(true);
++      expect(deleted).toEqual([]);
++
++      // Once recordingHandler arrives for the same owner, retrying refreshes the handler and attaches.
++      await session.retry({
++        ...createVoiceInputTarget("env-1:thread-raw", () => "", commit, { start: 0, end: 0 }),
++        recordingHandler: async (uri) => {
++          attached.push(uri);
++        },
++      });
++      expect(attached).toEqual(["file:///restored-raw.pcm"]);
++      expect(deleted).toEqual(["file:///restored-raw.pcm"]);
++      expect(session.controller.currentState.phase).toBe("idle");
++    } finally {
++      session.dispose();
++    }
++  });
  });
 diff --git a/apps/mobile/src/features/voice-input/voiceInputSession.ts b/apps/mobile/src/features/voice-input/voiceInputSession.ts
-index ecaff19f..ab1e0327 100644
+index ecaff19f..6c77c0ba 100644
 --- a/apps/mobile/src/features/voice-input/voiceInputSession.ts
 +++ b/apps/mobile/src/features/voice-input/voiceInputSession.ts
-@@ -27,6 +27,8 @@ export type VoiceInputTarget = {
+@@ -3,11 +3,13 @@ import {
+   voiceInputBlocksSubmission,
+   type VoiceDraftSnapshot,
+   type VoiceInputControllerDependencies,
++  type VoiceInputErrorCode,
+   type VoiceRecordingHandler,
+   type VoiceInputPhase,
+   type VoiceInputState,
+ } from "@t3tools/client-runtime/voice-input";
+ 
++import type { PersistedVoiceRoute } from "./savedVoiceRecording";
+ import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
+ import { resolvePendingDictationSend } from "./voiceInputPresentation";
+ 
+@@ -21,12 +23,15 @@ export type VoiceInputTarget = {
+   readonly label?: string;
+   /** Brings the draft being dictated into back on screen. */
+   readonly open?: () => void;
++  readonly route?: PersistedVoiceRoute | null;
+   readonly readDraft: () => VoiceDraftSnapshot | null;
+   readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
+   /** Editable drafts can change text during dictation, but a reset still invalidates the recording. */
    readonly readResetGeneration?: (() => number) | undefined;
    readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
    readonly recordingHandler?: VoiceRecordingHandler | null;
@@ -2053,7 +3849,29 @@ index ecaff19f..ab1e0327 100644
  };
  
  export type VoiceInputSnapshot = {
-@@ -101,6 +103,7 @@ export class VoiceInputSession {
+@@ -58,6 +63,8 @@ export type VoiceInputSessionDependencies = Omit<
+   | "canStart"
+ > & {
+   readonly canStart: (rawAudio: boolean) => boolean;
++  /** Optional startup gate awaited before starting a fresh recording so persisted recovery settles first. */
++  readonly beforeStart?: () => Promise<void>;
+   /** Reads the live recorder, or null when it is not capturing. */
+   readonly sampleRecording: () => VoiceRecordingSample | null;
+   /** Levels change every metering tick, so they bypass React state. */
+@@ -95,12 +102,20 @@ export class VoiceInputSession {
+   readonly controller: VoiceInputController;
+   private readonly dependencies: VoiceInputSessionDependencies;
+   private target: VoiceInputTarget | null = null;
++  private restoredOwner: {
++    readonly ownerKey: string;
++    readonly label: string | null;
++    readonly rawAudio: boolean;
++    readonly route: PersistedVoiceRoute | null;
++    readonly open?: () => void;
++  } | null = null;
+   private nextTranscriptId = 0;
+   private transcript: {
+     id: number;
      text: string;
      rebase: NonNullable<Parameters<VoiceInputTarget["commitDraft"]>[2]>;
    } | null = null;
@@ -2061,7 +3879,7 @@ index ecaff19f..ab1e0327 100644
    private startRevision: string | number | null = null;
    private pendingSend: {
      readonly ownerKey: string;
-@@ -120,6 +123,7 @@ export class VoiceInputSession {
+@@ -120,6 +135,7 @@ export class VoiceInputSession {
    private readonly listeners = new Set<() => void>();
    private audioLevels = SILENT_LEVELS;
    private releaseKeepAwake: (() => void) | null = null;
@@ -2069,7 +3887,7 @@ index ecaff19f..ab1e0327 100644
    private meteringInterval: ReturnType<typeof setInterval> | null = null;
    private silenceTimer: ReturnType<typeof setTimeout> | undefined;
  
-@@ -146,6 +150,7 @@ export class VoiceInputSession {
+@@ -146,6 +162,7 @@ export class VoiceInputSession {
        onDraftCommitted: () => {
          if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
        },
@@ -2077,28 +3895,95 @@ index ecaff19f..ab1e0327 100644
      });
    }
  
-@@ -237,10 +242,34 @@ export class VoiceInputSession {
+@@ -188,15 +205,47 @@ export class VoiceInputSession {
    }
  
-   retry(): Promise<void> {
+   get ownerKey(): string | null {
+-    return this.target?.ownerKey ?? null;
++    return this.target?.ownerKey ?? this.restoredOwner?.ownerKey ?? null;
+   }
+ 
+   get label(): string | null {
+-    return this.target?.label ?? null;
++    return this.target?.label ?? this.restoredOwner?.label ?? null;
++  }
++
++  get route(): PersistedVoiceRoute | null {
++    return this.target?.route ?? this.restoredOwner?.route ?? null;
+   }
+ 
+   openDraft(): void {
+-    this.target?.open?.();
++    (this.target?.open ?? this.restoredOwner?.open)?.();
++  }
++
++  restoreSavedRecording(input: {
++    readonly ownerKey: string;
++    readonly uri: string;
++    readonly rawAudio: boolean;
++    readonly label: string | null;
++    readonly error: string;
++    readonly errorCode: VoiceInputErrorCode;
++    readonly route: PersistedVoiceRoute | null;
++    readonly open?: () => void;
++  }): boolean {
++    if (this.controller.currentState.phase !== "idle") return false;
++    this.target = null;
++    this.restoredOwner = {
++      ownerKey: input.ownerKey,
++      label: input.label,
++      rawAudio: input.rawAudio,
++      route: input.route,
++      ...(input.open ? { open: input.open } : {}),
++    };
++    this.controller.restoreRetryRecording({
++      uri: input.uri,
++      ownerKey: input.ownerKey,
++      isRawAudio: input.rawAudio,
++      failure: { message: input.error, code: input.errorCode },
++    });
++    return true;
+   }
+ 
+   readonly subscribe = (listener: () => void): (() => void) => {
+@@ -236,11 +285,49 @@ export class VoiceInputSession {
+     return true;
+   }
+ 
+-  retry(): Promise<void> {
 -    // A fresh recording needs the composer's current model and attachment limits.
 -    if (!this.target || this.target.recordingHandler || this.snapshot.state.phase !== "error")
++  retry(overrideTarget?: VoiceInputTarget): Promise<void> {
++    const sameOwnerOverride =
++      overrideTarget && overrideTarget.ownerKey === this.ownerKey ? overrideTarget : null;
++    const savedIsRawAudio = this.controller.retryRecordingIsRawAudio;
++    const refreshRawHandler =
++      savedIsRawAudio === true &&
++      !this.target?.recordingHandler &&
++      Boolean(sameOwnerOverride?.recordingHandler);
++    const activeTarget = refreshRawHandler ? sameOwnerOverride : (this.target ?? sameOwnerOverride);
++    if (!activeTarget) {
++      if (this.restoredOwner?.open && this.controller.currentState.hasRetryRecording) {
++        this.restoredOwner.open();
++      }
+       return Promise.resolve();
+-    return this.start(this.target);
++    }
++    const isRawAudio = savedIsRawAudio ?? Boolean(activeTarget.recordingHandler);
 +    // A fresh recording needs the composer's current model and attachment limits;
 +    // a saved recording can still be retried directly.
 +    if (
-+      !this.target ||
-+      (this.target.recordingHandler && !this.controller.currentState.hasRetryRecording) ||
++      (isRawAudio && !this.controller.currentState.hasRetryRecording) ||
 +      this.snapshot.state.phase !== "error"
 +    )
-       return Promise.resolve();
--    return this.start(this.target);
-+    const target = this.target;
++      return Promise.resolve();
++    const target = activeTarget;
 +    const current = target.readDraft();
 +    const retryTarget: VoiceInputTarget =
 +      this.controller.currentState.hasRetryRecording &&
-+      !target.recordingHandler &&
++      !isRawAudio &&
 +      current !== null &&
-+      current.text !== this.startText
++      (this.target === null || current.text !== this.startText)
 +        ? {
 +            ...target,
 +            readDraft: () => {
@@ -2111,24 +3996,36 @@ index ecaff19f..ab1e0327 100644
 +            },
 +          }
 +        : target;
-+    return this.startTarget(retryTarget, true);
++    return this.startTarget(retryTarget, this.target !== null && !refreshRawHandler);
    }
  
    /** Finish recording and send once the audio or transcript is in the owner's draft. */
-@@ -260,13 +289,38 @@ export class VoiceInputSession {
+@@ -259,14 +346,49 @@ export class VoiceInputSession {
+     return true;
    }
  
-   start(target: VoiceInputTarget): Promise<void> {
-+    return this.startTarget(target, target === this.target);
-+  }
-+
-+  private startTarget(target: VoiceInputTarget, reuseRetention: boolean): Promise<void> {
-     const rawAudio = Boolean(target.recordingHandler);
+-  start(target: VoiceInputTarget): Promise<void> {
+-    const rawAudio = Boolean(target.recordingHandler);
 -    if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
++  async start(target: VoiceInputTarget): Promise<void> {
 +    const retryingSaved =
 +      this.controller.currentState.phase === "error" &&
 +      this.controller.currentState.hasRetryRecording === true &&
 +      this.ownerKey === target.ownerKey;
++    if (!retryingSaved && this.dependencies.beforeStart) {
++      await this.dependencies.beforeStart();
++    }
++    return this.startTarget(target, target === this.target);
++  }
++
++  private startTarget(target: VoiceInputTarget, reuseRetention: boolean): Promise<void> {
++    const retryingSaved =
++      this.controller.currentState.phase === "error" &&
++      this.controller.currentState.hasRetryRecording === true &&
++      this.ownerKey === target.ownerKey;
++    const rawAudio =
++      (retryingSaved ? this.controller.retryRecordingIsRawAudio : null) ??
++      Boolean(target.recordingHandler);
 +    if (!retryingSaved && !this.dependencies.canStart(rawAudio)) return Promise.resolve();
      if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
 +    if (
@@ -2150,31 +4047,370 @@ index ecaff19f..ab1e0327 100644
      this.pendingSend = null;
      this.transcript = null;
      this.target = target;
++    this.restoredOwner = null;
      const draft = target.readDraft();
 +    this.startText = draft?.text ?? "";
      this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;
      this.publish({
        ...this.snapshot,
-@@ -280,6 +334,8 @@ export class VoiceInputSession {
+@@ -276,10 +398,13 @@ export class VoiceInputSession {
+     return this.controller.start();
+   }
+ 
+-  dispose(): void {
++  dispose(options?: { readonly preserveRetry?: boolean }): void {
      clearTimeout(this.silenceTimer);
      this.pendingSend = null;
-     this.controller.dispose();
+-    this.controller.dispose();
++    this.controller.dispose(options);
++    this.restoredOwner = null;
 +    this.releaseTargetRetention?.();
 +    this.releaseTargetRetention = null;
      this.stopRecordingActivity();
      this.listeners.clear();
    }
-@@ -308,6 +364,10 @@ export class VoiceInputSession {
+@@ -308,10 +433,17 @@ export class VoiceInputSession {
        : null;
      if (sendStep === "send" || sendStep === "clear") this.pendingSend = null;
      if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
 +    if (state.phase === "idle" || (state.phase === "error" && !state.hasRetryRecording)) {
++      this.restoredOwner = null;
 +      this.releaseTargetRetention?.();
 +      this.releaseTargetRetention = null;
 +    }
      this.publish({
        ...this.snapshot,
        state,
+-      rawAudio: Boolean(this.target?.recordingHandler),
++      rawAudio:
++        this.controller.retryRecordingIsRawAudio ??
++        Boolean(this.target?.recordingHandler ?? this.restoredOwner?.rawAudio),
+       ownerKey: this.ownerKey,
+       label: this.label,
+       elapsedSeconds,
+diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
+index 93757f10..5c73be67 100644
+--- a/apps/mobile/src/i18n/translations/de.json
++++ b/apps/mobile/src/i18n/translations/de.json
+@@ -13481,13 +13481,19 @@
+   "49c4cd88ca4d260a": "Keine Aktivität in diesem Zeitraum.",
+   "a3edb5a4f8bb2dce": "Fehler der Spracheingabe schließen",
+   "e530f384a0d19632": "Diktieren abbrechen",
++  "a080811179b9fbee": "Aufnahme gespeichert",
++  "de5dd95927ea9cdb": "Erneut senden",
++  "8da2cb2319c96a81": "Verwerfen",
+   "27462e1470f4846e": "Spracheingabe wird vorbereitet",
+   "af3f008d527296eb": "Spracheingabe stoppen",
+   "90a904efa41ed1d8": "Mikrofoneinstellungen öffnen",
+   "7b24d6356be51736": "Diktieren starten",
+   "6cd19936ba9f9f89": "Diktieren wiederholen",
++  "b60c8c0d44f893f0": "Das Mikrofon wurde getrennt.",
+   "136e886dfbe5951a": "Die Sprachaufnahme ist nicht bereit. Versuch es erneut.",
+   "8aa3e3ac3bbc5255": "Aktualisiere T3 Code, um in einer Umgebung zu transkribieren.",
++  "5f8686e67048d25e": "Verbindung unterbrochen. Versuche es nach dem Wiederverbinden erneut.",
++  "e0233708c6437ad1": "Verbindung unterbrochen. Deine Aufnahme ist gespeichert. Versuche es nach dem Wiederverbinden erneut.",
+   "60fbd9ca94b40a70": ["Begründung für ", ["title"]],
+   "5609160185fd6322": [
+     "gefragt",
+diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
+index 5119e109..d18a2c92 100644
+--- a/apps/mobile/src/i18n/translations/en.json
++++ b/apps/mobile/src/i18n/translations/en.json
+@@ -13218,13 +13218,19 @@
+   "49c4cd88ca4d260a": "No activity in this window.",
+   "a3edb5a4f8bb2dce": "Dismiss voice input error",
+   "e530f384a0d19632": "Cancel dictation",
++  "a080811179b9fbee": "Recording saved",
++  "de5dd95927ea9cdb": "Send again",
++  "8da2cb2319c96a81": "Discard",
+   "27462e1470f4846e": "Preparing voice input",
+   "af3f008d527296eb": "Stop voice input",
+   "90a904efa41ed1d8": "Open microphone settings",
+   "7b24d6356be51736": "Start dictation",
+   "6cd19936ba9f9f89": "Retry dictation",
++  "b60c8c0d44f893f0": "Microphone disconnected.",
+   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
+   "8aa3e3ac3bbc5255": "Update T3 Code to transcribe on an environment.",
++  "5f8686e67048d25e": "Connection lost. Try again once reconnected.",
++  "e0233708c6437ad1": "Connection lost. Your recording is saved. Retry once reconnected.",
+   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
+   "5609160185fd6322": [
+     "asked",
+diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
+index 51993179..08eca06b 100644
+--- a/apps/mobile/src/i18n/translations/es.json
++++ b/apps/mobile/src/i18n/translations/es.json
+@@ -13443,13 +13443,19 @@
+   "49c4cd88ca4d260a": "No hay actividad en esta ventana.",
+   "a3edb5a4f8bb2dce": "Descartar el error de entrada de voz",
+   "e530f384a0d19632": "Cancelar dictado",
++  "a080811179b9fbee": "Grabación guardada",
++  "de5dd95927ea9cdb": "Volver a enviar",
++  "8da2cb2319c96a81": "Descartar",
+   "27462e1470f4846e": "Preparando la entrada de voz",
+   "af3f008d527296eb": "Detener la entrada de voz",
+   "90a904efa41ed1d8": "Abrir ajustes del micrófono",
+   "7b24d6356be51736": "Iniciar dictado",
+   "6cd19936ba9f9f89": "Reintentar dictado",
++  "b60c8c0d44f893f0": "El micrófono se desconectó.",
+   "136e886dfbe5951a": "La grabadora de voz no está lista. Inténtalo de nuevo.",
+   "8aa3e3ac3bbc5255": "Actualiza T3 Code para transcribir en un entorno.",
++  "5f8686e67048d25e": "Se perdió la conexión. Vuelve a intentarlo cuando te reconectes.",
++  "e0233708c6437ad1": "Se perdió la conexión. Tu grabación está guardada. Vuelve a intentarlo cuando te reconectes.",
+   "60fbd9ca94b40a70": ["Motivo de ", ["title"]],
+   "5609160185fd6322": [
+     "preguntó",
+diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
+index 44b4bb05..9ea44a4f 100644
+--- a/apps/mobile/src/i18n/translations/fr.json
++++ b/apps/mobile/src/i18n/translations/fr.json
+@@ -13484,13 +13484,19 @@
+   "49c4cd88ca4d260a": "Aucune activité dans cette fenêtre.",
+   "a3edb5a4f8bb2dce": "Ignorer l’erreur de saisie vocale",
+   "e530f384a0d19632": "Annuler la dictée",
++  "a080811179b9fbee": "Enregistrement sauvegardé",
++  "de5dd95927ea9cdb": "Renvoyer",
++  "8da2cb2319c96a81": "Ignorer",
+   "27462e1470f4846e": "Préparation de la saisie vocale",
+   "af3f008d527296eb": "Arrêter la saisie vocale",
+   "90a904efa41ed1d8": "Ouvrir les paramètres du microphone",
+   "7b24d6356be51736": "Démarrer la dictée",
+   "6cd19936ba9f9f89": "Relancer la dictée",
++  "b60c8c0d44f893f0": "Le micro s’est déconnecté.",
+   "136e886dfbe5951a": "L’enregistreur vocal n’est pas prêt. Réessayez.",
+   "8aa3e3ac3bbc5255": "Mettez à jour T3 Code pour transcrire dans un environnement.",
++  "5f8686e67048d25e": "Connexion perdue. Réessayez après la reconnexion.",
++  "e0233708c6437ad1": "Connexion perdue. Votre enregistrement est sauvegardé. Réessayez après la reconnexion.",
+   "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
+   "5609160185fd6322": [
+     "question posée",
+diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
+index 3b879e80..e8083ca0 100644
+--- a/apps/mobile/src/i18n/translations/ja.json
++++ b/apps/mobile/src/i18n/translations/ja.json
+@@ -12745,13 +12745,19 @@
+   "49c4cd88ca4d260a": "この期間にアクティビティはありません。",
+   "a3edb5a4f8bb2dce": "音声入力のエラーを閉じる",
+   "e530f384a0d19632": "音声入力をキャンセル",
++  "a080811179b9fbee": "録音を保存しました",
++  "de5dd95927ea9cdb": "再送信",
++  "8da2cb2319c96a81": "破棄",
+   "27462e1470f4846e": "音声入力を準備しています",
+   "af3f008d527296eb": "音声入力を停止",
+   "90a904efa41ed1d8": "マイクの設定を開く",
+   "7b24d6356be51736": "音声入力を開始",
+   "6cd19936ba9f9f89": "音声入力を再試行",
++  "b60c8c0d44f893f0": "マイクが切断されました。",
+   "136e886dfbe5951a": "ボイスレコーダーの準備ができていません。もう一度お試しください。",
+   "8aa3e3ac3bbc5255": "環境で文字起こしするには T3 Code を更新してください。",
++  "5f8686e67048d25e": "接続が切れました。再接続後にもう一度お試しください。",
++  "e0233708c6437ad1": "接続が切れました。録音は保存されています。再接続後にもう一度お試しください。",
+   "60fbd9ca94b40a70": [["title"], " の理由"],
+   "5609160185fd6322": [
+     {
+diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
+index 9a375863..7ac7a9f6 100644
+--- a/apps/mobile/src/i18n/translations/ko.json
++++ b/apps/mobile/src/i18n/translations/ko.json
+@@ -12646,13 +12646,19 @@
+   "49c4cd88ca4d260a": "이 기간에 활동이 없습니다.",
+   "a3edb5a4f8bb2dce": "음성 입력 오류 닫기",
+   "e530f384a0d19632": "받아쓰기 취소",
++  "a080811179b9fbee": "녹음이 저장되었습니다",
++  "de5dd95927ea9cdb": "다시 보내기",
++  "8da2cb2319c96a81": "삭제",
+   "27462e1470f4846e": "음성 입력 준비 중",
+   "af3f008d527296eb": "음성 입력 중지",
+   "90a904efa41ed1d8": "마이크 설정 열기",
+   "7b24d6356be51736": "받아쓰기 시작",
+   "6cd19936ba9f9f89": "받아쓰기 다시 시도",
++  "b60c8c0d44f893f0": "마이크 연결이 끊어졌습니다.",
+   "136e886dfbe5951a": "음성 녹음기가 준비되지 않았습니다. 다시 시도하세요.",
+   "8aa3e3ac3bbc5255": "환경에서 받아쓰려면 T3 Code를 업데이트하세요.",
++  "5f8686e67048d25e": "연결이 끊어졌습니다. 다시 연결한 후 재시도하세요.",
++  "e0233708c6437ad1": "연결이 끊어졌습니다. 녹음이 저장되었습니다. 다시 연결한 후 재시도하세요.",
+   "60fbd9ca94b40a70": [["title"], "의 이유"],
+   "5609160185fd6322": [
+     {
+diff --git a/apps/mobile/src/i18n/translations/pl.json b/apps/mobile/src/i18n/translations/pl.json
+index eee75c31..6f0f1456 100644
+--- a/apps/mobile/src/i18n/translations/pl.json
++++ b/apps/mobile/src/i18n/translations/pl.json
+@@ -14501,13 +14501,19 @@
+   "49c4cd88ca4d260a": "Brak aktywności w tym oknie.",
+   "a3edb5a4f8bb2dce": "Odrzuć błąd wejścia głosowego",
+   "e530f384a0d19632": "Anuluj dyktowanie",
++  "a080811179b9fbee": "Zapisano nagranie",
++  "de5dd95927ea9cdb": "Wyślij ponownie",
++  "8da2cb2319c96a81": "Odrzuć",
+   "27462e1470f4846e": "Przygotowywanie wejścia głosowego",
+   "af3f008d527296eb": "Zatrzymaj wejście głosowe",
+   "90a904efa41ed1d8": "Otwórz ustawienia mikrofonu",
+   "7b24d6356be51736": "Rozpocznij dyktowanie",
+   "6cd19936ba9f9f89": "Ponów dyktowanie",
++  "b60c8c0d44f893f0": "Mikrofon został rozłączony.",
+   "136e886dfbe5951a": "Rejestrator głosu nie jest gotowy. Spróbuj ponownie.",
+   "8aa3e3ac3bbc5255": "Zaktualizuj T3 Code, aby transkrybować na środowisku.",
++  "5f8686e67048d25e": "Utracono połączenie. Spróbuj ponownie po nawiązaniu połączenia.",
++  "e0233708c6437ad1": "Utracono połączenie. Nagranie zapisano. Spróbuj ponownie po nawiązaniu połączenia.",
+   "60fbd9ca94b40a70": ["Powód dla ", ["title"]],
+   "5609160185fd6322": [
+     "zapytano",
+diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
+index 5517a7ef..79b2aa65 100644
+--- a/apps/mobile/src/i18n/translations/pt-BR.json
++++ b/apps/mobile/src/i18n/translations/pt-BR.json
+@@ -13435,13 +13435,19 @@
+   "49c4cd88ca4d260a": "Nenhuma atividade nesta janela.",
+   "a3edb5a4f8bb2dce": "Dispensar erro da entrada de voz",
+   "e530f384a0d19632": "Cancelar ditado",
++  "a080811179b9fbee": "Gravação salva",
++  "de5dd95927ea9cdb": "Enviar novamente",
++  "8da2cb2319c96a81": "Descartar",
+   "27462e1470f4846e": "Preparando a entrada de voz",
+   "af3f008d527296eb": "Parar a entrada de voz",
+   "90a904efa41ed1d8": "Abrir configurações do microfone",
+   "7b24d6356be51736": "Iniciar ditado",
+   "6cd19936ba9f9f89": "Tentar o ditado novamente",
++  "b60c8c0d44f893f0": "O microfone foi desconectado.",
+   "136e886dfbe5951a": "O gravador de voz não está pronto. Tente novamente.",
+   "8aa3e3ac3bbc5255": "Atualize o T3 Code para transcrever em um ambiente.",
++  "5f8686e67048d25e": "Conexão perdida. Tente de novo após se reconectar.",
++  "e0233708c6437ad1": "Conexão perdida. Sua gravação foi salva. Tente de novo após se reconectar.",
+   "60fbd9ca94b40a70": ["Motivo para ", ["title"]],
+   "5609160185fd6322": [
+     "perguntou",
+diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
+index 54388bc5..7538b104 100644
+--- a/apps/mobile/src/i18n/translations/ru.json
++++ b/apps/mobile/src/i18n/translations/ru.json
+@@ -14259,13 +14259,19 @@
+   "49c4cd88ca4d260a": "Нет активности в этом окне.",
+   "a3edb5a4f8bb2dce": "Закрыть ошибку голосового ввода",
+   "e530f384a0d19632": "Отменить диктовку",
++  "a080811179b9fbee": "Запись сохранена",
++  "de5dd95927ea9cdb": "Отправить снова",
++  "8da2cb2319c96a81": "Удалить",
+   "27462e1470f4846e": "Подготовка голосового ввода",
+   "af3f008d527296eb": "Остановить голосовой ввод",
+   "90a904efa41ed1d8": "Открыть настройки микрофона",
+   "7b24d6356be51736": "Начать диктовку",
+   "6cd19936ba9f9f89": "Повторить диктовку",
++  "b60c8c0d44f893f0": "Микрофон отключился.",
+   "136e886dfbe5951a": "Диктофон не готов. Попробуйте ещё раз.",
+   "8aa3e3ac3bbc5255": "Обновите T3 Code, чтобы расшифровывать в окружении.",
++  "5f8686e67048d25e": "Соединение потеряно. Повторите попытку после подключения.",
++  "e0233708c6437ad1": "Соединение потеряно. Запись сохранена. Повторите попытку после подключения.",
+   "60fbd9ca94b40a70": ["Причина: ", ["title"]],
+   "5609160185fd6322": [
+     "спросил",
+diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
+index 30379057..c021c416 100644
+--- a/apps/mobile/src/i18n/translations/sv.json
++++ b/apps/mobile/src/i18n/translations/sv.json
+@@ -13316,13 +13316,19 @@
+   "49c4cd88ca4d260a": "Ingen aktivitet i det här fönstret.",
+   "a3edb5a4f8bb2dce": "Stäng felet för röstinmatning",
+   "e530f384a0d19632": "Avbryt diktering",
++  "a080811179b9fbee": "Inspelningen sparades",
++  "de5dd95927ea9cdb": "Skicka igen",
++  "8da2cb2319c96a81": "Kasta",
+   "27462e1470f4846e": "Förbereder röstinmatning",
+   "af3f008d527296eb": "Stoppa röstinmatning",
+   "90a904efa41ed1d8": "Öppna mikrofoninställningar",
+   "7b24d6356be51736": "Starta diktering",
+   "6cd19936ba9f9f89": "Försök diktera igen",
++  "b60c8c0d44f893f0": "Mikrofonen kopplades från.",
+   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
+   "8aa3e3ac3bbc5255": "Uppdatera T3 Code för att transkribera i en miljö.",
++  "5f8686e67048d25e": "Anslutningen bröts. Försök igen när du är ansluten.",
++  "e0233708c6437ad1": "Anslutningen bröts. Inspelningen har sparats. Försök igen när du är ansluten.",
+   "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
+   "5609160185fd6322": [
+     "frågade",
+diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
+index 8747bfd1..6374bc61 100644
+--- a/apps/mobile/src/i18n/translations/zh.json
++++ b/apps/mobile/src/i18n/translations/zh.json
+@@ -12334,13 +12334,19 @@
+   "49c4cd88ca4d260a": "此时间范围内没有活动。",
+   "a3edb5a4f8bb2dce": "关闭语音输入错误提示",
+   "e530f384a0d19632": "取消听写",
++  "a080811179b9fbee": "录音已保存",
++  "de5dd95927ea9cdb": "重新发送",
++  "8da2cb2319c96a81": "丢弃",
+   "27462e1470f4846e": "正在准备语音输入",
+   "af3f008d527296eb": "停止语音输入",
+   "90a904efa41ed1d8": "打开麦克风设置",
+   "7b24d6356be51736": "开始听写",
+   "6cd19936ba9f9f89": "重试听写",
++  "b60c8c0d44f893f0": "麦克风已断开连接。",
+   "136e886dfbe5951a": "录音器尚未就绪。请重试。",
+   "8aa3e3ac3bbc5255": "更新 T3 Code 以在环境上转写。",
++  "5f8686e67048d25e": "连接已断开。请在重新连接后重试。",
++  "e0233708c6437ad1": "连接已断开。录音已保存。请在重新连接后重试。",
+   "60fbd9ca94b40a70": [["title"], " 的理由"],
+   "5609160185fd6322": [
+     {
+diff --git a/apps/mobile/src/native/voiceRecorder.android.ts b/apps/mobile/src/native/voiceRecorder.android.ts
+index 4ac0497d..d9587597 100644
+--- a/apps/mobile/src/native/voiceRecorder.android.ts
++++ b/apps/mobile/src/native/voiceRecorder.android.ts
+@@ -1,8 +1,14 @@
+ import { AudioModule } from "expo-audio";
+-import { createLiveVoiceRecorder } from "./voiceTranscription.android";
++import { createFileVoiceRecorder, createLiveVoiceRecorder } from "./voiceTranscription.android";
+ 
+ export function createVoiceRecorder(
+   options: ConstructorParameters<typeof AudioModule.AudioRecorder>[0],
+ ) {
+   return createLiveVoiceRecorder() ?? new AudioModule.AudioRecorder(options);
+ }
++
++export function createBatchVoiceRecorder(
++  options: ConstructorParameters<typeof AudioModule.AudioRecorder>[0],
++) {
++  return createFileVoiceRecorder() ?? new AudioModule.AudioRecorder(options);
++}
+diff --git a/apps/mobile/src/native/voiceRecorder.ts b/apps/mobile/src/native/voiceRecorder.ts
+index c9f274b3..5f8eb70a 100644
+--- a/apps/mobile/src/native/voiceRecorder.ts
++++ b/apps/mobile/src/native/voiceRecorder.ts
+@@ -5,3 +5,9 @@ export function createVoiceRecorder(
+ ) {
+   return new AudioModule.AudioRecorder(options);
+ }
++
++export function createBatchVoiceRecorder(
++  options: ConstructorParameters<typeof AudioModule.AudioRecorder>[0],
++) {
++  return new AudioModule.AudioRecorder(options);
++}
+diff --git a/apps/mobile/src/native/voiceTranscription.android.ts b/apps/mobile/src/native/voiceTranscription.android.ts
+index 5d05b2bd..5577f3d1 100644
+--- a/apps/mobile/src/native/voiceTranscription.android.ts
++++ b/apps/mobile/src/native/voiceTranscription.android.ts
+@@ -19,6 +19,7 @@ type GoogleTranscriptionModule = {
+   transcribe(id: number, uri: string, locale: string, mode: number): Promise<string>;
+   cancel(id: number): Promise<void>;
+   readonly LiveVoiceRecorder?: new () => NativeVoiceRecorder<RecordingStatus, RecorderState>;
++  readonly FileVoiceRecorder?: new () => NativeVoiceRecorder<RecordingStatus, RecorderState>;
+   startLive?(id: number, uri: string, locale: string, mode: number): Promise<string>;
+ };
+ 
+@@ -48,6 +49,12 @@ export function createLiveVoiceRecorder() {
+     : null;
+ }
+ 
++export function createFileVoiceRecorder() {
++  return Number(Platform.Version) >= 31 && native?.FileVoiceRecorder
++    ? new native.FileVoiceRecorder()
++    : null;
++}
++
+ export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | null> {
+   if (!native || !(await native.checkAvailability())) return null;
+   const module = native;
 diff --git a/apps/mobile/src/state/composer-draft-reset-signal.ts b/apps/mobile/src/state/composer-draft-reset-signal.ts
 new file mode 100644
 index 00000000..fa1c5254
@@ -2205,7 +4441,7 @@ index 00000000..fa1c5254
 +  });
 +}
 diff --git a/apps/mobile/src/state/use-composer-drafts.ts b/apps/mobile/src/state/use-composer-drafts.ts
-index 45771159..ee83d7d9 100644
+index 3dedea11..1d52265d 100644
 --- a/apps/mobile/src/state/use-composer-drafts.ts
 +++ b/apps/mobile/src/state/use-composer-drafts.ts
 @@ -59,6 +59,7 @@ import {
@@ -2224,7 +4460,7 @@ index 45771159..ee83d7d9 100644
  }
  
  /**
-@@ -2248,10 +2250,14 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
+@@ -2276,10 +2278,14 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
      .flatMap(([, draft]) => draft.attachments);
    // Keys with no stored draft yet (an empty thread composer) can still have a pick running.
    const environmentPrefix = `${environmentId}:`;
@@ -2334,10 +4570,10 @@ index 942559d7..2656adbb 100644
  
    const onChangeUserInputCustomAnswer = (
 diff --git a/packages/client-runtime/src/voice-input/controller.test.ts b/packages/client-runtime/src/voice-input/controller.test.ts
-index cd7d8fc4..68a95d04 100644
+index cd7d8fc4..3ec46471 100644
 --- a/packages/client-runtime/src/voice-input/controller.test.ts
 +++ b/packages/client-runtime/src/voice-input/controller.test.ts
-@@ -564,4 +564,485 @@ describe("VoiceInputController", () => {
+@@ -564,4 +564,646 @@ describe("VoiceInputController", () => {
      expect(harness.controller.currentState.error).toBe("Audio route changed");
      expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///reset-empty.m4a"]);
    });
@@ -2822,9 +5058,170 @@ index cd7d8fc4..68a95d04 100644
 +    expect(harness.controller.currentState.hasRetryRecording).toBeUndefined();
 +    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
 +  });
++
++  it("restores a persisted dictation recording, keeps it while offline, and retries once online", async () => {
++    let online = false;
++    const transcribe = vi.fn<PreparedVoiceTranscription["transcribe"]>(async () => "from disk");
++    const harness = createHarness({
++      retryFailedRecording: true,
++      getTranscriber: () =>
++        online
++          ? {
++              prepare: async () => ({
++                locale: "en-US",
++                preflightOnly: true,
++                start: async () => null,
++                transcribe,
++              }),
++            }
++          : null,
++    });
++
++    harness.controller.restoreRetryRecording({
++      uri: "file:///persisted.pcm",
++      ownerKey: "environment:thread",
++      isRawAudio: false,
++      failure: {
++        message: "Voice input stopped when the app moved to the background.",
++        code: "interrupted",
++      },
++    });
++    expect(harness.controller.currentState).toMatchObject({
++      phase: "error",
++      errorCode: "interrupted",
++      hasRetryRecording: true,
++    });
++    expect(harness.controller.activeRecordingUri).toBe("file:///persisted.pcm");
++
++    // Retrying while offline preserves the persisted recording without deleting it.
++    await harness.controller.start();
++    expect(harness.controller.currentState).toMatchObject({
++      phase: "error",
++      hasRetryRecording: true,
++    });
++    expect(harness.deleted).toEqual([]);
++
++    // Once reconnected, retrying prepares a fresh transcriber, commits once, and deletes the file.
++    online = true;
++    await harness.controller.start();
++    expect(harness.recorder.record).not.toHaveBeenCalled();
++    expect(transcribe).toHaveBeenCalledWith("file:///persisted.pcm", expect.anything());
++    expect(harness.commits).toEqual([
++      { text: "hello from disk", selection: { start: 15, end: 15 } },
++    ]);
++    expect(harness.deleted).toEqual(["file:///persisted.pcm"]);
++    expect(harness.controller.currentState.phase).toBe("idle");
++  });
++
++  it("restores a persisted raw-audio recording, keeps it until handler is ready, and attaches once", async () => {
++    let handlerReady = false;
++    const attached: Array<string> = [];
++    const harness = createHarness({
++      retryFailedRecording: true,
++      getRecordingHandler: () =>
++        handlerReady
++          ? async (uri) => {
++              attached.push(uri);
++            }
++          : null,
++    });
++
++    harness.controller.restoreRetryRecording({
++      uri: "file:///persisted-raw.pcm",
++      ownerKey: "environment:thread",
++      isRawAudio: true,
++      failure: {
++        message: "Voice input stopped when the app moved to the background.",
++        code: "interrupted",
++      },
++    });
++
++    await harness.controller.start();
++    expect(harness.controller.currentState.hasRetryRecording).toBe(true);
++    expect(harness.deleted).toEqual([]);
++
++    handlerReady = true;
++    await harness.controller.start();
++    expect(attached).toEqual(["file:///persisted-raw.pcm"]);
++    expect(harness.deleted).toEqual(["file:///persisted-raw.pcm"]);
++    expect(harness.controller.currentState.phase).toBe("idle");
++  });
++
++  it("preserves cleanly when native background finalization arrives before AppState background and releaseRecording throws", async () => {
++    const transcribe = vi.fn<PreparedVoiceTranscription["transcribe"]>(async () => "native saved");
++    const harness = createHarness({
++      retryFailedRecording: true,
++      releaseRecording: async () => {
++        throw new Error("audio session already released");
++      },
++      getTranscriber: () => ({
++        prepare: async () => ({
++          locale: "en-US",
++          preflightOnly: true,
++          start: async () => null,
++          transcribe,
++        }),
++      }),
++    });
++
++    await harness.controller.start();
++    // Native OnActivityEntersBackground finalizes first and emits recordingStatusUpdate.
++    await harness.controller.handleRecorderStatus({
++      isFinished: true,
++      hasError: true,
++      error: "Voice input stopped when the app moved to the background.",
++      url: "file:///voice.m4a",
++    });
++    // Subsequent JS AppState("background") event is an idempotent no-op.
++    await harness.controller.appMovedToBackground();
++
++    expect(harness.recorder.stop).not.toHaveBeenCalled();
++    expect(harness.controller.currentState).toMatchObject({
++      phase: "error",
++      errorCode: "interrupted",
++      hasRetryRecording: true,
++    });
++    expect(harness.deleted).toEqual([]);
++
++    await harness.controller.start();
++    expect(harness.commits).toEqual([
++      { text: "hello native saved", selection: { start: 18, end: 18 } },
++    ]);
++    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
++  });
++
++  it("keeps the PCM file on disk if dispose({ preserveRetry: true }) runs while background preservation is in flight", async () => {
++    const stopGate = deferred<void>();
++    const harness = createHarness({
++      retryFailedRecording: true,
++      recorder: {
++        uri: "file:///in-flight-bg.pcm",
++        prepareToRecordAsync: async () => undefined,
++        record: () => undefined,
++        stop: () => stopGate.promise,
++      },
++      getTranscriber: () => ({
++        prepare: async () => ({
++          locale: "en-US",
++          preflightOnly: true,
++          start: async () => null,
++          transcribe: async () => "never",
++        }),
++      }),
++    });
++
++    await harness.controller.start();
++    const bg = harness.controller.appMovedToBackground();
++    harness.controller.dispose({ preserveRetry: true });
++    stopGate.resolve();
++    await bg;
++
++    expect(harness.deleted).toEqual([]);
++    expect(harness.controller.currentState.phase).toBe("idle");
++  });
  });
 diff --git a/packages/client-runtime/src/voice-input/controller.ts b/packages/client-runtime/src/voice-input/controller.ts
-index a8703ff1..8b1c9e12 100644
+index a8703ff1..692d739b 100644
 --- a/packages/client-runtime/src/voice-input/controller.ts
 +++ b/packages/client-runtime/src/voice-input/controller.ts
 @@ -67,6 +67,7 @@ export type VoiceInputState = {
@@ -2880,10 +5277,14 @@ index a8703ff1..8b1c9e12 100644
    private liveTranscription: Promise<{ text: string | null } | { error: unknown }> | null = null;
    private transcriptionAbortController: AbortController | null = null;
    private postProcessingAbortController: AbortController | null = null;
-@@ -392,16 +408,31 @@ export class VoiceInputController {
+@@ -391,23 +407,69 @@ export class VoiceInputController {
+   private recordingUri: string | null = null;
    private readonly ownedRecordingUris = new Set<string>();
    private recordingConfigured = false;
++  private recorderUsed = false;
++  private recorderActive = false;
    private finishing = false;
++  private preserveFilesOnDispose = false;
 +  private preserving: Promise<void> | null = null;
    private retryRecording: {
      uri: string;
@@ -2891,12 +5292,39 @@ index a8703ff1..8b1c9e12 100644
 -    transcription: PreparedVoiceTranscription;
 +    transcription: PreparedVoiceTranscription | null;
 +    recordingHandler: VoiceRecordingHandler | null;
++    isRawAudio: boolean;
    } | null = null;
  
    constructor(dependencies: VoiceInputControllerDependencies) {
      this.dependencies = dependencies;
    }
  
++  get activeRecordingUri(): string | null {
++    return this.retryRecording?.uri ?? this.recordingUri;
++  }
++
++  get retryRecordingIsRawAudio(): boolean | null {
++    return this.retryRecording ? this.retryRecording.isRawAudio : null;
++  }
++
++  restoreRetryRecording(input: {
++    readonly uri: string;
++    readonly ownerKey: string;
++    readonly isRawAudio: boolean;
++    readonly failure: VoiceInputFailure;
++  }): void {
++    if (this.state.phase !== "idle") return;
++    this.rememberRecordingUri(input.uri);
++    this.retryRecording = {
++      uri: input.uri,
++      ownerKey: input.ownerKey,
++      transcription: null,
++      recordingHandler: null,
++      isRawAudio: input.isRawAudio,
++    };
++    this.setFailure(input.failure, "retry");
++  }
++
 +  private get retryFailedRecording(): boolean {
 +    return typeof this.dependencies.retryFailedRecording === "function"
 +      ? this.dependencies.retryFailedRecording()
@@ -2913,30 +5341,88 @@ index a8703ff1..8b1c9e12 100644
    get currentState(): VoiceInputState {
      return this.state;
    }
-@@ -439,10 +470,12 @@ export class VoiceInputController {
+ 
+   async start(): Promise<void> {
+     if (this.state.phase !== "idle" && this.state.phase !== "error") return;
++    this.preserveFilesOnDispose = false;
+     const initiatingDraft = this.dependencies.readDraft();
+     if (!initiatingDraft) {
+       this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
+@@ -439,19 +501,57 @@ export class VoiceInputController {
        const abortController = new AbortController();
        this.transcriptionAbortController = abortController;
  
 -      this.recordingHandler = this.dependencies.getRecordingHandler?.() ?? null;
+-      if (
+-        this.retryRecording &&
+-        (this.recordingHandler || this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
+-      ) {
 +      const currentRecordingHandler = this.dependencies.getRecordingHandler?.() ?? null;
 +      this.recordingHandler = currentRecordingHandler;
-       if (
-         this.retryRecording &&
--        (this.recordingHandler || this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
-+        (this.retryRecording.ownerKey !== initiatingDraft.ownerKey ||
-+          Boolean(this.retryRecording.recordingHandler) !== Boolean(currentRecordingHandler))
-       ) {
++      if (this.retryRecording && this.retryRecording.ownerKey !== initiatingDraft.ownerKey) {
          this.retryRecording = null;
          this.deleteOwnedRecordings();
-@@ -451,6 +484,7 @@ export class VoiceInputController {
-         this.recordingUri = this.retryRecording.uri;
+       }
+       if (this.retryRecording) {
+-        this.recordingUri = this.retryRecording.uri;
++        const saved = this.retryRecording;
++        this.recordingUri = saved.uri;
          this.capturedDraft = initiatingDraft;
-         this.transcription = this.retryRecording.transcription;
-+        this.recordingHandler = currentRecordingHandler ?? this.retryRecording.recordingHandler;
+-        this.transcription = this.retryRecording.transcription;
++        this.recordingHandler = saved.isRawAudio
++          ? (currentRecordingHandler ?? saved.recordingHandler)
++          : null;
++        this.transcription = saved.isRawAudio ? null : saved.transcription;
          this.retryRecording = null;
++        if (saved.isRawAudio && !this.recordingHandler) {
++          this.retryRecording = saved;
++          this.setError(
++            msg("Connection lost. Your recording is saved. Retry once reconnected."),
++            "retry",
++            "transcription-failed",
++          );
++          return;
++        }
++        if (!saved.isRawAudio && !this.transcription) {
++          const retryTranscriber = this.dependencies.getTranscriber();
++          if (!retryTranscriber) {
++            this.retryRecording = saved;
++            this.setError(
++              msg("Connection lost. Your recording is saved. Retry once reconnected."),
++              "retry",
++              "transcription-failed",
++            );
++            return;
++          }
++          try {
++            this.transcription = await runTranscriptionOperation(() =>
++              retryTranscriber.prepare({ signal: abortController.signal }),
++            );
++          } catch (error) {
++            if (this.isCurrent(operationToken)) {
++              const code = errorCode(error);
++              if (code !== "unavailable" && code !== "unsupported-locale" && code !== "cancelled") {
++                this.retryRecording = saved;
++              }
++              this.setFailure(preparationFailure(error), "retry");
++            }
++            return;
++          }
++          if (!this.isCurrent(operationToken)) return;
++        }
          await this.finishRecording(true, this.recordingUri);
          return;
-@@ -502,17 +536,42 @@ export class VoiceInputController {
+       }
+@@ -487,6 +587,8 @@ export class VoiceInputController {
+       await this.dependencies.configureRecording();
+       this.recordingConfigured = true;
+       if (!this.isCurrent(operationToken)) return;
++      this.recorderUsed = true;
++      this.recorderActive = true;
+       await this.dependencies.recorder.prepareToRecordAsync(abortController.signal);
+       if (!this.isCurrent(operationToken)) return;
+       if (this.dependencies.canStart?.() === false) return this.cancel();
+@@ -502,17 +604,42 @@ export class VoiceInputController {
        if (this.transcription?.start && this.recordingUri) {
          const start = this.transcription.start;
          const uri = this.recordingUri;
@@ -2990,7 +5476,15 @@ index a8703ff1..8b1c9e12 100644
        }
        this.dependencies.recorder.record();
        this.setState({ phase: "recording", error: null, errorAction: null });
-@@ -553,14 +612,22 @@ export class VoiceInputController {
+@@ -544,6 +671,7 @@ export class VoiceInputController {
+   }
+ 
+   cancel(): void {
++    this.preserveFilesOnDispose = false;
+     switch (this.state.phase) {
+       case "idle":
+         return;
+@@ -553,14 +681,22 @@ export class VoiceInputController {
          this.setState(IDLE_STATE);
          return;
        case "preparing":
@@ -3013,7 +5507,7 @@ index a8703ff1..8b1c9e12 100644
          this.invalidateOperation();
          this.setState(IDLE_STATE);
          return;
-@@ -585,32 +652,60 @@ export class VoiceInputController {
+@@ -585,32 +721,60 @@ export class VoiceInputController {
        this.setFailure(failure, "retry");
        return;
      }
@@ -3086,7 +5580,32 @@ index a8703ff1..8b1c9e12 100644
        }
        return this.finishRecording(true, status.url);
      }
-@@ -629,9 +724,16 @@ export class VoiceInputController {
+@@ -621,17 +785,40 @@ export class VoiceInputController {
+     this.cancel();
+   }
+ 
+-  dispose(): void {
++  dispose(options?: { readonly preserveRetry?: boolean }): void {
++    const keepFiles =
++      options?.preserveRetry === true &&
++      (Boolean(this.retryRecording) ||
++        this.preserving !== null ||
++        this.canPreserveCurrentRecording() ||
++        ((this.state.phase === "transcribing" || this.state.phase === "post-processing") &&
++          this.retryFailedRecording));
++    if (keepFiles) {
++      this.preserveFilesOnDispose = true;
++    }
+     switch (this.state.phase) {
+       case "idle":
+         return;
+       case "error":
++        if (keepFiles) {
++          this.retryRecording = null;
++          this.ownedRecordingUris.clear();
++          this.setState(IDLE_STATE);
++          return;
++        }
          this.cancel();
          return;
        case "recording":
@@ -3103,7 +5622,7 @@ index a8703ff1..8b1c9e12 100644
          this.invalidateOperation();
          this.setState(IDLE_STATE);
      }
-@@ -647,15 +749,29 @@ export class VoiceInputController {
+@@ -647,15 +834,32 @@ export class VoiceInputController {
      const operationToken = this.operationToken;
      this.setState({ phase: "transcribing", error: null, errorAction: null });
  
@@ -3114,9 +5633,12 @@ index a8703ff1..8b1c9e12 100644
 +      let stoppedUri: string | null = null;
 +      if (!alreadyStopped) {
 +        const stopOutcome = readStopResult(await this.dependencies.recorder.stop());
++        this.recorderActive = false;
 +        stopFailed = !stopOutcome.ok;
 +        stopSucceeded = stopOutcome.ok;
 +        stoppedUri = stopOutcome.ok ? stopOutcome.uri : null;
++      } else {
++        this.recorderActive = false;
 +      }
        await this.releaseAudioSession();
 -      this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
@@ -3136,7 +5658,7 @@ index a8703ff1..8b1c9e12 100644
          if (this.dependencies.readDraft()?.ownerKey !== this.capturedDraft?.ownerKey) {
            this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
            return;
-@@ -670,7 +786,7 @@ export class VoiceInputController {
+@@ -670,7 +874,7 @@ export class VoiceInputController {
        }
        if (
          !transcription ||
@@ -3145,7 +5667,7 @@ index a8703ff1..8b1c9e12 100644
          !this.transcriptionAbortController ||
          !this.capturedDraft
        ) {
-@@ -682,6 +798,8 @@ export class VoiceInputController {
+@@ -682,6 +886,8 @@ export class VoiceInputController {
        const capturedDraft = this.capturedDraft;
        let transcript: string;
        try {
@@ -3154,7 +5676,7 @@ index a8703ff1..8b1c9e12 100644
          const live = this.liveTranscription ? await this.liveTranscription : null;
          if (live && "error" in live) throw live.error;
          transcript =
-@@ -693,17 +811,23 @@ export class VoiceInputController {
+@@ -693,17 +899,24 @@ export class VoiceInputController {
            ));
        } catch (error) {
          if (this.isCurrent(operationToken)) {
@@ -3177,10 +5699,11 @@ index a8703ff1..8b1c9e12 100644
                ownerKey: capturedDraft.ownerKey,
                transcription,
 +              recordingHandler: null,
++              isRawAudio: false,
              };
            }
            this.setFailure(transcriptionFailure(error), "retry");
-@@ -778,9 +902,31 @@ export class VoiceInputController {
+@@ -778,9 +991,32 @@ export class VoiceInputController {
        this.setState(IDLE_STATE);
      } catch (error) {
        if (this.isCurrent(operationToken)) {
@@ -3206,6 +5729,7 @@ index a8703ff1..8b1c9e12 100644
 +              ownerKey: this.capturedDraft.ownerKey,
 +              transcription: null,
 +              recordingHandler: this.recordingHandler,
++              isRawAudio: true,
 +            };
 +          }
 +          if (isVoiceTranscriptionError(error)) {
@@ -3215,7 +5739,7 @@ index a8703ff1..8b1c9e12 100644
          }
          this.setError(msg("Could not finish voice recording."), "retry", "finish-failed");
        }
-@@ -790,6 +936,65 @@ export class VoiceInputController {
+@@ -790,6 +1026,70 @@ export class VoiceInputController {
      }
    }
  
@@ -3249,7 +5773,11 @@ index a8703ff1..8b1c9e12 100644
 +            }
 +          } catch {
 +            stopped = false;
++          } finally {
++            this.recorderActive = false;
 +          }
++        } else {
++          this.recorderActive = false;
 +        }
 +        await this.releaseAudioSession();
 +        const candidateUri =
@@ -3265,6 +5793,7 @@ index a8703ff1..8b1c9e12 100644
 +            ownerKey: capturedDraft.ownerKey,
 +            transcription,
 +            recordingHandler,
++            isRawAudio: Boolean(recordingHandler),
 +          };
 +        }
 +        this.setFailure(failure, "retry");
@@ -3281,16 +5810,43 @@ index a8703ff1..8b1c9e12 100644
    private async discardRecording(failure: VoiceInputFailure | null): Promise<void> {
      this.invalidateOperation();
      if (failure?.message) this.setFailure(failure, "retry");
-@@ -810,6 +1015,8 @@ export class VoiceInputController {
+@@ -802,14 +1102,20 @@ export class VoiceInputController {
+     this.transcriptionAbortController?.abort();
+     this.postProcessingAbortController?.abort();
+     this.rememberRecordingUri(this.recordingUri);
+-    try {
+-      this.rememberRecordingUri(this.dependencies.recorder.uri);
+-    } catch {}
+-    if (this.recordingConfigured) {
++    if (this.recorderUsed) {
++      try {
++        this.rememberRecordingUri(this.dependencies.recorder.uri);
++      } catch {}
++      this.recorderUsed = false;
++    }
++    if (this.recorderActive) {
+       try {
          await this.dependencies.recorder.stop();
        } catch {}
++      this.recorderActive = false;
      }
 +    await this.preflight;
 +    this.preflight = null;
      await this.liveTranscription;
      this.liveTranscription = null;
      this.recordingUri = null;
-@@ -871,6 +1078,7 @@ export class VoiceInputController {
+@@ -826,6 +1132,10 @@ export class VoiceInputController {
+   }
+ 
+   private deleteOwnedRecordings(): void {
++    if (this.preserveFilesOnDispose) {
++      this.ownedRecordingUris.clear();
++      return;
++    }
+     for (const uri of this.ownedRecordingUris) {
+       if (uri === this.retryRecording?.uri) continue;
+       try {
+@@ -871,6 +1181,7 @@ export class VoiceInputController {
      this.setState({
        phase: "error",
        error: failure.message,
@@ -3311,201 +5867,3 @@ index 9516d526..d3c24fd1 100644
    readonly transcribe: (uri: string, options: VoiceTranscriptionOptions) => Promise<string>;
    /** Present when audio streams during capture; `finish` then replaces `transcribe`. */
    readonly streaming?: VoiceStreamingSession | undefined;
-diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
-index 99e3a984ac..154e8bc99b 100644
---- a/apps/mobile/src/i18n/translations/de.json
-+++ b/apps/mobile/src/i18n/translations/de.json
-@@ -13479,2 +13479,5 @@
-   "e530f384a0d19632": "Diktieren abbrechen",
-+  "a080811179b9fbee": "Aufnahme gespeichert",
-+  "de5dd95927ea9cdb": "Erneut senden",
-+  "8da2cb2319c96a81": "Verwerfen",
-   "27462e1470f4846e": "Spracheingabe wird vorbereitet",
-@@ -13484,4 +13487,7 @@
-   "6cd19936ba9f9f89": "Diktieren wiederholen",
-+  "b60c8c0d44f893f0": "Das Mikrofon wurde getrennt.",
-   "136e886dfbe5951a": "Die Sprachaufnahme ist nicht bereit. Versuch es erneut.",
-   "8aa3e3ac3bbc5255": "Aktualisiere T3 Code, um in einer Umgebung zu transkribieren.",
-+  "5f8686e67048d25e": "Verbindung unterbrochen. Versuche es nach dem Wiederverbinden erneut.",
-+  "e0233708c6437ad1": "Verbindung unterbrochen. Deine Aufnahme ist gespeichert. Versuche es nach dem Wiederverbinden erneut.",
-   "60fbd9ca94b40a70": ["Begründung für ", ["title"]],
-diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
-index 17da078ad4..33ce701974 100644
---- a/apps/mobile/src/i18n/translations/en.json
-+++ b/apps/mobile/src/i18n/translations/en.json
-@@ -13216,2 +13216,5 @@
-   "e530f384a0d19632": "Cancel dictation",
-+  "a080811179b9fbee": "Recording saved",
-+  "de5dd95927ea9cdb": "Send again",
-+  "8da2cb2319c96a81": "Discard",
-   "27462e1470f4846e": "Preparing voice input",
-@@ -13221,4 +13224,7 @@
-   "6cd19936ba9f9f89": "Retry dictation",
-+  "b60c8c0d44f893f0": "Microphone disconnected.",
-   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
-   "8aa3e3ac3bbc5255": "Update T3 Code to transcribe on an environment.",
-+  "5f8686e67048d25e": "Connection lost. Try again once reconnected.",
-+  "e0233708c6437ad1": "Connection lost. Your recording is saved. Retry once reconnected.",
-   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
-diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
-index b1cf08d115..ecf2903e41 100644
---- a/apps/mobile/src/i18n/translations/es.json
-+++ b/apps/mobile/src/i18n/translations/es.json
-@@ -13441,2 +13441,5 @@
-   "e530f384a0d19632": "Cancelar dictado",
-+  "a080811179b9fbee": "Grabación guardada",
-+  "de5dd95927ea9cdb": "Volver a enviar",
-+  "8da2cb2319c96a81": "Descartar",
-   "27462e1470f4846e": "Preparando la entrada de voz",
-@@ -13446,4 +13449,7 @@
-   "6cd19936ba9f9f89": "Reintentar dictado",
-+  "b60c8c0d44f893f0": "El micrófono se desconectó.",
-   "136e886dfbe5951a": "La grabadora de voz no está lista. Inténtalo de nuevo.",
-   "8aa3e3ac3bbc5255": "Actualiza T3 Code para transcribir en un entorno.",
-+  "5f8686e67048d25e": "Se perdió la conexión. Vuelve a intentarlo cuando te reconectes.",
-+  "e0233708c6437ad1": "Se perdió la conexión. Tu grabación está guardada. Vuelve a intentarlo cuando te reconectes.",
-   "60fbd9ca94b40a70": ["Motivo de ", ["title"]],
-diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
-index dec1134da6..41c70f1cb3 100644
---- a/apps/mobile/src/i18n/translations/fr.json
-+++ b/apps/mobile/src/i18n/translations/fr.json
-@@ -13482,2 +13482,5 @@
-   "e530f384a0d19632": "Annuler la dictée",
-+  "a080811179b9fbee": "Enregistrement sauvegardé",
-+  "de5dd95927ea9cdb": "Renvoyer",
-+  "8da2cb2319c96a81": "Ignorer",
-   "27462e1470f4846e": "Préparation de la saisie vocale",
-@@ -13487,4 +13490,7 @@
-   "6cd19936ba9f9f89": "Relancer la dictée",
-+  "b60c8c0d44f893f0": "Le micro s’est déconnecté.",
-   "136e886dfbe5951a": "L’enregistreur vocal n’est pas prêt. Réessayez.",
-   "8aa3e3ac3bbc5255": "Mettez à jour T3 Code pour transcrire dans un environnement.",
-+  "5f8686e67048d25e": "Connexion perdue. Réessayez après la reconnexion.",
-+  "e0233708c6437ad1": "Connexion perdue. Votre enregistrement est sauvegardé. Réessayez après la reconnexion.",
-   "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
-diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
-index 42a63f7963..707f125dbc 100644
---- a/apps/mobile/src/i18n/translations/ja.json
-+++ b/apps/mobile/src/i18n/translations/ja.json
-@@ -12743,2 +12743,5 @@
-   "e530f384a0d19632": "音声入力をキャンセル",
-+  "a080811179b9fbee": "録音を保存しました",
-+  "de5dd95927ea9cdb": "再送信",
-+  "8da2cb2319c96a81": "破棄",
-   "27462e1470f4846e": "音声入力を準備しています",
-@@ -12748,4 +12751,7 @@
-   "6cd19936ba9f9f89": "音声入力を再試行",
-+  "b60c8c0d44f893f0": "マイクが切断されました。",
-   "136e886dfbe5951a": "ボイスレコーダーの準備ができていません。もう一度お試しください。",
-   "8aa3e3ac3bbc5255": "環境で文字起こしするには T3 Code を更新してください。",
-+  "5f8686e67048d25e": "接続が切れました。再接続後にもう一度お試しください。",
-+  "e0233708c6437ad1": "接続が切れました。録音は保存されています。再接続後にもう一度お試しください。",
-   "60fbd9ca94b40a70": [["title"], " の理由"],
-diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
-index 7abd2cb233..509c646ad3 100644
---- a/apps/mobile/src/i18n/translations/ko.json
-+++ b/apps/mobile/src/i18n/translations/ko.json
-@@ -12644,2 +12644,5 @@
-   "e530f384a0d19632": "받아쓰기 취소",
-+  "a080811179b9fbee": "녹음이 저장되었습니다",
-+  "de5dd95927ea9cdb": "다시 보내기",
-+  "8da2cb2319c96a81": "삭제",
-   "27462e1470f4846e": "음성 입력 준비 중",
-@@ -12649,4 +12652,7 @@
-   "6cd19936ba9f9f89": "받아쓰기 다시 시도",
-+  "b60c8c0d44f893f0": "마이크 연결이 끊어졌습니다.",
-   "136e886dfbe5951a": "음성 녹음기가 준비되지 않았습니다. 다시 시도하세요.",
-   "8aa3e3ac3bbc5255": "환경에서 받아쓰려면 T3 Code를 업데이트하세요.",
-+  "5f8686e67048d25e": "연결이 끊어졌습니다. 다시 연결한 후 재시도하세요.",
-+  "e0233708c6437ad1": "연결이 끊어졌습니다. 녹음이 저장되었습니다. 다시 연결한 후 재시도하세요.",
-   "60fbd9ca94b40a70": [["title"], "의 이유"],
-diff --git a/apps/mobile/src/i18n/translations/pl.json b/apps/mobile/src/i18n/translations/pl.json
-index c4274fd1b9..480cbeb63b 100644
---- a/apps/mobile/src/i18n/translations/pl.json
-+++ b/apps/mobile/src/i18n/translations/pl.json
-@@ -14499,2 +14499,5 @@
-   "e530f384a0d19632": "Anuluj dyktowanie",
-+  "a080811179b9fbee": "Zapisano nagranie",
-+  "de5dd95927ea9cdb": "Wyślij ponownie",
-+  "8da2cb2319c96a81": "Odrzuć",
-   "27462e1470f4846e": "Przygotowywanie wejścia głosowego",
-@@ -14504,4 +14507,7 @@
-   "6cd19936ba9f9f89": "Ponów dyktowanie",
-+  "b60c8c0d44f893f0": "Mikrofon został rozłączony.",
-   "136e886dfbe5951a": "Rejestrator głosu nie jest gotowy. Spróbuj ponownie.",
-   "8aa3e3ac3bbc5255": "Zaktualizuj T3 Code, aby transkrybować na środowisku.",
-+  "5f8686e67048d25e": "Utracono połączenie. Spróbuj ponownie po nawiązaniu połączenia.",
-+  "e0233708c6437ad1": "Utracono połączenie. Nagranie zapisano. Spróbuj ponownie po nawiązaniu połączenia.",
-   "60fbd9ca94b40a70": ["Powód dla ", ["title"]],
-diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
-index e39c4ecad9..24a93f0a63 100644
---- a/apps/mobile/src/i18n/translations/pt-BR.json
-+++ b/apps/mobile/src/i18n/translations/pt-BR.json
-@@ -13433,2 +13433,5 @@
-   "e530f384a0d19632": "Cancelar ditado",
-+  "a080811179b9fbee": "Gravação salva",
-+  "de5dd95927ea9cdb": "Enviar novamente",
-+  "8da2cb2319c96a81": "Descartar",
-   "27462e1470f4846e": "Preparando a entrada de voz",
-@@ -13438,4 +13441,7 @@
-   "6cd19936ba9f9f89": "Tentar o ditado novamente",
-+  "b60c8c0d44f893f0": "O microfone foi desconectado.",
-   "136e886dfbe5951a": "O gravador de voz não está pronto. Tente novamente.",
-   "8aa3e3ac3bbc5255": "Atualize o T3 Code para transcrever em um ambiente.",
-+  "5f8686e67048d25e": "Conexão perdida. Tente de novo após se reconectar.",
-+  "e0233708c6437ad1": "Conexão perdida. Sua gravação foi salva. Tente de novo após se reconectar.",
-   "60fbd9ca94b40a70": ["Motivo para ", ["title"]],
-diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
-index 2a56bded63..5cf2fa3b32 100644
---- a/apps/mobile/src/i18n/translations/ru.json
-+++ b/apps/mobile/src/i18n/translations/ru.json
-@@ -14257,2 +14257,5 @@
-   "e530f384a0d19632": "Отменить диктовку",
-+  "a080811179b9fbee": "Запись сохранена",
-+  "de5dd95927ea9cdb": "Отправить снова",
-+  "8da2cb2319c96a81": "Удалить",
-   "27462e1470f4846e": "Подготовка голосового ввода",
-@@ -14262,4 +14265,7 @@
-   "6cd19936ba9f9f89": "Повторить диктовку",
-+  "b60c8c0d44f893f0": "Микрофон отключился.",
-   "136e886dfbe5951a": "Диктофон не готов. Попробуйте ещё раз.",
-   "8aa3e3ac3bbc5255": "Обновите T3 Code, чтобы расшифровывать в окружении.",
-+  "5f8686e67048d25e": "Соединение потеряно. Повторите попытку после подключения.",
-+  "e0233708c6437ad1": "Соединение потеряно. Запись сохранена. Повторите попытку после подключения.",
-   "60fbd9ca94b40a70": ["Причина: ", ["title"]],
-diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
-index e56abfd69e..175114ee07 100644
---- a/apps/mobile/src/i18n/translations/sv.json
-+++ b/apps/mobile/src/i18n/translations/sv.json
-@@ -13314,2 +13314,5 @@
-   "e530f384a0d19632": "Avbryt diktering",
-+  "a080811179b9fbee": "Inspelningen sparades",
-+  "de5dd95927ea9cdb": "Skicka igen",
-+  "8da2cb2319c96a81": "Kasta",
-   "27462e1470f4846e": "Förbereder röstinmatning",
-@@ -13319,4 +13322,7 @@
-   "6cd19936ba9f9f89": "Försök diktera igen",
-+  "b60c8c0d44f893f0": "Mikrofonen kopplades från.",
-   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
-   "8aa3e3ac3bbc5255": "Uppdatera T3 Code för att transkribera i en miljö.",
-+  "5f8686e67048d25e": "Anslutningen bröts. Försök igen när du är ansluten.",
-+  "e0233708c6437ad1": "Anslutningen bröts. Inspelningen har sparats. Försök igen när du är ansluten.",
-   "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
-diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
-index da89a1daa7..28d24a4693 100644
---- a/apps/mobile/src/i18n/translations/zh.json
-+++ b/apps/mobile/src/i18n/translations/zh.json
-@@ -12332,2 +12332,5 @@
-   "e530f384a0d19632": "取消听写",
-+  "a080811179b9fbee": "录音已保存",
-+  "de5dd95927ea9cdb": "重新发送",
-+  "8da2cb2319c96a81": "丢弃",
-   "27462e1470f4846e": "正在准备语音输入",
-@@ -12337,4 +12340,7 @@
-   "6cd19936ba9f9f89": "重试听写",
-+  "b60c8c0d44f893f0": "麦克风已断开连接。",
-   "136e886dfbe5951a": "录音器尚未就绪。请重试。",
-   "8aa3e3ac3bbc5255": "更新 T3 Code 以在环境上转写。",
-+  "5f8686e67048d25e": "连接已断开。请在重新连接后重试。",
-+  "e0233708c6437ad1": "连接已断开。录音已保存。请在重新连接后重试。",
-   "60fbd9ca94b40a70": [["title"], " 的理由"],
