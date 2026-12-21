@@ -235,6 +235,15 @@
       "summary": "Combines consecutive compatible queued agent MCP or human messages into a single provider turn while preserving per-message history, attachments, limits, and crash-recovery un-fusing.",
       "check": "In apps/server run vp test run src/orchestration-v2/{QueuedMessageFusion,QueuedMessageFusionRuntime,TurnStartReads,Orchestrator.control-reads,TurnItemPositionStore,EventSink}.test.ts stories/{SteeringAndStop,QueueAndHolds,ProviderSwitch}.story.ts. Three consecutive queued agent MCP messages (or consecutive human queued messages) drain in one provider turn with sender/timestamp headers and attachments preserved; human and agent batches stay separate in arrival order; explicit Send now (including across deferred checkpoint capture), commands, notifications, delegated completions, scheduled tasks, model switches, and size/attachment limits (including carried-over retry/handoff attachments) are respected; crash recovery un-fuses held human runs individually and restores item positions so post-recovery reorders keep FIFO order; and post-steering-restart continuation delivers only the new prompt. Morgan authorized this feature exception on 2026-12-20 in t3code-patches issue 115.",
       "dropWhen": "Upstream Orchestrator and ProviderTurnStartService fuse consecutive compatible queued waiting messages into a single provider turn while preserving per-message turn items, attachments, limits, and crash-recovery un-fusing without a database migration."
+    },
+    {
+      "id": "118-secret-card-autofill",
+      "bug": 118,
+      "file": "patches/own/118-secret-card-autofill.patch",
+      "title": "Allow Bitwarden autofill on secret cards",
+      "summary": "Enables Bitwarden and OS credential autofill on request_secret cards in web browsers and the Android app while keeping settings secret inputs opt-out.",
+      "check": "In apps/web run vp test run --project browser src/components/chat/SecretRequestCard.browser.test.tsx; in apps/mobile run vp test run --project react src/features/threads/SecretRequestCard.autofill.test.tsx and Gradle :t3-native-controls:compileDebugKotlin :t3-native-controls:testDebugUnitTest. SecretRequestCard omits data-bwignore and autoComplete=off on web, opts into allowAutofill with password/username hints on mobile and Android T3SecretInputView (API 26+ guarded), clears values on submit, and keeps SecretInput and default SecretTextInput opt-out. Morgan authorized this UX exception and the 30-patch store cap on 2026-12-21 in t3code-patches issue 118.",
+      "dropWhen": "Upstream T3 Code allows password manager autofill (Bitwarden web extension and Android Autofill Service) on SecretRequestCard inputs without blocking via data-bwignore or AUTOFILL_TYPE_NONE."
     }
   ]
 }
