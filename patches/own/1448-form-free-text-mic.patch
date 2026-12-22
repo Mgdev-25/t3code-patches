@@ -285,7 +285,7 @@ index 00000000..65395826
 +  harness.voice = { isBusy: false, ownerKey: null };
 +});
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.tsx b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-index 7a20bdcd..5587f2b5 100644
+index 7a20bdcd..87e57f71 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.tsx
 @@ -12,7 +12,7 @@ import {
@@ -368,7 +368,7 @@ index 7a20bdcd..5587f2b5 100644
    const focusedRef = useRef(false);
    const onInputFocusChange = props.onInputFocusChange;
    // The caller keys this component by request and question, so unmounting ends any open
-@@ -72,32 +123,86 @@ export function QuestionAttachments(props: {
+@@ -72,32 +123,91 @@ export function QuestionAttachments(props: {
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases keyboard ownership on unmount, since an unmounted native input never emits blur
    useEffect(() => () => releaseFocus(), []);
    // A controlled value makes Fabric rebuild the native text on every keystroke, which discards
@@ -393,6 +393,11 @@ index 7a20bdcd..5587f2b5 100644
 +        ? (uri, { signal }) =>
 +            attachVoiceRecording({
 +              draftKey: ownerKey,
++              driver: selectedProviderStatus?.driver,
++              selectableModels: [],
++              capabilities,
++              // Question answers are sent as WAV file references, even on M4A-capable hosts.
++              durationMillis: undefined,
 +              uri,
 +              signal,
 +              maxBytes: maxAudioBytes,
@@ -468,7 +473,7 @@ index 7a20bdcd..5587f2b5 100644
      return appendComposerDraftAttachments(key, attachments, {
        maxAttachments: Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - otherCount),
      });
-@@ -134,7 +239,6 @@ export function QuestionAttachments(props: {
+@@ -134,7 +244,6 @@ export function QuestionAttachments(props: {
    });
    if (!selectedThread || props.question.allowCustomAnswer === false) return null;
    const { environmentId, id: threadId } = selectedThread;
@@ -476,7 +481,7 @@ index 7a20bdcd..5587f2b5 100644
    const canAttach = capabilities !== undefined;
    const key = questionAttachmentDraftKey(
      environmentId,
-@@ -196,29 +300,55 @@ export function QuestionAttachments(props: {
+@@ -196,29 +305,55 @@ export function QuestionAttachments(props: {
        />
        <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
        <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
@@ -1067,10 +1072,10 @@ index 427f0fdf..faaf9b4a 100644
    "src/native/NativeHeaderToolbar.test.tsx",
    "src/components/ComposerEditor.ios.test.tsx",
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 834b5442..9ce9ba6a 100644
+index d009c0da..899f67cf 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -2332,7 +2332,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2391,7 +2391,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
          })
        : undefined;
    const acceptsAudio =
@@ -1080,7 +1085,7 @@ index 834b5442..9ce9ba6a 100644
      fileStagingLimit !== null &&
      multipleModelSelections === null &&
      selectedProviderStatus !== null &&
-@@ -2391,6 +2392,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2450,6 +2451,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      },
    });
    const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
@@ -1090,7 +1095,7 @@ index 834b5442..9ce9ba6a 100644
    // Another question in the same card may still be recording or transcribing while on the last question.
    const otherQuestionVoiceActive =
      speechInput.busyElsewhere &&
-@@ -2410,9 +2414,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2469,9 +2473,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
            activePendingProgress.canAdvance &&
            !attachmentBlockReason &&
            !(questionPreparations[attachmentTargetKey] ?? 0) &&
@@ -1104,7 +1109,7 @@ index 834b5442..9ce9ba6a 100644
        }
      : null;
    const citationVoiceDraft = createComposerCitationVoiceDraft({
-@@ -2454,7 +2460,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2513,7 +2519,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    // The pending Submit button follows the answer's own blockers, matching submitComposer.
    const primaryActionSendDisabledReason =
      (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
@@ -1117,7 +1122,7 @@ index 834b5442..9ce9ba6a 100644
    const primaryActionEnvironmentUnavailable =
      environmentUnavailable !== null ||
      (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
-@@ -2879,6 +2889,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2966,6 +2976,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        readonly ctrlEnter?: boolean;
      },
    ) => {
@@ -1128,7 +1133,7 @@ index 834b5442..9ce9ba6a 100644
      if (voiceInputActive && !options?.afterDictation) {
        event?.preventDefault();
        const queuedOwnerKey = attachmentTargetKey;
-@@ -3041,7 +3055,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3128,7 +3142,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        submitComposerStable(undefined, mode, intent, options);
    }, [submitComposerStable]);
    useDictationSubmissionShortcut({
@@ -1137,7 +1142,7 @@ index 834b5442..9ce9ba6a 100644
      onKeyDown: (event) => {
        const intent = composerSubmissionIntentForKey({
          event,
-@@ -4912,7 +4926,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5070,7 +5084,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      pendingUserInputs={pendingUserInputs}
                      cwd={gitCwd ?? undefined}
                      threadRef={routeThreadRef}
@@ -1146,7 +1151,7 @@ index 834b5442..9ce9ba6a 100644
                      respondingRequestIds={
                        activePendingIsResponding && activePendingUserInput
                          ? [...respondingRequestIds, activePendingUserInput.requestId]
-@@ -5248,7 +5262,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5408,7 +5422,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        isPreparingWorktree={false}
                        hasSendableContent={false}
                        preserveComposerFocusOnPointerDown
@@ -1157,7 +1162,7 @@ index 834b5442..9ce9ba6a 100644
                        onInterrupt={handleInterruptPrimaryActionStable}
                      />
                    </div>
-@@ -5331,7 +5347,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5491,7 +5507,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      canSteer={canSteer}
                      alternateShortcutLabel={alternateSendShortcutLabel}
                      stopShortcutLabel={stopShortcutLabel}
@@ -1166,7 +1171,7 @@ index 834b5442..9ce9ba6a 100644
                      isSendBusy={isSendBusy}
                      isSendHeld={composerSendHeld}
                      sendDisabledReason={primaryActionSendDisabledReason}
-@@ -5343,7 +5359,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5503,7 +5519,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      isEditingQueuedMessage={isEditingQueuedMessage}
                      onSubmitMessage={handleSubmitMessageStable}
                      onResume={onResume}
@@ -1386,10 +1391,10 @@ index 59efaba6..18777655 100644
                {gt({ context: "button that goes to the previous question" })`Previous`}
              </Button>
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index f9cde1bd..a032ebf2 100644
+index be360744..c2b623eb 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -9557,6 +9557,7 @@
+@@ -9600,6 +9600,7 @@
    "ec537f9a128255ed": "Der Snapshot ist nicht mehr verfügbar.",
    "ea6854b703167275": "Der Snapshot ist noch nicht bereit zum Kopieren.",
    "27462e1470f4846e": "Spracheingabe wird vorbereitet",
@@ -1398,10 +1403,10 @@ index f9cde1bd..a032ebf2 100644
    "1d6c2422201ab3f4": "Sende erneut, sobald der Chip aufgelöst ist.",
    "62a79f2a27bb1017": ["Antwort auf ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 7121c53a..e62ed79c 100644
+index e0c7da19..c2e474c4 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -9320,6 +9320,7 @@
+@@ -9363,6 +9363,7 @@
    "ec537f9a128255ed": "Snapshot is no longer available.",
    "ea6854b703167275": "The snapshot is not ready to copy.",
    "27462e1470f4846e": "Preparing voice input",
@@ -1410,10 +1415,10 @@ index 7121c53a..e62ed79c 100644
    "1d6c2422201ab3f4": "Send again once its chip resolves.",
    "62a79f2a27bb1017": ["Replying to ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 13b19ad2..ccca8e89 100644
+index a8aa08d5..0b2c192d 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -9463,6 +9463,7 @@
+@@ -9506,6 +9506,7 @@
    "ec537f9a128255ed": "La instantánea ya no está disponible.",
    "ea6854b703167275": "La instantánea no está lista para copiarla.",
    "27462e1470f4846e": "Preparando la entrada de voz",
@@ -1422,10 +1427,10 @@ index 13b19ad2..ccca8e89 100644
    "1d6c2422201ab3f4": "Vuelve a enviar cuando se resuelva su chip.",
    "62a79f2a27bb1017": ["Respondiendo a ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 42833999..b6982715 100644
+index ebd8b47f..982363bc 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -9525,6 +9525,7 @@
+@@ -9568,6 +9568,7 @@
    "ec537f9a128255ed": "L’instantané n’est plus disponible.",
    "ea6854b703167275": "L’instantané n’est pas prêt à être copié.",
    "27462e1470f4846e": "Préparation de la saisie vocale",
@@ -1434,10 +1439,10 @@ index 42833999..b6982715 100644
    "1d6c2422201ab3f4": "Renvoyez quand sa puce est résolue.",
    "62a79f2a27bb1017": ["Réponse à ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index f17b88a6..731301ca 100644
+index 6c4ec9f9..dccf25c3 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -8973,6 +8973,7 @@
+@@ -9015,6 +9015,7 @@
    "ec537f9a128255ed": "スナップショットは利用できなくなりました。",
    "ea6854b703167275": "スナップショットはまだコピーできる状態ではありません。",
    "27462e1470f4846e": "音声入力を準備しています",
@@ -1446,10 +1451,10 @@ index f17b88a6..731301ca 100644
    "1d6c2422201ab3f4": "チップが確定したら、もう一度送信してください。",
    "62a79f2a27bb1017": [["titles"], " に返信中"],
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index bdb60dc1..01390874 100644
+index 9d91793b..ce5b9e96 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -8863,6 +8863,7 @@
+@@ -8905,6 +8905,7 @@
    "ec537f9a128255ed": "스냅샷을 더 이상 사용할 수 없습니다.",
    "ea6854b703167275": "스냅샷을 복사할 준비가 되지 않았습니다.",
    "27462e1470f4846e": "음성 입력 준비 중",
@@ -1458,10 +1463,10 @@ index bdb60dc1..01390874 100644
    "1d6c2422201ab3f4": "칩이 확인되면 다시 보내세요.",
    "62a79f2a27bb1017": [["titles"], "에 답장하는 중"],
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 5958d501..c4f183d3 100644
+index f73a58de..e4437f5f 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -10443,6 +10443,7 @@
+@@ -10488,6 +10488,7 @@
    "ec537f9a128255ed": "Migawka nie jest już dostępna.",
    "ea6854b703167275": "Migawka nie jest gotowa do skopiowania.",
    "27462e1470f4846e": "Przygotowywanie wprowadzania głosowego",
@@ -1470,10 +1475,10 @@ index 5958d501..c4f183d3 100644
    "1d6c2422201ab3f4": "Wyślij ponownie, gdy jego kafelek będzie gotowy.",
    "62a79f2a27bb1017": ["Odpowiadanie na ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 13cb8362..c2d5de2a 100644
+index 2b0d3263..60f7b786 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -9503,6 +9503,7 @@
+@@ -9546,6 +9546,7 @@
    "ec537f9a128255ed": "O snapshot não está mais disponível.",
    "ea6854b703167275": "O snapshot não está pronto para copiar.",
    "27462e1470f4846e": "Preparando a entrada de voz",
@@ -1482,10 +1487,10 @@ index 13cb8362..c2d5de2a 100644
    "1d6c2422201ab3f4": "Envie novamente quando o chip carregar.",
    "62a79f2a27bb1017": ["Respondendo a ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 7ec5257a..5831157d 100644
+index 6fcd9960..6012cf0f 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -10360,6 +10360,7 @@
+@@ -10405,6 +10405,7 @@
    "ec537f9a128255ed": "Снимок больше недоступен.",
    "ea6854b703167275": "Снимок ещё не готов к копированию.",
    "27462e1470f4846e": "Подготовка голосового ввода",
@@ -1494,10 +1499,10 @@ index 7ec5257a..5831157d 100644
    "1d6c2422201ab3f4": "Отправьте снова, когда чип загрузится.",
    "62a79f2a27bb1017": ["Ответ на ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 9c8791cb..7b55570a 100644
+index fbcbf403..45c738d5 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -9419,6 +9419,7 @@
+@@ -9462,6 +9462,7 @@
    "ec537f9a128255ed": "Ögonblicksbilden är inte längre tillgänglig.",
    "ea6854b703167275": "Ögonblicksbilden är inte redo att kopieras.",
    "27462e1470f4846e": "Förbereder röstinmatning",
@@ -1506,10 +1511,10 @@ index 9c8791cb..7b55570a 100644
    "1d6c2422201ab3f4": "Skicka igen när dess etikett har lästs in.",
    "62a79f2a27bb1017": ["Svarar på ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 42d28444..f577e9fc 100644
+index a0ef59df..237405e0 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -8659,6 +8659,7 @@
+@@ -8701,6 +8701,7 @@
    "ec537f9a128255ed": "快照已不可用。",
    "ea6854b703167275": "快照尚未准备好复制。",
    "27462e1470f4846e": "正在准备语音输入",

@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/EventSink.ts b/apps/server/src/orchestration-v2/EventSink.ts
-index 6736999d..5e00938a 100644
+index ad90a268..1efa9fd3 100644
 --- a/apps/server/src/orchestration-v2/EventSink.ts
 +++ b/apps/server/src/orchestration-v2/EventSink.ts
-@@ -233,6 +233,8 @@ export interface EventSinkV2Shape {
+@@ -235,6 +235,8 @@ export interface EventSinkV2Shape {
      readonly cancelUnsettledEffects?: EffectCancellation;
      /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
      readonly updateDelegatedCompletionOnlyRunId?: RunId;
@@ -11,7 +11,7 @@ index 6736999d..5e00938a 100644
    }) => Effect.Effect<
      {
        readonly receipt: CommandReceiptStore.CommandReceiptV2;
-@@ -554,6 +556,7 @@ const layerBase: Layer.Layer<
+@@ -595,6 +597,7 @@ const layerBase: Layer.Layer<
        events: ReadonlyArray<OrchestrationV2DomainEvent>,
        moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
        keepStoredContextUsage = false,
@@ -19,7 +19,7 @@ index 6736999d..5e00938a 100644
      ) => {
        const runOrdinals = new Map(
          events.flatMap((event) =>
-@@ -575,6 +578,7 @@ const layerBase: Layer.Layer<
+@@ -616,6 +619,7 @@ const layerBase: Layer.Layer<
                event.payload,
                event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
                event.payload.id === moveTurnItemToEnd,
@@ -27,7 +27,7 @@ index 6736999d..5e00938a 100644
              );
              return { ...event, payload };
            }),
-@@ -1180,6 +1184,9 @@ const layerBase: Layer.Layer<
+@@ -1229,6 +1233,9 @@ const layerBase: Layer.Layer<
              runId === undefined
                ? input.events
                : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
@@ -38,10 +38,10 @@ index 6736999d..5e00938a 100644
            const storedEvents = yield* eventStore.append({
              commandId: input.commandId,
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index aebc6809..3155332a 100644
+index 64c4cf07..348bc0d2 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -256,6 +256,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
+@@ -257,6 +257,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
  import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
  import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
  import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
@@ -49,9 +49,9 @@ index aebc6809..3155332a 100644
  import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
  import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
  import {
-@@ -3006,6 +3007,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
-     return true;
-   });
+@@ -3041,6 +3042,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+   // notifications until the rewind waiter has reacquired the thread lock.
+   const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
  
 +  // A checkpoint capture can defer Send now until an automatic wake drains the queue.
 +  const deferredSingleQueuedRunStarts = new Map<ThreadId, RunId>();
@@ -71,7 +71,7 @@ index aebc6809..3155332a 100644
    const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
      function* (
        threadId: ThreadId,
-@@ -3081,6 +3097,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3124,6 +3140,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          projection = yield* readCommandProjection(threadId, recentRuns);
          storedQueuedRun = projection.runs.find((run) => run.id === runId);
        }
@@ -85,7 +85,7 @@ index aebc6809..3155332a 100644
        if (storedQueuedRun === undefined) {
          return;
        }
-@@ -3562,6 +3585,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3642,6 +3665,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                )
            : null;
        const activeHandoff = handoff ?? legacyImportRecoveryHandoff;
@@ -114,7 +114,7 @@ index aebc6809..3155332a 100644
        const mapQueuedStartError = Effect.mapError(
          (cause: unknown) =>
            new OrchestratorDispatchError({
-@@ -3665,48 +3710,88 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3745,48 +3790,88 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            queueDelivery,
          ),
        };
@@ -236,7 +236,7 @@ index aebc6809..3155332a 100644
        const handoffTurnItem: OrchestrationV2TurnItem | null =
          activeHandoff === null
            ? null
-@@ -3936,6 +4021,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4016,6 +4101,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                yield* notificationTasks(threadId, queuedMessage, projection.subagents),
              ),
            },
@@ -244,7 +244,7 @@ index aebc6809..3155332a 100644
            {
              type: "run.updated",
              threadId,
-@@ -19428,6 +19514,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19702,6 +19788,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        ),
      );
      if (command.type === "queue.resume" || command.type === "queued-run.start") {
@@ -252,7 +252,7 @@ index aebc6809..3155332a 100644
        yield* mapDispatchError(command)(
          startNextQueuedRun(command.threadId, {
            userStarted: true,
-@@ -19772,6 +19859,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -20059,6 +20146,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          }
        }
      }
@@ -261,7 +261,7 @@ index aebc6809..3155332a 100644
        (command.type === "thread.user-input.dismiss" ||
          (command.type === "runtime-request.respond" &&
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index dc045605..ec048314 100644
+index dcbf3ca1..262175fb 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
 @@ -15,6 +15,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -272,7 +272,7 @@ index dc045605..ec048314 100644
  import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
  import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
  import type {
-@@ -7792,18 +7793,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -7977,18 +7978,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
              const { runs, attempts, providerTurns, omittedCompletedRuns } = needsHistory
                ? yield* turnStartRecords(threadId, runId, undefined, contextHandoffs)
                : recent;
@@ -328,7 +328,7 @@ index dc045605..ec048314 100644
                      (left, right) =>
                        left.ordinal - right.ordinal ||
                        (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
-@@ -7815,15 +7850,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -8000,15 +8035,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                WHERE bindings.thread_id = ${threadId}
                ORDER BY sessions.updated_at ASC, sessions.provider_session_id ASC
              `.pipe(Effect.flatMap(decodeRows(decodeProviderSessionPayload, threadId)));
@@ -345,7 +345,7 @@ index dc045605..ec048314 100644
                SELECT payload_json FROM orchestration_v2_projection_messages
                WHERE +thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
 diff --git a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
-index d59c2abf..44214f4e 100644
+index 7d2dbf2c..e3c786d5 100644
 --- a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
 @@ -7,6 +7,7 @@ import {
@@ -511,7 +511,7 @@ index d59c2abf..44214f4e 100644
              queueHeld: true,
              ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
            },
-@@ -1111,6 +1195,7 @@ export const make = Effect.gen(function* () {
+@@ -1117,6 +1201,7 @@ export const make = Effect.gen(function* () {
                effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
                reason: detail,
              },
@@ -520,10 +520,10 @@ index d59c2abf..44214f4e 100644
            .pipe(
              Effect.mapError(
 diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
-index f326b013..aaa4d495 100644
+index f112ce10..e9a94f4c 100644
 --- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
-@@ -65,6 +65,11 @@ import {
+@@ -66,6 +66,11 @@ import {
  import type * as TaskFolders from "../workspace/TaskFolders.ts";
  import * as DelegateLaunches from "./DelegateLaunches.ts";
  import * as EventSink from "./EventSink.ts";
@@ -535,7 +535,7 @@ index f326b013..aaa4d495 100644
  import { withMessageReferences } from "./NotificationMailbox.ts";
  import {
    backgroundCompactionApplyReason,
-@@ -212,7 +217,7 @@ function nextProviderTurnOrdinal(
+@@ -214,7 +219,7 @@ function nextProviderTurnOrdinal(
  
  /**
   * The run whose ready end checkpoint is still the baseline before `run`: the last run, when every
@@ -544,7 +544,7 @@ index f326b013..aaa4d495 100644
   */
  export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(function* (
    runs: ReadonlyArray<OrchestrationV2Run>,
-@@ -231,7 +236,11 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
+@@ -233,7 +238,11 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
        previous.status === "cancelled" && previous.checkpointId === null
          ? yield* readPrompt(previous.userMessageId)
          : null;
@@ -557,7 +557,7 @@ index f326b013..aaa4d495 100644
        owners.push(prompt.runId);
        continue;
      }
-@@ -1171,6 +1180,17 @@ export const layer: Layer.Layer<
+@@ -1189,6 +1198,17 @@ export const layer: Layer.Layer<
            ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
            : undefined;
        const providerMessage = unsentResumeMessage ?? message;
@@ -575,7 +575,7 @@ index f326b013..aaa4d495 100644
        const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
          function* (failed: {
            readonly signal: string;
-@@ -1203,8 +1223,9 @@ export const layer: Layer.Layer<
+@@ -1221,8 +1241,9 @@ export const layer: Layer.Layer<
          },
        );
        if (
@@ -587,7 +587,7 @@ index f326b013..aaa4d495 100644
        ) {
          yield* writeBeforeStart({
            run,
-@@ -1228,6 +1249,7 @@ export const layer: Layer.Layer<
+@@ -1246,6 +1267,7 @@ export const layer: Layer.Layer<
          return;
        }
        if (
@@ -595,7 +595,7 @@ index f326b013..aaa4d495 100644
          providerMessage.attachments.length === 0 &&
          providerMessage.text.trimStart().startsWith("/")
        ) {
-@@ -1332,6 +1354,7 @@ export const layer: Layer.Layer<
+@@ -1350,6 +1372,7 @@ export const layer: Layer.Layer<
        // removed; the next message recreates it. Automatic compactions restore it as before, so
        // a finished thread never gets this error without anyone asking to compact.
        if (
@@ -603,7 +603,7 @@ index f326b013..aaa4d495 100644
          isCompactionCommandMessage(providerMessage) &&
          idleCompactionOf(providerMessage) === undefined &&
          Option.isSome(yield* findRemovedWorktree(projection.thread))
-@@ -1623,6 +1646,7 @@ export const layer: Layer.Layer<
+@@ -1654,6 +1677,7 @@ export const layer: Layer.Layer<
        // session holds none of the conversation: compacting it would summarize nothing.
        if (
          session.injectHistory === undefined &&
@@ -611,7 +611,7 @@ index f326b013..aaa4d495 100644
          providerMessage.attachments.length === 0 &&
          providerMessage.text.trim().toLowerCase() === "/compact" &&
          handoffs.some(
-@@ -1787,11 +1811,12 @@ export const layer: Layer.Layer<
+@@ -1818,11 +1842,12 @@ export const layer: Layer.Layer<
              session.compactionThreshold?.(preparedCompaction.sourceNativeThreadId) ??
              Effect.undefined
            ),
@@ -629,7 +629,7 @@ index f326b013..aaa4d495 100644
            run,
            rootNode,
            attempt,
-@@ -1822,32 +1847,31 @@ export const layer: Layer.Layer<
+@@ -1853,32 +1878,31 @@ export const layer: Layer.Layer<
        });
        let effectiveHandoffs = handoffs;
        let resumeFellBack = false;
@@ -678,7 +678,7 @@ index f326b013..aaa4d495 100644
          manualResume,
          session,
        }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
-@@ -1858,8 +1882,8 @@ export const layer: Layer.Layer<
+@@ -1889,8 +1913,8 @@ export const layer: Layer.Layer<
            : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
        // A scheduled side session can leave the last visible answer outside the conversation we resume.
        // An undelivered send stays in the retry handoff until a prompt reaches the provider.
@@ -689,7 +689,7 @@ index f326b013..aaa4d495 100644
        let previous = earlierRuns.pop();
        while (
          previous !== undefined &&
-@@ -1887,9 +1911,9 @@ export const layer: Layer.Layer<
+@@ -1918,9 +1942,9 @@ export const layer: Layer.Layer<
          previous.completedAt !== null &&
          DateTime.isGreaterThanOrEqualTo(firstSend.requestedAt, previous.completedAt) &&
          !run.freshContext &&
@@ -701,7 +701,7 @@ index f326b013..aaa4d495 100644
          attempt.reason !== "steering_restart" &&
          eligibleReply(providerMessage)
        ) {
-@@ -1899,7 +1923,7 @@ export const layer: Layer.Layer<
+@@ -1930,7 +1954,7 @@ export const layer: Layer.Layer<
            turnItemTypes: ["user_message", "assistant_message"],
          });
          const original =
@@ -710,7 +710,7 @@ index f326b013..aaa4d495 100644
              ? providerMessage
              : yield* projectionStore.getRunMessage(threadId, firstSend.id);
          if (original && eligibleReply(original) && isScheduledFreshRun(previous, turnItems)) {
-@@ -2157,12 +2181,33 @@ export const layer: Layer.Layer<
+@@ -2188,12 +2212,33 @@ export const layer: Layer.Layer<
        const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
          function* (context: ReturnType<typeof handoffContextForThread>) {
            const { missedRunIds, coveredItemIds, missedRuns, acceptedAttempts } = context;
@@ -1682,7 +1682,7 @@ index 5b238f17..6f06630e 100644
            ...(runOrdinal === undefined ? {} : { runOrdinal }),
          }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
 diff --git a/apps/server/src/orchestration-v2/TurnStartReads.test.ts b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
-index 846955dc..003a9adb 100644
+index 5e5f82a3..b7f8bc54 100644
 --- a/apps/server/src/orchestration-v2/TurnStartReads.test.ts
 +++ b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
 @@ -19,6 +19,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -1704,7 +1704,7 @@ index 846955dc..003a9adb 100644
  import * as SqlitePersistence from "../persistence/Sqlite.ts";
  import * as ProjectionStore from "./ProjectionStore.ts";
  
-@@ -652,3 +664,111 @@ it.effect(
+@@ -673,3 +685,111 @@ it.effect(
        assert.strictEqual(again.runs[0], first.runs[0]);
      }).pipe(Effect.provide(layerDatabase)),
  );

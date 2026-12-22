@@ -27,10 +27,10 @@ index d0b2d614..d42de9b9 100644
        stopShortcuts();
        stopIntents();
 diff --git a/apps/mobile-nitro/src/features/thread/Composer.tsx b/apps/mobile-nitro/src/features/thread/Composer.tsx
-index b71be8b3..7152fbe7 100644
+index 97811b29..a30b2545 100644
 --- a/apps/mobile-nitro/src/features/thread/Composer.tsx
 +++ b/apps/mobile-nitro/src/features/thread/Composer.tsx
-@@ -124,6 +124,7 @@ import {
+@@ -127,6 +127,7 @@ import {
    setFreshSessionPending,
    setKeepFullHistory,
    setSentOverSuggestion,
@@ -38,7 +38,7 @@ index b71be8b3..7152fbe7 100644
    useComposerDraftsReady,
  } from "../../state/composerDrafts.ts";
  import { environmentPresentations } from "../../state/environments.ts";
-@@ -783,13 +784,12 @@ export const Composer = memo(function Composer(props: {
+@@ -830,13 +831,12 @@ export const Composer = memo(function Composer(props: {
      latestReplaceDraft.current = replaceDraft;
    });
  
@@ -230,7 +230,7 @@ index 00000000..ffe0a296
 +  };
 +}
 diff --git a/apps/mobile-nitro/src/state/composerDrafts.ts b/apps/mobile-nitro/src/state/composerDrafts.ts
-index bb02a140..946ebfbc 100644
+index dcfef7ba..89fdc1ef 100644
 --- a/apps/mobile-nitro/src/state/composerDrafts.ts
 +++ b/apps/mobile-nitro/src/state/composerDrafts.ts
 @@ -60,7 +60,7 @@ export interface ComposerDraft {
@@ -242,14 +242,14 @@ index bb02a140..946ebfbc 100644
  
  /** A queued message is edited in a draft of its own, so the thread's unsent draft survives it. */
  export function queuedEditDraftKey(threadKey: string, runId: string): string {
-@@ -90,6 +90,7 @@ const state = Atom.make<{
+@@ -92,6 +92,7 @@ const state = Atom.make<{
    readonly ready: boolean;
  }>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
  
 +export { state as composerDraftsStateAtom };
  export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
+ export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
  
- let loading: Promise<void> | undefined;
 diff --git a/apps/mobile/src/App.tsx b/apps/mobile/src/App.tsx
 index 74e191b0..56f5a4b2 100644
 --- a/apps/mobile/src/App.tsx
@@ -449,10 +449,10 @@ index 00000000..399e6365
 +  };
 +}
 diff --git a/apps/mobile/src/state/use-composer-drafts.ts b/apps/mobile/src/state/use-composer-drafts.ts
-index 1d52265d..86ed56f9 100644
+index e97f12b9..9a4b77be 100644
 --- a/apps/mobile/src/state/use-composer-drafts.ts
 +++ b/apps/mobile/src/state/use-composer-drafts.ts
-@@ -1479,6 +1479,15 @@ export function setComposerDraftText(draftKey: string, value: string): void {
+@@ -1480,6 +1480,15 @@ export function setComposerDraftText(draftKey: string, value: string): void {
    scheduleUnusedComposerAttachmentCleanup(removed);
  }
  
@@ -469,10 +469,10 @@ index 1d52265d..86ed56f9 100644
    draftKey: string,
    value: string,
 diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
-index 4de70acf..63a7e141 100644
+index 7c73ef91..0e02401e 100644
 --- a/apps/server/src/auth/RpcAuthorization.ts
 +++ b/apps/server/src/auth/RpcAuthorization.ts
-@@ -143,6 +143,8 @@ export const RPC_REQUIRED_SCOPES = {
+@@ -144,6 +144,8 @@ export const RPC_REQUIRED_SCOPES = {
    [WS_METHODS.serverRefreshUsageRates]: AuthDiagnosticsReadScope,
    [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
    [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,
@@ -988,7 +988,7 @@ index bb6c7b0a..aa17ed7a 100644
    [WS_METHODS.homeWidgetsSubscribe]: "homeWidgets",
    [WS_METHODS.homeWidgetsDelete]: "homeWidgets",
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.ts b/apps/server/src/orchestration-v2/runtimeLayer.ts
-index b3000356..6df82716 100644
+index 424b083a..4ce213bb 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.ts
 @@ -69,6 +69,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
@@ -999,7 +999,7 @@ index b3000356..6df82716 100644
  import * as SecretRequests from "../secrets/SecretRequests.ts";
  import * as FeedbackStore from "../feedback/FeedbackStore.ts";
  import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-@@ -447,6 +448,7 @@ export const layerProduction = Layer.mergeAll(
+@@ -448,6 +449,7 @@ export const layerProduction = Layer.mergeAll(
    layerThreadLaunchProvided,
    layerThreadImportProvided,
    layerScheduledTaskProvided,
@@ -1008,7 +1008,7 @@ index b3000356..6df82716 100644
    layerThreadWorkspaceServiceProvided,
    layerSecretRequestsProvided,
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 147d5618..3a779d19 100644
+index 6fe74679..c4edd609 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -158,6 +158,7 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
@@ -1019,7 +1019,7 @@ index 147d5618..3a779d19 100644
  import * as HomeWidgets from "./homeWidgets.ts";
  import * as Keybindings from "./keybindings.ts";
  import * as ExternalLauncher from "./process/externalLauncher.ts";
-@@ -3381,6 +3382,7 @@ const layerWsRpc = (
+@@ -3390,6 +3391,7 @@ const layerWsRpc = (
          const threadViewers = yield* ThreadViewers.ThreadViewers;
          const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
          const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
@@ -1027,7 +1027,7 @@ index 147d5618..3a779d19 100644
          const homeWidgets = yield* HomeWidgets.HomeWidgetService;
          const workflows = yield* Workflows.Workflows;
          const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
-@@ -3975,6 +3977,8 @@ const layerWsRpc = (
+@@ -3984,6 +3986,8 @@ const layerWsRpc = (
              Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
                Effect.andThen(scheduledTasks.setEnabled(input)),
              ),
@@ -1037,10 +1037,10 @@ index 147d5618..3a779d19 100644
            [WS_METHODS.homeWidgetsApplyEdits]: (input) =>
              Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
 diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
-index 70586059..f6f86fc4 100644
+index 338906cc..0b90afe9 100644
 --- a/apps/web/src/appInit.tsx
 +++ b/apps/web/src/appInit.tsx
-@@ -35,6 +35,7 @@ import {
+@@ -36,6 +36,7 @@ import {
    subscribeMovedComposerDrafts,
    useComposerDraftStore,
  } from "./composerDraftStore";
@@ -1048,7 +1048,7 @@ index 70586059..f6f86fc4 100644
  import { environmentCatalog } from "./connection/catalog";
  import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
  import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
-@@ -320,6 +321,7 @@ export function startAppServices(): AppRouter {
+@@ -321,6 +322,7 @@ export function startAppServices(): AppRouter {
      threadShellAtom: environmentThreadShells.quietThreadShellAtom,
      threadRefsAtom: environmentThreadShells.threadRefsAtom,
    });
@@ -1193,10 +1193,10 @@ index 00000000..37722893
 +  };
 +}
 diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
-index 670f6ffd..9db3642a 100644
+index 8d328776..a518939b 100644
 --- a/packages/client-runtime/package.json
 +++ b/packages/client-runtime/package.json
-@@ -460,6 +460,10 @@
+@@ -512,6 +512,10 @@
        "types": "./src/state/server.ts",
        "default": "./src/state/server.ts"
      },
@@ -1208,10 +1208,10 @@ index 670f6ffd..9db3642a 100644
        "types": "./src/state/outdatedServerUpdate.ts",
        "default": "./src/state/outdatedServerUpdate.ts"
 diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
-index 48f9ddfc..e6f318c4 100644
+index 8a576d5d..c5875c1d 100644
 --- a/packages/client-runtime/src/rpc/client.ts
 +++ b/packages/client-runtime/src/rpc/client.ts
-@@ -71,6 +71,7 @@ export type EnvironmentSubscriptionRpcTag =
+@@ -72,6 +72,7 @@ export type EnvironmentSubscriptionRpcTag =
    | typeof WS_METHODS.subscribeAuthAccess
    | typeof WS_METHODS.subscribeServerConfig
    | typeof WS_METHODS.subscribeServerLifecycle

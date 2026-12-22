@@ -20,10 +20,10 @@ index 2299fac699..60e0a8c1b5 100644
  - **Permission modes**: **Supervised** asks before commands and edits; **Auto** uses Muse's own reviewer; **Full access** runs without approval prompts. **Auto-accept edits** is unavailable.
  - **Skills**: Muse loads its own skills (`muse skills` on the host); they do not appear in the composer's `$` menu.
 diff --git a/docs/user/usage.md b/docs/user/usage.md
-index 000cf47baf..18d5232398 100644
+index a2405d75dd..8ead38f0f2 100644
 --- a/docs/user/usage.md
 +++ b/docs/user/usage.md
-@@ -31,7 +31,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
+@@ -46,7 +46,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
  
  ## Subscription limits
  
@@ -32,7 +32,7 @@ index 000cf47baf..18d5232398 100644
  
  - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop). Drag the grip at an item's left edge to move it on the thread details card.
  - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
-@@ -39,7 +39,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
+@@ -54,7 +54,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
    - **OpenCode**: OpenCode 2 servers with usage reporting show Go allowances and Console budgets for the connected workspace. Local servers can also report Go usage from a Go API key (`OPENCODE_API_KEY`).
    - **Grok Build**: Reports monthly Auto + API quotas via `CURSOR_AUTH_TOKEN` or default-endpoint sign-in/`CURSOR_API_KEY`.
    - **Antigravity**: Google sign-ins report the Gemini and Claude/GPT 5-hour and weekly limits through `agy usage`, which needs Antigravity 1.5.22 or newer. The same Google account is not matched across environments, so it can appear once per environment.
@@ -42,10 +42,10 @@ index 000cf47baf..18d5232398 100644
  - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
  
 diff --git a/packages/provider-core/src/server/managedProvider.test.ts b/packages/provider-core/src/server/managedProvider.test.ts
-index b2ffd63e95..dddb3a8e0d 100644
+index 5651f59a07..3399e89836 100644
 --- a/packages/provider-core/src/server/managedProvider.test.ts
 +++ b/packages/provider-core/src/server/managedProvider.test.ts
-@@ -706,6 +706,167 @@ describe("makeManagedServerProvider", () => {
+@@ -725,6 +725,167 @@ describe("makeManagedServerProvider", () => {
      ).pipe(Effect.provide(layerAlwaysRunTest)),
    );
  
@@ -214,7 +214,7 @@ index b2ffd63e95..dddb3a8e0d 100644
      "refreshUsage uses checkUsageLimits directly without probing provider or maintenance",
      () =>
 diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
-index 5e6412f082..5fbaa1adda 100644
+index e4f6c14c46..8c426019ea 100644
 --- a/packages/provider-core/src/server/managedProvider.ts
 +++ b/packages/provider-core/src/server/managedProvider.ts
 @@ -352,8 +352,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
@@ -399,7 +399,7 @@ index a15346c058..4aaab1f7ec 100644
    }
    const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
 diff --git a/packages/provider-muse/src/server/adapter.test.ts b/packages/provider-muse/src/server/adapter.test.ts
-index 38e0b7e42e..f130ca04a8 100644
+index 6d0833af20..9b3bbfa7bb 100644
 --- a/packages/provider-muse/src/server/adapter.test.ts
 +++ b/packages/provider-muse/src/server/adapter.test.ts
 @@ -17,7 +17,6 @@ import {
@@ -410,7 +410,7 @@ index 38e0b7e42e..f130ca04a8 100644
  import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
  import { AgentScope } from "@t3tools/shared/AgentScope";
  import * as HostProcess from "@t3tools/shared/HostProcess";
-@@ -48,6 +47,7 @@ const MODEL_SELECTION = {
+@@ -52,6 +51,7 @@ const MODEL_SELECTION = {
    model: MODEL,
    options: [{ id: "reasoningEffort", value: "max" }],
  };
@@ -418,7 +418,7 @@ index 38e0b7e42e..f130ca04a8 100644
  const SUBSCRIPTION_USAGE = {
    window: { usedPercent: 0, windowDurationMins: 300, resetsAtMs: 1791465557000 },
    weekly: { usedPercent: 5, resetsAtMs: 1791763200000 },
-@@ -299,10 +299,10 @@ describe("MuseAdapter", () => {
+@@ -329,10 +329,10 @@ describe("MuseAdapter", () => {
    it.effect("stops at a Meta usage limit until every exhausted window resets", () =>
      Effect.gen(function* () {
        const fake = yield* makeMuse();
@@ -431,7 +431,7 @@ index 38e0b7e42e..f130ca04a8 100644
          },
        });
        yield* fake.emitHostWide("usage/changed", {
-@@ -322,8 +322,8 @@ describe("MuseAdapter", () => {
+@@ -352,8 +352,8 @@ describe("MuseAdapter", () => {
        assert.strictEqual(terminal.failure?.class, "usage_limit");
        assert.strictEqual(terminal.failure?.resetAt, "2026-10-08T13:19:17.000Z");
        assert.deepStrictEqual(
@@ -442,7 +442,7 @@ index 38e0b7e42e..f130ca04a8 100644
        );
        assert.isTrue(
          harness
-@@ -362,6 +362,36 @@ describe("MuseAdapter", () => {
+@@ -392,6 +392,36 @@ describe("MuseAdapter", () => {
      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
    );
  
@@ -480,7 +480,7 @@ index 38e0b7e42e..f130ca04a8 100644
      Effect.gen(function* () {
        const fake = yield* makeMuse();
 diff --git a/packages/provider-muse/src/server/adapter.ts b/packages/provider-muse/src/server/adapter.ts
-index ed59d4d35e..2cb8687a0f 100644
+index 096149f8b8..916334a950 100644
 --- a/packages/provider-muse/src/server/adapter.ts
 +++ b/packages/provider-muse/src/server/adapter.ts
 @@ -64,11 +64,7 @@ import {
@@ -537,7 +537,7 @@ index ed59d4d35e..2cb8687a0f 100644
        let closed = false;
        let broken = false;
        // Only idle host failures can be retried on this runtime.
-@@ -1311,12 +1316,12 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
+@@ -1318,12 +1323,12 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
        });
        const handleNotification = Effect.fnUntraced(function* (method: string, data: unknown) {
          const params = yield* decode(recordSchema, data);
@@ -555,7 +555,7 @@ index ed59d4d35e..2cb8687a0f 100644
            return;
          }
          if (params.sessionId !== nativeSessionId) return;
-@@ -1714,6 +1719,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
+@@ -1721,6 +1726,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
        );
        const launchHost = Effect.fnUntraced(function* () {
          const epoch = ++hostEpoch;
@@ -742,25 +742,26 @@ index e36e5fa242..226d19a338 100644
    },
  ) {
 diff --git a/packages/provider-muse/src/server/modelCatalog.test.ts b/packages/provider-muse/src/server/modelCatalog.test.ts
-index 277190c4d5..1eb78a1e54 100644
+index f02d613dc4..e8159a6c83 100644
 --- a/packages/provider-muse/src/server/modelCatalog.test.ts
 +++ b/packages/provider-muse/src/server/modelCatalog.test.ts
-@@ -1,8 +1,144 @@
+@@ -1,13 +1,146 @@
  import { describe, expect, it } from "@effect/vitest";
 +import { MuseSettings } from "../settings.ts";
 +import * as Effect from "effect/Effect";
 +import * as Fiber from "effect/Fiber";
 +import * as Schema from "effect/Schema";
 +import * as TestClock from "effect/testing/TestClock";
- 
--import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
+
 +import type { MuseSdkHost } from "./sdk.ts";
-+import {
-+  museModelCapabilities,
+ import {
+   museModelCapabilities,
 +  probeMuseHost,
-+  resolveMuseReasoningEffort,
-+} from "./modelCatalog.ts";
-+
+   resolveMuseProbeTimeoutMs,
+   resolveMuseReasoningEffort,
+   resolveMuseStartupTimeoutMs,
+ } from "./modelCatalog.ts";
+
 +const settings = Schema.decodeSync(MuseSettings)({});
 +const host = (
 +  catalog: Record<string, unknown>,
@@ -789,7 +790,7 @@ index 277190c4d5..1eb78a1e54 100644
 +  contextLimit: 1_000_000,
 +  ...extra,
 +});
- 
++
  describe("Muse model catalog", () => {
 +  it.effect("uses the labels, efforts and defaults that model/list sends", () =>
 +    Effect.gen(function* () {
@@ -892,12 +893,12 @@ index 277190c4d5..1eb78a1e54 100644
      const fallback = museModelCapabilities();
      expect(resolveMuseReasoningEffort(fallback, undefined)).toBe("high");
 diff --git a/packages/provider-muse/src/server/modelCatalog.ts b/packages/provider-muse/src/server/modelCatalog.ts
-index a99deca535..e1348096b8 100644
+index a0251b6e40..ee69cf1b50 100644
 --- a/packages/provider-muse/src/server/modelCatalog.ts
 +++ b/packages/provider-muse/src/server/modelCatalog.ts
-@@ -4,7 +4,9 @@ import { ModelCapabilities, ServerProviderModel } from "@t3tools/contracts";
- import { MuseSettings } from "../settings.ts";
+@@ -5,7 +5,9 @@ import { MuseSettings } from "../settings.ts";
  import { createModelCapabilities, getProviderOptionDescriptors } from "@t3tools/shared/model";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
  import * as Effect from "effect/Effect";
 +import * as Option from "effect/Option";
  import * as Schema from "effect/Schema";
@@ -905,7 +906,7 @@ index a99deca535..e1348096b8 100644
  import {
    createMuseSdkHost,
    createMuseSdkHostEffect,
-@@ -50,6 +52,7 @@ const ModelCatalogEntry = Schema.Struct({
+@@ -68,6 +70,7 @@ const ModelCatalogEntry = Schema.Struct({
  const decodeModelList = Schema.decodeUnknownEffect(
    Schema.Struct({ providerId: Schema.String, models: Schema.Array(ModelCatalogEntry) }),
  );
@@ -913,7 +914,7 @@ index a99deca535..e1348096b8 100644
  
  export function museModelCapabilities(
    model?: Pick<
-@@ -102,7 +105,12 @@ class MuseCatalogError extends Schema.TaggedError<MuseCatalogError>()("MuseCatal
+@@ -120,7 +123,12 @@ class MuseCatalogError extends Schema.TaggedError<MuseCatalogError>()("MuseCatal
    detail: Schema.String,
  }) {}
  
@@ -927,15 +928,15 @@ index a99deca535..e1348096b8 100644
    settings: MuseSettings,
    environment: NodeJS.ProcessEnv | undefined,
    cwd?: string,
-@@ -115,6 +123,7 @@ export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
+@@ -134,6 +142,7 @@ export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
          ...(environment ? { environment } : {}),
          ...(cwd ? { cwd } : {}),
          readOnly: true,
 +        experimentalApi: true,
-         startupTimeoutMs: resolveMuseStartupTimeoutMs(environment),
+         startupTimeoutMs: resolveMuseStartupTimeoutMs(platform, environment),
        },
        createHost,
-@@ -131,7 +140,7 @@ export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
+@@ -150,7 +159,7 @@ export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
      return yield* new MuseCatalogError({ detail: "Muse returned a catalog for another provider." });
    }
    const seen = new Set<string>();
@@ -944,7 +945,7 @@ index a99deca535..e1348096b8 100644
      if (model.providerId !== "meta" || seen.has(model.modelId)) return [];
      seen.add(model.modelId);
      const label = model.displayLabel.trim() || model.modelId;
-@@ -149,4 +158,13 @@ export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
+@@ -168,4 +177,13 @@ export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
        },
      ];
    });
@@ -1219,30 +1220,30 @@ index cfe5dd55f2..500f65e496 100644
 +  );
  });
 diff --git a/packages/provider-muse/src/server/status.ts b/packages/provider-muse/src/server/status.ts
-index 318e78c332..542eb1c60f 100644
+index 13c0cbea01..744b339cec 100644
 --- a/packages/provider-muse/src/server/status.ts
 +++ b/packages/provider-muse/src/server/status.ts
-@@ -1,5 +1,5 @@
-+import { type ServerProvider, ServerProviderModel } from "@t3tools/contracts";
- import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+@@ -1,4 +1,4 @@
 -import { ServerProviderModel } from "@t3tools/contracts";
++import { type ServerProvider, ServerProviderModel } from "@t3tools/contracts";
  import { MuseSettings } from "../settings.ts";
  import { resolveSpawnCommand } from "@t3tools/shared/shell";
- import * as DateTime from "effect/DateTime";
-@@ -11,10 +11,11 @@ import * as ChildProcess from "effect/process/ChildProcess";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+@@ -11,11 +11,12 @@ import * as ChildProcess from "effect/process/ChildProcess";
  import { createMuseSdkHost, makeMuseEnvironment } from "./sdk.ts";
  import { parseMuseVersion } from "./maintenance.ts";
  import {
 -  discoverMuseModels,
    museModelCapabilities,
 +  probeMuseHost,
+   resolveMuseProbeTimeoutMs,
    resolveMuseStartupTimeoutMs,
  } from "./modelCatalog.ts";
 +import type { MuseAccountState } from "./protocol.ts";
  import {
    buildServerProvider,
    COMPACT_SLASH_COMMAND,
-@@ -36,6 +37,36 @@ const MUSE_PRESENTATION = {
+@@ -37,6 +38,36 @@ const MUSE_PRESENTATION = {
  } as const;
  
  const FALLBACK_CAPABILITIES = museModelCapabilities();
@@ -1287,9 +1288,9 @@ index 318e78c332..542eb1c60f 100644
 +  const probe = yield* probeMuseHost(settings, museEnvironment, cwd, createHost).pipe(
      Effect.scoped,
 -    // Startup shares the override, so the catalog keeps its 4 seconds on top of it.
--    Effect.timeoutOption(resolveMuseStartupTimeoutMs(museEnvironment) + 4_000),
+-    Effect.timeoutOption(resolveMuseStartupTimeoutMs(platform, museEnvironment) + 4_000),
 +    // Reserve the catalog's four seconds and the optional account probe's two seconds.
-+    Effect.timeoutOption(resolveMuseStartupTimeoutMs(museEnvironment) + 6_000),
++    Effect.timeoutOption(resolveMuseStartupTimeoutMs(platform, museEnvironment) + 6_000),
      Effect.result,
    );
 -  if (Result.isFailure(catalog) || Option.isNone(catalog.success)) {

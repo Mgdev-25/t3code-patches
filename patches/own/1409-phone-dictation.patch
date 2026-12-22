@@ -1,8 +1,8 @@
 diff --git a/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
-index 55ba63693b..fc3bfe6d11 100644
+index ca00192ec8..d5b151aa80 100644
 --- a/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
 +++ b/apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
-@@ -1,11 +1,12 @@
+@@ -1,11 +1,13 @@
  import { ReadAloudSection } from "./ReadAloudSection";
 -import { type M, msg, useGT, useMessages, type Msg } from "gt-react-native";
 +import { type M, msg, useLocale, useGT, useMessages, type Msg } from "gt-react-native";
@@ -12,11 +12,12 @@ index 55ba63693b..fc3bfe6d11 100644
  import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
  import { useNavigation } from "@react-navigation/native";
  import { useState } from "react";
++import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 +import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
  import { Linking, Platform, useWindowDimensions, View } from "react-native";
  import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
  import { useSafeAreaInsets } from "react-native-safe-area-context";
-@@ -25,6 +26,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
+@@ -25,6 +27,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
  import { ListRowLayout } from "../../components/ui/ListRowLayout";
  import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
  import { ListRow } from "../../components/ui/ListRow";
@@ -24,24 +25,15 @@ index 55ba63693b..fc3bfe6d11 100644
  import * as Dialog from "../../components/ui/Dialog";
  import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
  import {
-@@ -32,9 +34,15 @@ import {
+@@ -32,6 +35,7 @@ import {
    cloudVoiceConnectionAtom,
    voiceConnectionAtom,
    voiceGrantAtom,
 +  voiceSpeechStatusAtom,
    hasEnvironmentVoiceCapture,
  } from "../voice-input/voiceDestination";
--import { EnvironmentVoiceStatus, LocalModelChoice, VoiceStatusRow } from "./VoiceModelSection";
-+import {
-+  languageLabel,
-+  EnvironmentVoiceStatus,
-+  LocalModelChoice,
-+  VoiceStatusRow,
-+} from "./VoiceModelSection";
- import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
- import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
- import type { EnvironmentId } from "@t3tools/contracts";
-@@ -222,6 +230,71 @@ function EnvironmentMethodSections({
+ import {
+@@ -228,6 +232,71 @@ function EnvironmentMethodSections({
    );
  }
  
@@ -70,10 +62,10 @@ index 55ba63693b..fc3bfe6d11 100644
 +    : "auto";
 +  const resolved = model ? effectiveSpeechLanguage(model, preference) : preference;
 +  const autoLabel = gt`Auto-detect`;
-+  const resolvedLabel = resolved === "auto" ? autoLabel : languageLabel(resolved, locale);
++  const resolvedLabel = resolved === "auto" ? autoLabel : speechLanguageLabel(resolved, locale);
 +  const label =
 +    preference !== "auto" && preference !== resolved
-+      ? gt`${{ resolvedLabel }} (${{ language: languageLabel(preference, locale) }} unavailable)`
++      ? gt`${{ resolvedLabel }} (${{ language: speechLanguageLabel(preference, locale) }} unavailable)`
 +      : preference === "auto" && resolved !== "auto"
 +        ? gt`Auto (${{ resolvedLabel }})`
 +        : resolvedLabel;
@@ -90,12 +82,12 @@ index 55ba63693b..fc3bfe6d11 100644
 +            {[
 +              "auto",
 +              ...[...model.languages].sort((a, b) =>
-+                languageLabel(a, locale).localeCompare(languageLabel(b, locale)),
++                speechLanguageLabel(a, locale).localeCompare(speechLanguageLabel(b, locale)),
 +              ),
 +            ].map((code) => (
 +              <ListChoiceRow
 +                key={code}
-+                label={code === "auto" ? autoLabel : languageLabel(code, locale)}
++                label={code === "auto" ? autoLabel : speechLanguageLabel(code, locale)}
 +                selected={preference === code}
 +                onPress={() => {
 +                  void savePreferences({ speechLanguage: code });
@@ -113,7 +105,7 @@ index 55ba63693b..fc3bfe6d11 100644
  function useGrantEnvironment() {
    const grant = useAtomValue(voiceGrantAtom);
    const { environments, isReady } = useEnvironments();
-@@ -447,6 +520,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
+@@ -453,6 +522,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
          contentContainerClassName="gap-3 px-5 pt-4"
          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
        >
@@ -122,7 +114,7 @@ index 55ba63693b..fc3bfe6d11 100644
            <EnvironmentMethodSections environment={grantEnvironment} grant={grant} />
          ) : environments.length > 0 ? (
 diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
-index 78b48bb119..2e4c9e0dd1 100644
+index e41d87024b..b83648821f 100644
 --- a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
 +++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
 @@ -30,6 +30,7 @@ import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
@@ -133,8 +125,8 @@ index 78b48bb119..2e4c9e0dd1 100644
    cloudVoiceKeysAtom,
    voiceGrantAtom,
    voiceRouteAtom,
-@@ -163,6 +164,7 @@ export const voiceInputAtom = Atom.make((get) => {
-     recorder,
+@@ -171,6 +172,7 @@ export const voiceInputAtom = Atom.make((get) => {
+     recordingDurationMillis: () => recorder.getStatus()?.durationMillis,
      canStart: (rawAudio) =>
        rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
 +    postProcess: postProcessVoiceTranscript,
@@ -224,7 +216,7 @@ index f755ba8df1..6fa57172e4 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.ts b/apps/mobile/src/features/voice-input/voiceDestination.ts
-index 61e69c5640..4238665080 100644
+index ae6fd7bdc2..280813ca99 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.ts
 +++ b/apps/mobile/src/features/voice-input/voiceDestination.ts
 @@ -6,6 +6,7 @@ import {
@@ -243,7 +235,7 @@ index 61e69c5640..4238665080 100644
    transcribeCloudPcm,
    getEnvironmentSpeechStatus,
    prewarmEnvironmentSpeech,
-@@ -30,6 +32,7 @@ import { requireOptionalNativeModule } from "expo";
+@@ -31,6 +33,7 @@ import { File } from "expo-file-system";
  import { fetch as expoFetch } from "expo/fetch";
  
  import { appAtomRegistry } from "../../state/atom-registry";
@@ -251,7 +243,7 @@ index 61e69c5640..4238665080 100644
  import { environmentPresentations } from "../../state/presentation";
  import { environmentSession, sessionHasScope } from "../../state/session";
  import { connectionAtomRuntime } from "../../connection/runtime";
-@@ -169,6 +172,8 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart:
+@@ -170,6 +173,8 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart:
  function environmentTranscriber(
    prepared: PreparedConnection,
    canSend: () => boolean,
@@ -260,7 +252,7 @@ index 61e69c5640..4238665080 100644
    cloud?: CloudDestination,
  ) {
    const provider = cloud?.provider;
-@@ -178,7 +183,7 @@ function environmentTranscriber(
+@@ -181,7 +186,7 @@ function environmentTranscriber(
      prepare: async (signal) => {
        if (provider) {
          await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
@@ -269,7 +261,7 @@ index 61e69c5640..4238665080 100644
        }
        const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
        if (!status.supported)
-@@ -198,9 +203,9 @@ function environmentTranscriber(
+@@ -201,9 +206,9 @@ function environmentTranscriber(
                languages: status.languages,
                supportsLanguageDetection: status.supportsLanguageDetection ?? false,
              },
@@ -279,9 +271,9 @@ index 61e69c5640..4238665080 100644
 -        : "auto";
 +        : speechLanguage;
      },
+     readM4a: useM4a ? (uri) => new File(uri).bytes() : undefined,
      decode: decodeRecording,
-     upload: async (pcm, signal) =>
-@@ -211,14 +216,18 @@ function environmentTranscriber(
+@@ -215,14 +220,18 @@ function environmentTranscriber(
                  prepared,
                  provider,
                  pcm,
@@ -302,7 +294,7 @@ index 61e69c5640..4238665080 100644
                  canSend,
                ),
            signal,
-@@ -228,6 +237,37 @@ function environmentTranscriber(
+@@ -232,6 +241,37 @@ function environmentTranscriber(
    });
  }
  
@@ -340,7 +332,7 @@ index 61e69c5640..4238665080 100644
  const speechAtom = <A, E>(
    id: EnvironmentId,
    read: (prepared: PreparedConnection) => Effect.Effect<A, E, HttpClient.HttpClient>,
-@@ -266,6 +306,11 @@ export const voiceSpeechBenchmarksAtom = Atom.family((id: EnvironmentId) =>
+@@ -270,6 +310,11 @@ export const voiceSpeechBenchmarksAtom = Atom.family((id: EnvironmentId) =>
    speechAtom(id, (prepared) => getEnvironmentSpeechModels(prepared, true)),
  );
  
@@ -352,7 +344,7 @@ index 61e69c5640..4238665080 100644
  // null selects on-device; a grant with no usable transcriber must never fall back.
  export const voiceRouteAtom = Atom.make((get) => {
    const grant = get(voiceGrantAtom);
-@@ -275,13 +320,23 @@ export const voiceRouteAtom = Atom.make((get) => {
+@@ -279,13 +324,23 @@ export const voiceRouteAtom = Atom.make((get) => {
      grant.destination.environmentId,
    );
    const connection = get(connectionAtom);
@@ -378,10 +370,10 @@ index 61e69c5640..4238665080 100644
    };
 diff --git a/apps/mobile/src/features/voice-input/voiceServerSettings.test.ts b/apps/mobile/src/features/voice-input/voiceServerSettings.test.ts
 new file mode 100644
-index 0000000000..e3844ae015
+index 0000000000..c10e6f2f0a
 --- /dev/null
 +++ b/apps/mobile/src/features/voice-input/voiceServerSettings.test.ts
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,225 @@
 +import { EnvironmentId, type SpeechCustomWords } from "@t3tools/contracts";
 +import * as Effect from "effect/Effect";
 +import { Atom, AsyncResult } from "effect/reactivity";
@@ -419,6 +411,7 @@ index 0000000000..e3844ae015
 +  requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
 +}));
 +vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
++vi.mock("expo-file-system", () => ({ File: class {} }));
 +vi.mock("./voiceGrantStorage", () => ({
 +  readVoiceGrant: async () => null,
 +  writeVoiceGrant: vi.fn(),
@@ -607,26 +600,37 @@ index 0000000000..e3844ae015
 +  }
 +});
 diff --git a/apps/mobile/src/lib/storage.test.ts b/apps/mobile/src/lib/storage.test.ts
-index b1629e5bc6..396121cfbe 100644
+index 2c143600cf..f4a11f009c 100644
 --- a/apps/mobile/src/lib/storage.test.ts
 +++ b/apps/mobile/src/lib/storage.test.ts
-@@ -121,6 +121,14 @@ describe("mobile connection storage", () => {
-     });
-   });
+@@ -174,6 +174,25 @@ describe("mobile connection storage", () => {
+       }).pipe(Effect.provide(PreferencesLayer)),
+   );
  
-+  it("persists the transcription language and ignores invalid stored values", async () => {
-+    await savePreferencesPatch({ speechLanguage: "de" });
-+    await savePreferencesPatch({ baseFontSize: 18 });
-+    await expect(loadPreferences()).resolves.toEqual({ speechLanguage: "de", baseFontSize: 18 });
-+    mocks.setPreferencesJson(JSON.stringify({ speechLanguage: "x", baseFontSize: 18 }), 100);
-+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 18 });
-+  });
++  it.effect("persists the transcription language when another preference changes", () =>
++    Effect.gen(function* () {
++      yield* savePreferencesPatch({ speechLanguage: "de" });
++      yield* savePreferencesPatch({ baseFontSize: 18 });
++      expect(yield* loadPreferences).toEqual({ speechLanguage: "de", baseFontSize: 18 });
++      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({
++        speechLanguage: "de",
++        baseFontSize: 18,
++      });
++    }).pipe(Effect.provide(PreferencesLayer)),
++  );
 +
-   it("falls back to secure storage when SQLite cannot save preferences", async () => {
-     mocks.setDatabaseFailures(true, true);
-     await expect(savePreferencesPatch({ baseFontSize: 19 })).resolves.toEqual({ baseFontSize: 19 });
++  it.effect("ignores an invalid stored transcription language", () =>
++    Effect.gen(function* () {
++      mocks.setPreferencesJson(JSON.stringify({ speechLanguage: "x", baseFontSize: 18 }), 100);
++      expect(yield* loadPreferences).toEqual({ baseFontSize: 18 });
++    }).pipe(Effect.provide(PreferencesLayer)),
++  );
++
+   it.effect("persists tab order locally and retains it when another preference changes", () =>
+     Effect.gen(function* () {
+       const navigationTabOrder = ["usage", "threads", "pullRequests"];
 diff --git a/apps/mobile/src/persistence/mobile-preferences.ts b/apps/mobile/src/persistence/mobile-preferences.ts
-index 81e71d69b8..6196f4c685 100644
+index 5915069311..9515bff2df 100644
 --- a/apps/mobile/src/persistence/mobile-preferences.ts
 +++ b/apps/mobile/src/persistence/mobile-preferences.ts
 @@ -26,6 +26,7 @@ import {
@@ -653,7 +657,7 @@ index 81e71d69b8..6196f4c685 100644
    readonly microphones?: ReadonlyArray<MicrophoneEntry>;
    readonly dictationEnabled?: boolean;
    readonly rawAudioEnabled?: boolean;
-@@ -301,6 +304,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+@@ -302,6 +305,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
      streamingHapticsEnabled?: boolean;
      resizeImageAttachments?: boolean;
      language?: string;
@@ -661,7 +665,7 @@ index 81e71d69b8..6196f4c685 100644
      microphones?: ReadonlyArray<MicrophoneEntry>;
      dictationEnabled?: boolean;
      rawAudioEnabled?: boolean;
-@@ -479,6 +483,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+@@ -481,6 +485,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
    if (typeof parsed.rawAudioEnabled === "boolean") {
      preferences.rawAudioEnabled = parsed.rawAudioEnabled;
    }
@@ -672,23 +676,23 @@ index 81e71d69b8..6196f4c685 100644
      preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {
        if (typeof entry !== "object" || entry === null || !isMicrophoneKind(entry.kind)) return [];
 diff --git a/docs/user/voice-input.md b/docs/user/voice-input.md
-index 1ee22f2808..e2484cbf7b 100644
+index 13bef5b4ad..12181eb8ab 100644
 --- a/docs/user/voice-input.md
 +++ b/docs/user/voice-input.md
-@@ -20,7 +20,7 @@ These destinations apply to dictation. With **Raw audio**, the WAV can upload to
+@@ -20,7 +20,7 @@ These destinations apply to dictation. With **Raw audio**, the recording can upl
    - **On this Mac (Apple Speech)** (macOS 26+ desktop): Transcribes locally on your Mac (silence filtering and filler removal unavailable; dictionary applies only with cleanup enabled).
    - **A connected environment**: Sends audio over your authenticated connection to transcribe locally on that host and discards the audio. Never silently fails over to another host.
    - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. For OpenRouter you can choose **Sign in with OpenRouter** instead of pasting a key. Dictation starts on a default OpenRouter model; each user can pick another from its live STT catalog in **Settings → Voice**, and T3 Code requests zero data retention.
 -- **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep T3 Code open while dictating on Android.
 +- **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on** (and choose **Transcription language**; defaults to auto-detect, does not affect on-device dictation). Keep T3 Code open while dictating on Android.
  
- ## Where settings live
+ When a client sends an M4A recording for local transcription, the host needs FFmpeg on its PATH to decode it. Cloud dictation can forward M4A without FFmpeg.
  
 diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
-index a3752fa4fa..99e3a984ac 100644
+index d9fa3c93ee..4da02aa8ac 100644
 --- a/apps/mobile/src/i18n/translations/de.json
 +++ b/apps/mobile/src/i18n/translations/de.json
-@@ -12392,2 +12392,6 @@
+@@ -12513,2 +12513,6 @@
    "f643b88554b29310": "Diktieren auf diesem Gerät erfordert iOS 26 oder neuer, ein unterstütztes Gerät und eine unterstützte Sprache. Das Diktieren deiner Tastatur ist davon unabhängig.",
 +  "367d6eada6cd6d2e": "Automatisch erkennen",
 +  "da6773ad7eef2a5f": [["resolvedLabel"], " (", ["language"], " nicht verfügbar)"],
@@ -696,10 +700,10 @@ index a3752fa4fa..99e3a984ac 100644
 +  "44d69927a8fbc618": "Transkriptionssprache",
    "e24e7413a7f190ff": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste. Ein kabelgebundenes oder Bluetooth-Mikrofon wird beim ersten Diktieren mit ihm namentlich hinzugefügt; bis dahin fällt es unter „Sonstige“. Wische auf einem benannten Mikrofon nach links, um es zu vergessen. Android verwendet eventuell trotzdem ein anderes Mikrofon, wenn das bevorzugte nicht geroutet werden kann.",
 diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
-index 2b4aad8f44..17da078ad4 100644
+index 2474c95e2a..8984e11910 100644
 --- a/apps/mobile/src/i18n/translations/en.json
 +++ b/apps/mobile/src/i18n/translations/en.json
-@@ -12163,2 +12163,6 @@
+@@ -12282,2 +12282,6 @@
    "f643b88554b29310": "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
 +  "367d6eada6cd6d2e": "Auto-detect",
 +  "da6773ad7eef2a5f": [["resolvedLabel"], " (", ["language"], " unavailable)"],
@@ -707,10 +711,10 @@ index 2b4aad8f44..17da078ad4 100644
 +  "44d69927a8fbc618": "Transcription language",
    "e24e7413a7f190ff": "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it. Android may still use a different microphone if the preferred one can’t be routed.",
 diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
-index 914a175aef..b1cf08d115 100644
+index 44fd867f96..ef43edb824 100644
 --- a/apps/mobile/src/i18n/translations/es.json
 +++ b/apps/mobile/src/i18n/translations/es.json
-@@ -12368,2 +12368,6 @@
+@@ -12493,2 +12493,6 @@
    "f643b88554b29310": "El dictado en este dispositivo requiere iOS 26 o posterior, un dispositivo compatible y un idioma compatible. El dictado de tu teclado es independiente.",
 +  "367d6eada6cd6d2e": "Detección automática",
 +  "da6773ad7eef2a5f": [["resolvedLabel"], " (", ["language"], " no disponible)"],
@@ -718,10 +722,10 @@ index 914a175aef..b1cf08d115 100644
 +  "44d69927a8fbc618": "Idioma de transcripción",
    "e24e7413a7f190ff": "La entrada de voz usa el primer micrófono conectado de esta lista. Un micrófono con cable o Bluetooth se añade por su nombre la primera vez que dictas con él conectado; hasta entonces aparece en Otros. Desliza hacia la izquierda sobre un micrófono con nombre para olvidarlo. Android puede usar otro micrófono si no puede enrutar el preferido.",
 diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
-index c189d439c9..dec1134da6 100644
+index dfb45b1a00..63ffbb3713 100644
 --- a/apps/mobile/src/i18n/translations/fr.json
 +++ b/apps/mobile/src/i18n/translations/fr.json
-@@ -12418,2 +12418,6 @@
+@@ -12543,2 +12543,6 @@
    "f643b88554b29310": "La dictée sur cet appareil nécessite iOS 26 ou une version ultérieure, un appareil compatible et une langue prise en charge. La dictée de votre clavier est distincte.",
 +  "367d6eada6cd6d2e": "Détection automatique",
 +  "da6773ad7eef2a5f": [["resolvedLabel"], " (", ["language"], " indisponible)"],
@@ -729,10 +733,10 @@ index c189d439c9..dec1134da6 100644
 +  "44d69927a8fbc618": "Langue de transcription",
    "e24e7413a7f190ff": "La saisie vocale utilise le premier microphone connecté de cette liste. Un microphone filaire ou Bluetooth est ajouté par son nom la première fois que vous dictez avec lui ; d’ici là, il est classé dans Autre. Balayez vers la gauche sur un microphone nommé pour l’oublier. Android peut quand même utiliser un autre microphone si le microphone préféré ne peut pas être sélectionné.",
 diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
-index 1cbc3e2436..42a63f7963 100644
+index 9cb9e29e2f..8d25b19461 100644
 --- a/apps/mobile/src/i18n/translations/ja.json
 +++ b/apps/mobile/src/i18n/translations/ja.json
-@@ -11713,2 +11713,6 @@
+@@ -11837,2 +11837,6 @@
    "f643b88554b29310": "このデバイスでの音声入力には、iOS 26 以降、対応デバイス、対応言語が必要です。キーボードの音声入力とは別のものです。",
 +  "367d6eada6cd6d2e": "自動検出",
 +  "da6773ad7eef2a5f": [["resolvedLabel"], "（", ["language"], " は利用不可）"],
@@ -740,10 +744,10 @@ index 1cbc3e2436..42a63f7963 100644
 +  "44d69927a8fbc618": "文字起こしの言語",
    "e24e7413a7f190ff": "音声入力には、この一覧で最初に接続されているマイクを使用します。有線または Bluetooth のマイクは、接続した状態で初めて音声入力したときに名前付きで追加されます。それまでは「その他」に含まれます。名前付きのマイクを左にスワイプすると削除できます。優先するマイクにルーティングできない場合、Android は別のマイクを使うことがあります。",
 diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
-index 9aa9c0e9f7..7abd2cb233 100644
+index 14a894df37..be90540075 100644
 --- a/apps/mobile/src/i18n/translations/ko.json
 +++ b/apps/mobile/src/i18n/translations/ko.json
-@@ -11619,2 +11619,6 @@
+@@ -11741,2 +11741,6 @@
    "f643b88554b29310": "이 기기에서 받아쓰기를 사용하려면 iOS 26 이상, 지원 기기, 지원 언어가 필요합니다. 키보드의 받아쓰기와는 별개입니다.",
 +  "367d6eada6cd6d2e": "자동 감지",
 +  "da6773ad7eef2a5f": [["resolvedLabel"], "(", ["language"], " 사용 불가)"],
@@ -751,10 +755,10 @@ index 9aa9c0e9f7..7abd2cb233 100644
 +  "44d69927a8fbc618": "받아쓰기 언어",
    "e24e7413a7f190ff": "음성 입력은 이 목록에서 처음으로 연결된 마이크를 사용합니다. 유선 또는 블루투스 마이크는 연결된 상태에서 처음 받아쓰기할 때 이름으로 추가되며, 그 전까지는 기타에 포함됩니다. 이름이 있는 마이크를 삭제하려면 왼쪽으로 스와이프하세요. 선호하는 마이크로 연결할 수 없으면 Android가 다른 마이크를 사용할 수 있습니다.",
 diff --git a/apps/mobile/src/i18n/translations/pl.json b/apps/mobile/src/i18n/translations/pl.json
-index f5a649e1f7..c4274fd1b9 100644
+index d5af6f8d1f..8845123012 100644
 --- a/apps/mobile/src/i18n/translations/pl.json
 +++ b/apps/mobile/src/i18n/translations/pl.json
-@@ -13385,2 +13385,6 @@
+@@ -13510,2 +13510,6 @@
    "f643b88554b29310": "Dyktowanie na tym urządzeniu wymaga iOS 26 lub nowszego, obsługiwanego urządzenia i obsługiwanego języka. Dyktowanie klawiatury jest osobne.",
 +  "367d6eada6cd6d2e": "Automatyczne wykrywanie",
 +  "da6773ad7eef2a5f": [["resolvedLabel"], " (", ["language"], " niedostępny)"],
@@ -762,10 +766,10 @@ index f5a649e1f7..c4274fd1b9 100644
 +  "44d69927a8fbc618": "Język transkrypcji",
    "e24e7413a7f190ff": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć. Android może nadal używać innego mikrofonu, jeśli preferowanego nie da się skierować.",
 diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
-index 21fa9e65cb..e39c4ecad9 100644
+index 99d27eb543..e78ce19e4e 100644
 --- a/apps/mobile/src/i18n/translations/pt-BR.json
 +++ b/apps/mobile/src/i18n/translations/pt-BR.json
-@@ -12351,2 +12351,6 @@
+@@ -12476,2 +12476,6 @@
    "f643b88554b29310": "O ditado neste dispositivo exige iOS 26 ou posterior, um dispositivo compatível e um idioma compatível. O ditado do seu teclado é separado.",
 +  "367d6eada6cd6d2e": "Detectar automaticamente",
 +  "da6773ad7eef2a5f": [["resolvedLabel"], " (", ["language"], " indisponível)"],
@@ -773,10 +777,10 @@ index 21fa9e65cb..e39c4ecad9 100644
 +  "44d69927a8fbc618": "Idioma da transcrição",
    "e24e7413a7f190ff": "A entrada de voz usa o primeiro microfone conectado desta lista. Um microfone com fio ou Bluetooth é adicionado pelo nome na primeira vez que você dita com ele conectado; até lá, ele fica em Outros. Deslize para a esquerda em um microfone com nome para esquecê-lo. O Android ainda pode usar outro microfone se o preferido não puder ser roteado.",
 diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
-index 9223497577..2a56bded63 100644
+index de17b18657..f0f96b22b5 100644
 --- a/apps/mobile/src/i18n/translations/ru.json
 +++ b/apps/mobile/src/i18n/translations/ru.json
-@@ -13149,2 +13149,6 @@
+@@ -13274,2 +13274,6 @@
    "f643b88554b29310": "Для диктовки на этом устройстве нужны iOS 26 или новее, поддерживаемое устройство и поддерживаемый язык. Диктовка клавиатуры работает отдельно.",
 +  "367d6eada6cd6d2e": "Автоопределение",
 +  "da6773ad7eef2a5f": [["resolvedLabel"], " (", ["language"], " недоступен)"],
@@ -784,10 +788,10 @@ index 9223497577..2a56bded63 100644
 +  "44d69927a8fbc618": "Язык расшифровки",
    "e24e7413a7f190ff": "Голосовой ввод использует первый подключённый микрофон из этого списка. Проводной или Bluetooth-микрофон добавляется по имени, когда вы впервые диктуете с ним; до этого он попадает в «Другой». Смахните влево по названию микрофона, чтобы забыть его. Android всё равно может использовать другой микрофон, если предпочтительный нельзя подключить.",
 diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
-index d28869fa10..e56abfd69e 100644
+index 1df23260bd..f23f943151 100644
 --- a/apps/mobile/src/i18n/translations/sv.json
 +++ b/apps/mobile/src/i18n/translations/sv.json
-@@ -12258,2 +12258,6 @@
+@@ -12377,2 +12377,6 @@
    "f643b88554b29310": "Diktering på den här enheten kräver iOS 26 eller senare, en enhet som stöds och ett språk som stöds. Tangentbordets diktering är separat.",
 +  "367d6eada6cd6d2e": "Identifiera automatiskt",
 +  "da6773ad7eef2a5f": [["resolvedLabel"], " (", ["language"], " är inte tillgängligt)"],
@@ -795,10 +799,10 @@ index d28869fa10..e56abfd69e 100644
 +  "44d69927a8fbc618": "Transkriberingsspråk",
    "e24e7413a7f190ff": "Röstinmatning använder den första anslutna mikrofonen i listan. En trådbunden mikrofon eller Bluetooth-mikrofon läggs till med namn första gången du dikterar med den ansluten; fram till dess hamnar den under Annan. Svep åt vänster på en namngiven mikrofon för att glömma den. Android kan ändå använda en annan mikrofon om den föredragna inte kan dirigeras.",
 diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
-index 2a1eb46bc0..da89a1daa7 100644
+index 1aaaf8589e..fe63319605 100644
 --- a/apps/mobile/src/i18n/translations/zh.json
 +++ b/apps/mobile/src/i18n/translations/zh.json
-@@ -11320,2 +11320,6 @@
+@@ -11444,2 +11444,6 @@
    "f643b88554b29310": "在此设备上听写需要 iOS 26 或更高版本、受支持的设备和受支持的语言。键盘的听写是单独的功能。",
 +  "367d6eada6cd6d2e": "自动检测",
 +  "da6773ad7eef2a5f": [["resolvedLabel"], "（", ["language"], " 不可用）"],
