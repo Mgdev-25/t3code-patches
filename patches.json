@@ -235,6 +235,15 @@
       "summary": "Skips the checks-passed wake of a watched pull request while auto-merge is on, and sends it if auto-merge is turned off with the checks still green.",
       "check": "In apps/server run vp test run src/orchestration-v2/pullRequestWatch.test.ts src/orchestration-v2/PullRequestWatchReactor.test.ts. Watch a pull request with auto-merge on and checks running: when they pass, the thread gets no wake, the saved watch keeps the pass as not told, and the merge wake arrives. Turn auto-merge off before the merge with the checks green: the checks-passed wake arrives on the next sweep, also on a host whose fingerprint does not show auto-merge, after a read with an approval placeholder or no checks, and on the first sweep after a server restart. New comments that arrive with the pass wake the thread without the passed line, and are not repeated later. Failed or finished checks, checks that await approval, conflicts, a needed rebase, no checks, removal from the merge queue, close and merge still wake with auto-merge on. Checks that were green before the watch never wake. Morgan authorized this feature exception on 2026-12-22 in t3code-patches issue 122.",
       "dropWhen": "Upstream skips the checks-passed wake of a watched pull request while auto-merge is on, keeps every other wake, and still tells the pass when auto-merge is turned off."
+    },
+    {
+      "id": "125-android-secret-card-indicator",
+      "bug": 125,
+      "file": "patches/own/125-android-secret-card-indicator.patch",
+      "title": "Show Android secret-card indicator pill and lock icon",
+      "summary": "Shows a tappable lock pill above the mobile composer that scrolls to a waiting secret card and renders a lock icon for waiting user-only secret cards in thread list rows.",
+      "check": "In packages/client-runtime run vp test run src/work-log/threadFeed.test.ts src/state/threadShell.test.ts src/secretRequest.test.ts src/state/threadInbox.test.ts; in apps/mobile run T3_MOBILE_TEST_PLATFORM=android vp test run src/features/threads/floating-working-control.test.tsx src/features/threads/thread-list-items.test.tsx src/state/use-thread-selection.test.ts src/features/threads/SecretRequestCard.autofill.test.tsx src/features/threads/threadList.test.ts and effect-tsgo tsrs --noEmit. When an active or detached secret_request card is waiting in a thread, ThreadDetailScreen shows an interactive indigo lock pill ('Secret requested' / '<n> secrets requested') above the composer that dismisses the keyboard and jumps straight to the newest secret card, while thread list rows and detail-derived shells show the lock.fill Input badge (keeping questionmark.circle.fill for standard ask_question forms). Tracked in t3code-patches issue 125.",
+      "dropWhen": "Upstream apps/mobile shows a docked/pinned indicator with jump-to-card for waiting secret_request cards inside ThreadDetailScreen and renders a distinct lock icon for waiting secret requests in thread list rows and threadDetailToShell."
     }
   ]
 }
