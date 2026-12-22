@@ -1,15 +1,6 @@
 {
   "keepDays": 10,
-  "upstream": [
-    {
-      "pr": 25165,
-      "head": "5307cf0ae782afa6ecb7c11e90d9a1cee9b7ee84",
-      "bug": 1410,
-      "file": "patches/upstream/pr-25165.patch",
-      "title": "Muse Code usage limits",
-      "summary": "Shows Muse Code subscription usage in Usage and Limits."
-    }
-  ],
+  "upstream": [],
   "own": [
     {
       "id": "1578-antigravity-prompt-cleanup",
@@ -118,15 +109,6 @@
       "summary": "Preserves pending forms across reboot and blocks restart continuations and queued runs until the form is answered or dismissed.",
       "check": "Run vp test run apps/server/src/process/agentScope.test.ts apps/server/src/orchestration-v2/ProviderSessionManager.test.ts apps/server/src/orchestration-v2/ProjectionStore.test.ts apps/server/src/orchestration-v2/runtimeLayer.test.ts: agent scopes include --property=Before=t3code.service when T3_BOOT_SERVICE_UNIT is set, shutdown drops late exit cancellations so user_input stays pending, restartContinuationBlocked and canStartQueuedRun/startNextQueuedRunOnce block while a message-mode user_input form is pending, and answering or dismissing the form resumes and drains waiting runs. Tracked in t3code-patches issues 44 and 62 and Shell issue 1716.",
       "dropWhen": "Upstream agentScope orders transient agent scopes before T3_BOOT_SERVICE_UNIT on reboot, ProviderSessionManager drops late exit cancellations during programmatic server shutdown, and RestartBackgroundNote, ProjectionStore, and Orchestrator block continuations and queued runs while a pending user_input form waits in message mode."
-    },
-    {
-      "id": "44-muse-usage-cache",
-      "bug": 44,
-      "file": "patches/own/44-muse-usage-cache.patch",
-      "title": "Cache Muse usage limits across restarts",
-      "summary": "Persists the latest verified Muse subscription usage limits to an atomic JSON file so Limits shows bars right after a reboot.",
-      "check": "Run vp test run packages/provider-muse/src/server/usageCache.test.ts packages/provider-muse/src/server/usageProbe.test.ts: verified email logins restore unexpired limits with original checkedAt after restart, account switch or logout or label-only login never restores stale limits, expired or corrupt entries are dropped, and newer live reads win. Morgan's feature exception of 2026-11-26 in Shell issue 1716 and t3code-patches issue 44.",
-      "dropWhen": "Upstream provider-muse persists verified subscription usage limits across server restarts without a database migration."
     },
     {
       "id": "48-android-navigation-config-changes",
