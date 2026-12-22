@@ -1,0 +1,615 @@
+diff --git c/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts w/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
+index 05d837aa..2a4f6ca9 100644
+--- c/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
++++ w/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
+@@ -17,6 +17,7 @@ import {
+   ThreadId,
+ } from "@t3tools/contracts";
+ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
++import type { ProviderChangeRequestWatchFingerprint } from "@t3tools/source-control-core/server/PullRequestProvider";
+ import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+ import * as DateTime from "effect/DateTime";
+ import * as Deferred from "effect/Deferred";
+@@ -1440,6 +1441,252 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
+     return { threadId, key, watch, snapshotSyncedAt };
+   });
+ 
++  const watchUnderAutoMerge = Effect.fnUntraced(function* (
++    name: string,
++    fingerprint: ProviderChangeRequestWatchFingerprint | null = null,
++  ) {
++    const orchestrator = yield* Orchestrator.OrchestratorV2;
++    const { threadId } = yield* createWatchedThread(name);
++    const host = {
++      detail: {
++        ...watchedPullRequestDetail({
++          projectId: ProjectId.make(`${threadId}-project`),
++          number: 7,
++          at: "2026-10-02T12:00:00.000Z",
++        }),
++        autoMergeEnabled: true,
++        checks: [{ name: "test", status: "pending", description: null, url: null }],
++      } as PullRequestDetail,
++      /** What the server's cache still answers until a read drops it. */
++      cached: undefined as PullRequestDetail | undefined,
++      comments: [] as ReadonlyArray<PullRequestComment>,
++      activityReads: 0,
++    };
++    const makeReactor = PullRequestWatchReactor.makeFromSource.pipe(
++      Effect.provide(
++        Layer.mergeAll(
++          NodeServices.layer,
++          NodeCrypto.layer,
++          layerWatchSource({
++            detail: () => Effect.sync(() => host.cached ?? host.detail),
++            activity: () =>
++              Effect.sync(() => {
++                host.activityReads++;
++                return {
++                  comments: host.comments,
++                  commentCount: host.comments.length,
++                  commentsTruncated: false,
++                  reviewThreads: [],
++                  commits: [],
++                };
++              }),
++            watchFingerprint: () => Effect.succeed(fingerprint),
++            invalidate: () =>
++              Effect.sync(() => {
++                host.cached = undefined;
++              }),
++          }),
++        ),
++      ),
++    );
++    const reactor = yield* makeReactor;
++    const sweep = TestClock.adjust("2 minutes").pipe(Effect.andThen(reactor.sweep));
++    /** The first sweep of a new reactor, which keeps the saved watch and the server's cache. */
++    const sweepAfterRestart = Effect.flatMap(makeReactor, (restarted) => restarted.sweep);
++    const summaries = Effect.map(
++      orchestrator.getThreadRecords(threadId, ["messages"]),
++      ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
++    );
++    const watch = Effect.map(
++      orchestrator.getThreadShell(threadId),
++      (thread) => thread?.pullRequests?.[0]?.watch,
++    );
++    const checks = (status: "pending" | "success" | "failure"): PullRequestDetail["checks"] => [
++      { name: "test", status, description: null, url: null },
++    ];
++    // The first read takes the baseline while CI runs.
++    yield* reactor.sweep;
++    assert.isTrue((yield* watch)?.checksPending);
++    return { host, makeReactor, sweep, sweepAfterRestart, summaries, watch, checks };
++  });
++
++  it.effect.each([
++    ["no fingerprint", null],
++    ["a fingerprint without auto-merge", { status: "same", remarks: "same" }],
++  ] as const)("owes a passed wake while auto-merge is on, for a host with %s", ([name, print]) =>
++    Effect.gen(function* () {
++      const test = yield* watchUnderAutoMerge(`auto-merge-${print === null}`, print);
++      test.host.detail = { ...test.host.detail, checks: test.checks("success") };
++      yield* test.sweep;
++      yield* test.sweep;
++      assert.deepEqual(yield* test.summaries, [], name);
++      const owed = yield* test.watch;
++      assert.isFalse(owed?.checksPending);
++      assert.isFalse(owed?.passed);
++      assert.deepEqual(owed?.passedChecks, []);
++
++      // Turning auto-merge off moves nothing that the host's fingerprint or our snapshot shows.
++      const { activityReads } = test.host;
++      test.host.cached = test.host.detail;
++      test.host.detail = { ...test.host.detail, autoMergeEnabled: false };
++      yield* test.sweep;
++      assert.deepEqual(yield* test.summaries, ["#7: checks passed"]);
++      assert.equal(test.host.activityReads, activityReads);
++      const delivered = yield* test.watch;
++      assert.isTrue(delivered?.passed);
++      assert.deepEqual(delivered?.passedChecks, ["test"]);
++      yield* test.sweep;
++      assert.lengthOf(yield* test.summaries, 1);
++    }),
++  );
++
++  it.effect.each([
++    { read: "an approval placeholder", print: null },
++    { read: "an approval placeholder", print: { status: "same", remarks: "same" } },
++    { read: "no checks", print: null },
++    { read: "no checks", print: { status: "same", remarks: "same" } },
++  ])("keeps a pass owed through a read with $read (fingerprint: $print)", ({ read, print }) =>
++    Effect.gen(function* () {
++      const test = yield* watchUnderAutoMerge(`auto-merge-${read}-${print === null}`, print);
++      const green = { ...test.host.detail, checks: test.checks("success") };
++      test.host.detail = green;
++      yield* test.sweep;
++      test.host.detail = {
++        ...green,
++        checks:
++          read === "no checks"
++            ? []
++            : [
++                ...green.checks,
++                {
++                  name: "Workflow approval status",
++                  status: "action-required",
++                  description: null,
++                  url: null,
++                  placeholder: true,
++                },
++              ],
++      };
++      yield* test.sweep;
++      assert.deepEqual(yield* test.summaries, []);
++      assert.isFalse((yield* test.watch)?.passed);
++
++      test.host.cached = test.host.detail;
++      test.host.detail = { ...green, autoMergeEnabled: false };
++      yield* test.sweep;
++      assert.deepEqual(yield* test.summaries, ["#7: checks passed"]);
++    }),
++  );
++
++  it.effect("tells an owed pass on the first sweep after a restart", () =>
++    Effect.gen(function* () {
++      const test = yield* watchUnderAutoMerge("auto-merge-restart");
++      test.host.detail = { ...test.host.detail, checks: test.checks("success") };
++      yield* test.sweep;
++      assert.deepEqual(yield* test.summaries, []);
++      test.host.cached = test.host.detail;
++      test.host.detail = { ...test.host.detail, autoMergeEnabled: false };
++      yield* test.sweepAfterRestart;
++      assert.deepEqual(yield* test.summaries, ["#7: checks passed"]);
++    }),
++  );
++
++  it.effect.each([
++    { read: "an approval placeholder", print: null },
++    { read: "an approval placeholder", print: { status: "same", remarks: "same" } },
++    { read: "no checks", print: null },
++    { read: "no checks", print: { status: "same", remarks: "same" } },
++  ])(
++    "keeps a pass owed when the first read after restart has $read (fingerprint: $print)",
++    ({ read, print }) =>
++      Effect.gen(function* () {
++        const test = yield* watchUnderAutoMerge(
++          `auto-merge-restart-${read}-${print === null}`,
++          print,
++        );
++        const green = { ...test.host.detail, checks: test.checks("success") };
++        test.host.detail = green;
++        yield* test.sweep;
++        assert.deepEqual(yield* test.summaries, []);
++        assert.isFalse((yield* test.watch)?.passed);
++
++        const restarted = yield* test.makeReactor;
++        test.host.detail = {
++          ...green,
++          checks:
++            read === "no checks"
++              ? []
++              : [
++                  ...green.checks,
++                  {
++                    name: "Workflow approval status",
++                    status: "action-required",
++                    description: null,
++                    url: null,
++                    placeholder: true,
++                  },
++                ],
++        };
++        yield* TestClock.adjust("2 minutes");
++        yield* restarted.sweep;
++        assert.deepEqual(yield* test.summaries, []);
++
++        test.host.cached = test.host.detail;
++        test.host.detail = { ...green, autoMergeEnabled: false };
++        yield* TestClock.adjust("2 minutes");
++        yield* restarted.sweep;
++        assert.deepEqual(yield* test.summaries, ["#7: checks passed"]);
++      }),
++  );
++
++  it.effect("tells comments that arrive with a pass, and the pass once auto-merge is off", () =>
++    Effect.gen(function* () {
++      const test = yield* watchUnderAutoMerge("auto-merge-mixed");
++      test.host.detail = { ...test.host.detail, checks: test.checks("success") };
++      test.host.comments = [
++        {
++          id: "review",
++          kind: "review",
++          body: "Please rename this.",
++          author: { login: "reviewer", name: null, avatarUrl: null },
++          createdAt: DateTime.formatIso(yield* DateTime.now),
++          url: null,
++          path: null,
++          reviewState: null,
++        },
++      ];
++      yield* test.sweep;
++      assert.deepEqual(yield* test.summaries, ["#7: new comments"]);
++      const owed = yield* test.watch;
++      assert.deepEqual(owed?.remarkIds, ["review"]);
++      assert.isFalse(owed?.passed);
++
++      test.host.detail = { ...test.host.detail, autoMergeEnabled: false };
++      yield* test.sweep;
++      yield* test.sweep;
++      assert.deepEqual(yield* test.summaries, ["#7: new comments", "#7: checks passed"]);
++    }),
++  );
++
++  it.effect.each(["failed", "merged", "closed"] as const)(
++    "wakes with auto-merge on when a passed pull request is %s",
++    (end) =>
++      Effect.gen(function* () {
++        const test = yield* watchUnderAutoMerge(`auto-merge-${end}`);
++        test.host.detail = { ...test.host.detail, checks: test.checks("success") };
++        yield* test.sweep;
++        assert.deepEqual(yield* test.summaries, []);
++        test.host.detail =
++          end === "failed"
++            ? { ...test.host.detail, checks: test.checks("failure") }
++            : { ...test.host.detail, state: end };
++        yield* test.sweep;
++        assert.deepEqual(yield* test.summaries, [
++          end === "failed" ? "#7: checks failed" : `#7: ${end}, stopped watching`,
++        ]);
++      }),
++  );
++
+   it.effect("holds a wake queued before a push until the watch reads the new head", () =>
+     Effect.gen(function* () {
+       const orchestrator = yield* Orchestrator.OrchestratorV2;
+diff --git c/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts w/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
+index 35de52e9..c4569a89 100644
+--- c/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
++++ w/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
+@@ -142,6 +142,8 @@ interface LastRead {
+   readonly inFlight: boolean;
+   readonly pendingChecks?: string;
+   readonly remarksComplete: boolean;
++  /** Turning auto-merge off may change no fingerprint, so an owed passed wake rereads the detail. */
++  readonly suppressedChecksPassed: boolean;
+   readonly watches: ReadonlySet<string>;
+   readonly status: string | null;
+   readonly remarks: string | null;
+@@ -241,7 +243,7 @@ function planRead(
+       !last.remarksComplete ||
+       last.fingerprint !== group.fingerprint ||
+       now - last.at >= QUIET_REREAD_MS;
+-    return { detail: read || checksDue, activity: read };
++    return { detail: read || checksDue || last.suppressedChecksPassed, activity: read };
+   }
+   const activity =
+     last.remarks !== fingerprint.remarks ||
+@@ -251,6 +253,7 @@ function planRead(
+     detail:
+       activity ||
+       checksDue ||
++      last.suppressedChecksPassed ||
+       last.status !== fingerprint.status ||
+       (last.inFlight && fingerprint.coversDetail !== true),
+     activity,
+@@ -714,7 +717,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+     }
+     const reference = referenceOf(group);
+     // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
+-    if (fingerprint !== null || restart) yield* pullRequests.invalidate({ reference });
++    // After a restart the cache can predate auto-merge going off, and an owed pass is not in memory.
++    const coldRecovery =
++      last === undefined && group.targets.some(({ watch }) => watch.awaitingBaseline === undefined);
++    if (fingerprint !== null || restart || last?.suppressedChecksPassed === true || coldRecovery) {
++      yield* pullRequests.invalidate({ reference });
++    }
+     const [detailRead, activityRead] = yield* Effect.all(
+       [
+         Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
+@@ -864,6 +872,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+         (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
+         now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
+     );
++    const reports = new Map(
++      targets.map((target) => [
++        target,
++        evaluatePullRequestWatch(target.watch, detail, remarks, now),
++      ]),
++    );
++    // A read that cannot show the checks says nothing about the pass, so an owed one stays owed.
++    const inconclusive =
++      (detail.checks.length === 0 || detail.checks.some((check) => check.placeholder === true)) &&
++      !detail.checks.some((check) => check.status === "failure" || check.status === "cancelled");
++    const coldOwedPass =
++      coldRecovery &&
++      targets.some(({ watch }) => !watch.passed || (watch.owedChecks?.length ?? 0) > 0);
+     const running = detail.checks.some((check) => check.status === "pending");
+     lastReads.set(group.key, {
+       ...(pending && { pending }),
+@@ -881,12 +902,15 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+       remarksComplete: plan.activity
+         ? remarks !== null && !reread
+         : (last?.remarksComplete ?? false),
++      suppressedChecksPassed:
++        reports.values().some((report) => report.suppressedChecksPassed) ||
++        ((coldOwedPass || last?.suppressedChecksPassed === true) && inconclusive),
+       watches: new Set(targets.map(watchKey)),
+       status: fingerprint?.status ?? null,
+       remarks: fingerprint?.remarks ?? null,
+     });
+     yield* eachTarget({ ...group, targets }, (target) => {
+-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
++      const report = reports.get(target)!;
+       if (report.changes.length > 0) {
+         const wake = {
+           ...pullRequestWatchMessage({
+diff --git c/apps/server/src/orchestration-v2/pullRequestWatch.test.ts w/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
+index e026b4a2..fd9ccaa1 100644
+--- c/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
++++ w/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
+@@ -946,6 +946,174 @@ describe("evaluatePullRequestWatch", () => {
+       ["no-checks"],
+     );
+   });
++
++  describe("with auto-merge on", () => {
++    const armed = (overrides: Partial<Detail> = {}) =>
++      detail({ autoMergeEnabled: true, ...overrides });
++    const disarmed = (from: Detail): Detail => ({ ...from, autoMergeEnabled: false });
++    const required = (name: string, status: PullRequestCheck["status"]) => ({
++      ...check(name, status),
++      required: true,
++    });
++    const told = ({ next }: ReturnType<typeof evaluatePullRequestWatch>) => ({
++      passed: next.passed,
++      passedChecks: next.passedChecks,
++      owedChecks: next.owedChecks,
++    });
++    const untold = { passed: false, passedChecks: [], owedChecks: [] };
++
++    it("keeps a gate pass owed until auto-merge is off", () => {
++      const running = evaluatePullRequestWatch(watch(), armed(), noRemarks);
++      const green = armed({ checks: [check("lint", "success"), check("test", "success")] });
++      const quiet = evaluatePullRequestWatch(running.next, green, noRemarks);
++      assert.deepEqual(quiet.changes, []);
++      assert.isTrue(quiet.suppressedChecksPassed);
++      assert.deepEqual(told(quiet), untold);
++      assert.isFalse(quiet.next.checksPending);
++      // More sweeps with auto-merge on change nothing.
++      const again = evaluatePullRequestWatch(quiet.next, green, noRemarks);
++      assert.deepEqual(again.changes, []);
++      assert.deepEqual(again.next, quiet.next);
++
++      const off = evaluatePullRequestWatch(again.next, disarmed(green), noRemarks);
++      assert.deepEqual(off.changes, [{ kind: "checks-passed", count: 2, required: false }]);
++      assert.isFalse(off.suppressedChecksPassed);
++      assert.isTrue(off.next.passed);
++      assert.deepEqual(off.next.passedChecks, ["lint", "test"]);
++      assert.deepEqual(evaluatePullRequestWatch(off.next, disarmed(green), noRemarks).changes, []);
++    });
++
++    it("keeps a pass on a new head owed", () => {
++      const green = armed({ headSha: "bbbbbbbbbb", checks: [check("test", "success")] });
++      const quiet = evaluatePullRequestWatch(
++        watch({ headSha: "aaaaaaaaaa", passed: true, passedChecks: ["test"] }),
++        green,
++        noRemarks,
++      );
++      assert.deepEqual(quiet.changes, []);
++      assert.deepEqual(told(quiet), untold);
++      assert.deepEqual(evaluatePullRequestWatch(quiet.next, disarmed(green), noRemarks).changes, [
++        { kind: "checks-passed", count: 1, required: false },
++      ]);
++    });
++
++    it("keeps the optional checks owed when they settle", () => {
++      // The gate's pass was told before auto-merge went on, with an optional check running.
++      const gate = evaluatePullRequestWatch(
++        watch(),
++        detail({ checks: [required("test", "success"), check("bench", "pending")] }),
++        noRemarks,
++      );
++      assert.deepEqual(gate.changes, [{ kind: "checks-passed", count: 1, required: true }]);
++      const settled = armed({ checks: [required("test", "success"), check("bench", "success")] });
++      const quiet = evaluatePullRequestWatch(gate.next, settled, noRemarks);
++      assert.deepEqual(quiet.changes, []);
++      assert.isTrue(quiet.suppressedChecksPassed);
++      assert.deepEqual(told(quiet), {
++        passed: true,
++        passedChecks: ["test"],
++        owedChecks: ["bench"],
++      });
++      assert.isFalse(quiet.next.checksPending);
++      const off = evaluatePullRequestWatch(quiet.next, disarmed(settled), noRemarks);
++      assert.deepEqual(off.changes, [{ kind: "checks-passed", count: 2, required: false }]);
++      assert.deepEqual(off.next.owedChecks, []);
++    });
++
++    it("keeps a pass owed when CI running at the start settles before the first read", () => {
++      const green = armed({ checks: [check("test", "success")] });
++      const quiet = evaluatePullRequestWatch(
++        watch({ awaitingBaseline: "all", checksPending: true }),
++        green,
++        noRemarks,
++      );
++      assert.deepEqual(quiet.changes, []);
++      assert.isUndefined(quiet.next.awaitingBaseline);
++      assert.isFalse(quiet.next.checksPending);
++      assert.deepEqual(told(quiet), untold);
++      assert.deepEqual(evaluatePullRequestWatch(quiet.next, disarmed(green), noRemarks).changes, [
++        { kind: "checks-passed", count: 1, required: false },
++      ]);
++    });
++
++    it("baselines checks that were green before the watch", () => {
++      const green = armed({ checks: [check("test", "success")] });
++      const baseline = evaluatePullRequestWatch(
++        watch({ awaitingBaseline: "all" }),
++        green,
++        noRemarks,
++      );
++      assert.deepEqual(baseline.changes, []);
++      assert.isFalse(baseline.suppressedChecksPassed);
++      assert.isTrue(baseline.next.passed);
++      assert.deepEqual(baseline.next.passedChecks, ["test"]);
++      assert.deepEqual(
++        evaluatePullRequestWatch(baseline.next, disarmed(green), noRemarks).changes,
++        [],
++      );
++    });
++
++    it("tells remarks that arrive with a pass, then only the pass once auto-merge is off", () => {
++      const green = armed({ checks: [check("test", "success")] });
++      const comments = [remark("reviewer", "2026-10-02T12:06:00Z")];
++      const mixed = evaluatePullRequestWatch(watch(), green, comments);
++      assert.deepEqual(mixed.changes, [{ kind: "remarks", remarks: comments }]);
++      assert.deepEqual(told(mixed), untold);
++      assert.equal(mixed.next.remarksThrough, comments[0]!.createdAt);
++      assert.deepEqual(mixed.next.remarkIds, [comments[0]!.id]);
++      assert.equal(mixed.next.wakes, 1);
++      const message = pullRequestWatchMessage({
++        number: 1,
++        url: "https://github.com/o/r/pull/1",
++        baseBranch: "main",
++        headSha: mixed.next.headSha,
++        report: mixed,
++      });
++      assert.equal(message.notification.summary, "#1: new comments");
++      assert.equal(message.notification.outcome, "updated");
++      assert.notInclude(message.text, "passed");
++
++      const off = evaluatePullRequestWatch(mixed.next, disarmed(green), comments);
++      assert.deepEqual(off.changes, [{ kind: "checks-passed", count: 1, required: false }]);
++      assert.isTrue(off.next.passed);
++    });
++
++    it.each<[string, Partial<Detail>, Partial<ThreadPullRequestWatch>]>([
++      ["checks-failed", { checks: [check("test", "failure")] }, {}],
++      [
++        "checks-finished",
++        { checks: [check("lint", "success"), check("test", "failure")] },
++        { failedChecks: ["test"], owedChecks: ["test"] },
++      ],
++      ["checks-awaiting-approval", { checks: [check("test", "action-required")] }, {}],
++      ["conflicting", { mergeability: "conflicting", checks: [check("test", "success")] }, {}],
++      ["needs-rebase", { rebaseRequired: true, checks: [check("test", "success")] }, {}],
++      [
++        "no-checks",
++        { checks: [] },
++        { headSha: "aaaaaaaaaa", checksAwaitedSince: "1969-12-31T23:00:00.000Z" },
++      ],
++      [
++        "merge-queue-removed",
++        {
++          checks: [check("test", "success")],
++          mergeQueueRemoval: {
++            id: "removal",
++            reason: "failed_checks",
++            removedAt: "2026-10-02T12:06:00Z",
++          },
++        },
++        {},
++      ],
++    ])("still tells %s", (kind, overrides, before) => {
++      const report = evaluatePullRequestWatch(watch(before), armed(overrides), noRemarks);
++      assert.deepEqual(
++        report.changes.map((change) => change.kind),
++        [kind],
++      );
++      assert.isFalse(report.next.passed);
++    });
++  });
+ });
+ 
+ describe("pullRequestWatchMessage", () => {
+diff --git c/apps/server/src/orchestration-v2/pullRequestWatch.ts w/apps/server/src/orchestration-v2/pullRequestWatch.ts
+index bb934cbc..2787862c 100644
+--- c/apps/server/src/orchestration-v2/pullRequestWatch.ts
++++ w/apps/server/src/orchestration-v2/pullRequestWatch.ts
+@@ -36,6 +36,8 @@ export interface PullRequestWatchReport {
+   readonly changes: ReadonlyArray<PullRequestWatchChange>;
+   readonly next: ThreadPullRequestWatch;
+   readonly exhausted: boolean;
++  /** Auto-merge held back a passed wake, which stays owed in `next` until auto-merge is off. */
++  readonly suppressedChecksPassed?: boolean;
+ }
+ 
+ const isFailedCheck = (check: PullRequestCheck) =>
+@@ -100,6 +102,7 @@ export function evaluatePullRequestWatch(
+     | "author"
+     | "rebaseRequired"
+     | "mergeQueueRemoval"
++    | "autoMergeEnabled"
+   >,
+   remarks: ReadonlyArray<PullRequestComment> | null,
+   now: number,
+@@ -129,6 +132,12 @@ export function evaluatePullRequestWatch(
+   const failedBefore = failedChecks;
+   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
+   let toldFailed = false;
++  let suppressedChecksPassed = false;
++  // The host merges a pull request on auto-merge once its checks pass, and the merge is the news.
++  const tellPassed = (count: number, required: boolean) => {
++    if (detail.autoMergeEnabled === true) suppressedChecksPassed = true;
++    else changes.push({ kind: "checks-passed", count, required });
++  };
+   if (checks.length > 0) {
+     // A run awaiting approval waits on a person, like a review, so only running checks count.
+     // An unfinished baseline read keeps the seed below for the next one.
+@@ -207,7 +216,7 @@ export function evaluatePullRequestWatch(
+       // CI running at the start that has since settled green is news. The start rollup can be
+       // pending only on optional checks, so a passed gate alone is not.
+       if (!checksBaseline || (watch.checksPending === true && settled)) {
+-        changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
++        tellPassed(gate.length, required.length > 0);
+       }
+       owedChecks =
+         required.length > 0
+@@ -216,7 +225,7 @@ export function evaluatePullRequestWatch(
+               .map((check) => check.name)
+           : [];
+     } else if (settled && owed.length > 0) {
+-      changes.push({ kind: "checks-passed", count: checks.length, required: false });
++      tellPassed(checks.length, false);
+       owedChecks = [];
+     } else if (gateFailed) {
+       // A failed gate never sends the passed wake. A failure seen while other checks run, or a
+@@ -238,15 +247,20 @@ export function evaluatePullRequestWatch(
+         });
+       }
+     }
+-    passed = passedNow;
+-    // Without required checks, told names add up, so a varying check list cannot wake twice.
+-    passedChecks = gateFailed
+-      ? []
+-      : !passedNow
+-        ? told
+-        : required.length > 0
+-          ? gateNames
+-          : [...new Set([...told, ...gateNames])];
++    if (suppressedChecksPassed) {
++      // Nobody was told, so the pass stays owed for the first read with auto-merge off.
++      owedChecks = owedBefore;
++    } else {
++      passed = passedNow;
++      // Without required checks, told names add up, so a varying check list cannot wake twice.
++      passedChecks = gateFailed
++        ? []
++        : !passedNow
++          ? told
++          : required.length > 0
++            ? gateNames
++            : [...new Set([...told, ...gateNames])];
++    }
+   }
+ 
+   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
+@@ -350,6 +364,7 @@ export function evaluatePullRequestWatch(
+       ...(watch.until !== undefined && { until: watch.until }),
+     },
+     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
++    suppressedChecksPassed,
+   };
+ }
+ 
