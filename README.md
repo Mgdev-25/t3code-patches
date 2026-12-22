@@ -15,7 +15,11 @@ decisions.
     question form (and raw-audio form attachments on web and mobile), in Shell
     issue 1448 and extended on 2026-12-18.
   - `1456-notice-hold`, the child end notice hold, on 2026-11-16 in
-    [Shell issue 1456](https://github.com/Mgdev-25/shell/issues/1456).
+    [Shell issue 1456](https://github.com/Mgdev-25/shell/issues/1456), extended
+    on 2026-12-22 to wait for every child of the same parent turn for up to 10
+    minutes, with an immediate notice when a child fails or needs the user, when
+    the user writes, or for a single child, in
+    [t3code-patches#122](https://github.com/Mgdev-25/t3code-patches/issues/122).
   - `1474-cleanup-fallback-model`, the fallback model of the voice cleanup,
     on 2026-11-17 in [Shell issue 1210](https://github.com/Mgdev-25/shell/issues/1210#issuecomment-6951291746).
   - `1652-github-commit-status`, the 30-second check for GitHub commit
@@ -62,6 +66,9 @@ decisions.
     inputs opt-out and preserving clear-on-submit), authorized by Morgan (along
     with raising the own-patch cap to 30) on 2026-12-21 in
     [t3code-patches issue 118](https://github.com/Mgdev-25/t3code-patches/issues/118).
+  - `122-pr-watch-automerge-quiet`, no checks-passed wake for a watched pull
+    request while auto-merge is on, authorized by Morgan on 2026-12-22 in
+    [t3code-patches#122](https://github.com/Mgdev-25/t3code-patches/issues/122).
 - `.github/workflows/nightly.yml` runs with no model. Its cron asks for a run
   every 30 minutes, but GitHub drops most of these runs. So the Shell timer
   `patch-store-gate` on Morgan's PC also starts it for each new nightly with no
