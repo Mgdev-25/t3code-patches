@@ -1,5 +1,5 @@
 diff --git a/apps/mobile-nitro/src/features/thread/RequestCards.tsx b/apps/mobile-nitro/src/features/thread/RequestCards.tsx
-index f57047ca..afc34714 100644
+index 678f4a2d..523bd6af 100644
 --- a/apps/mobile-nitro/src/features/thread/RequestCards.tsx
 +++ b/apps/mobile-nitro/src/features/thread/RequestCards.tsx
 @@ -1,5 +1,10 @@
@@ -35,8 +35,8 @@ index f57047ca..afc34714 100644
  import { useEnvironmentScope } from "../../state/server.ts";
  import {
    dismissUserInput,
-@@ -41,8 +46,13 @@ import { Icon } from "../../ui/Icon.tsx";
- import { Pressable } from "../../ui/Pressable.tsx";
+@@ -42,8 +47,13 @@ import { Pressable } from "../../ui/Pressable.tsx";
+ import { useBottomInset } from "../../ui/bottomInsets.ts";
  import { useSafeArea } from "../../ui/safeArea.ts";
  import { useTheme } from "../../ui/theme.ts";
 +import { copyText } from "../../ui/uikit.ts";
@@ -49,7 +49,7 @@ index f57047ca..afc34714 100644
  
  const NOOP_SELECT = () => {};
  
-@@ -336,11 +346,69 @@ export function PendingUserInputCard(props: {
+@@ -337,11 +347,69 @@ export function PendingUserInputCard(props: {
    const m = useMessages();
    const { request } = props;
    const [collapsed, setCollapsed] = useState(false);
@@ -119,7 +119,7 @@ index f57047ca..afc34714 100644
    const stop = props.onStop ? (
      <View
        layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-@@ -403,6 +471,77 @@ export function PendingUserInputCard(props: {
+@@ -404,6 +472,77 @@ export function PendingUserInputCard(props: {
  
    return (
      <ScreenBoundCard>
@@ -197,7 +197,7 @@ index f57047ca..afc34714 100644
        {canRespond ? null : (
          <Text fontSize={14} lineHeight={20} color={theme.muted}>
            {m(NO_LONGER_AVAILABLE)}
-@@ -497,12 +636,20 @@ export function PendingUserInputCard(props: {
+@@ -498,12 +637,20 @@ export function PendingUserInputCard(props: {
                  </GroupedSection>
                  {question.allowCustomAnswer !== false ? (
                    <TextInput
@@ -435,12 +435,12 @@ index 00000000..4ab7f67a
 +  return nextAnswer;
 +}
 diff --git a/apps/mobile-nitro/src/state/composerDrafts.test.ts b/apps/mobile-nitro/src/state/composerDrafts.test.ts
-index 3486ac2e..93d41d35 100644
+index 0be1bf18..7adf8fa0 100644
 --- a/apps/mobile-nitro/src/state/composerDrafts.test.ts
 +++ b/apps/mobile-nitro/src/state/composerDrafts.test.ts
-@@ -181,3 +181,28 @@ it("keeps a queued message's existing mention when the run starts during the edi
-   expect(readComposerDraft(threadKey).text).toBe(revised);
-   expect(composerDraftContext(threadKey, revised)).toEqual([record]);
+@@ -271,3 +271,28 @@ it("moves the unsent review note with the draft to the other machine", async ()
+     stop();
+   }
  });
 +
 +it("splits transferable text for question insertion while keeping inline records and queued-edit isolation", async () => {
@@ -949,10 +949,10 @@ index 3b529d48..c24e7057 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-index a2cd9245..2805c5b7 100644
+index 0212a885..2e99772f 100644
 --- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-@@ -154,7 +154,9 @@ import {
+@@ -156,7 +156,9 @@ import {
    captureComposerDraftInsertion,
    getComposerDraftSnapshot,
    setFreshSessionPending,
@@ -962,7 +962,7 @@ index a2cd9245..2805c5b7 100644
  } from "../../state/use-composer-drafts";
  import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
  import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
-@@ -640,6 +642,8 @@ function ThreadDetailBody(
+@@ -643,6 +645,8 @@ function ThreadDetailBody(
    const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
    const controlInsets = deriveBottomControlInsets(nativeMetrics);
    const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
@@ -971,7 +971,7 @@ index a2cd9245..2805c5b7 100644
    const childThreadInputs = useChildThreadInputs({
      environmentId: props.environmentId,
      threadId: props.selectedThread.id,
-@@ -2209,6 +2213,10 @@ function ThreadDetailBody(
+@@ -2216,6 +2220,10 @@ function ThreadDetailBody(
                              }
                              onInputFocusChange={handleOwnedInputFocusChange}
                              drafts={props.activePendingUserInputDrafts}
@@ -983,15 +983,15 @@ index a2cd9245..2805c5b7 100644
                              respondingUserInputId={props.respondingUserInputId}
                              onSelectOption={props.onSelectUserInputOption}
 diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
-index e53d0d35..74b8df9a 100644
+index 89076f47..64e368c8 100644
 --- a/apps/mobile/src/i18n/translations/de.json
 +++ b/apps/mobile/src/i18n/translations/de.json
-@@ -14613,5 +14613,12 @@
-   "1200e62a6d540c14": [["hop"], " · Nicht geprüft"],
+@@ -14823,5 +14823,12 @@
    "35191466396e93e0": ["+", ["percent"], " % jetzt"],
    "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
--  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]]
-+  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
+   "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
+-  "69b9a667f6add019": ["Referenz in ", ["source"]]
++  "69b9a667f6add019": ["Referenz in ", ["source"]],
 +  "1a8616e9d6b3d875": "Ungesendeten Entwurf einklappen",
 +  "aa4989915d38ef58": "Vollständigen ungesendeten Entwurf anzeigen",
 +  "a6da055d303f2d76": "Anhängen",
@@ -1001,15 +1001,15 @@ index e53d0d35..74b8df9a 100644
 +  "50f77742874db79d": ["Einfügen (F", ["number"], ")"]
  }
 diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
-index bc6f4532..15e85f92 100644
+index f463ec4c..3ad09cc1 100644
 --- a/apps/mobile/src/i18n/translations/en.json
 +++ b/apps/mobile/src/i18n/translations/en.json
-@@ -14339,5 +14339,12 @@
-   "1200e62a6d540c14": [["hop"], " · Not checked"],
+@@ -14547,5 +14547,12 @@
    "35191466396e93e0": ["+", ["percent"], "% now"],
    "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
--  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
-+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+-  "69b9a667f6add019": ["Reference in ", ["source"]]
++  "69b9a667f6add019": ["Reference in ", ["source"]],
 +  "1a8616e9d6b3d875": "Collapse unsent draft",
 +  "aa4989915d38ef58": "Show full unsent draft",
 +  "a6da055d303f2d76": "Append",
@@ -1019,15 +1019,15 @@ index bc6f4532..15e85f92 100644
 +  "50f77742874db79d": ["Insert (Q", ["number"], ")"]
  }
 diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
-index 72ce743a..c3d2860e 100644
+index 4bfb3189..32fc72e8 100644
 --- a/apps/mobile/src/i18n/translations/es.json
 +++ b/apps/mobile/src/i18n/translations/es.json
-@@ -14576,5 +14576,12 @@
-   "1200e62a6d540c14": [["hop"], " · Sin comprobar"],
+@@ -14790,5 +14790,12 @@
    "35191466396e93e0": ["+", ["percent"], " % ahora"],
    "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
--  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]]
-+  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
+   "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
+-  "69b9a667f6add019": ["Referencia en ", ["source"]]
++  "69b9a667f6add019": ["Referencia en ", ["source"]],
 +  "1a8616e9d6b3d875": "Contraer borrador sin enviar",
 +  "aa4989915d38ef58": "Mostrar borrador sin enviar completo",
 +  "a6da055d303f2d76": "Añadir",
@@ -1037,15 +1037,15 @@ index 72ce743a..c3d2860e 100644
 +  "50f77742874db79d": ["Insertar (P", ["number"], ")"]
  }
 diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
-index c067ef0f..5c978cbf 100644
+index a52f34d2..809f205e 100644
 --- a/apps/mobile/src/i18n/translations/fr.json
 +++ b/apps/mobile/src/i18n/translations/fr.json
-@@ -14621,5 +14621,12 @@
-   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
+@@ -14835,5 +14835,12 @@
    "35191466396e93e0": ["+", ["percent"], " % maintenant"],
    "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
--  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
-+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+   "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+-  "69b9a667f6add019": ["Référence dans ", ["source"]]
++  "69b9a667f6add019": ["Référence dans ", ["source"]],
 +  "1a8616e9d6b3d875": "Réduire le brouillon non envoyé",
 +  "aa4989915d38ef58": "Afficher le brouillon non envoyé en entier",
 +  "a6da055d303f2d76": "Ajouter",
@@ -1055,15 +1055,15 @@ index c067ef0f..5c978cbf 100644
 +  "50f77742874db79d": ["Insérer (Q", ["number"], ")"]
  }
 diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
-index 25e8dfef..3457c2d3 100644
+index 1ce5e560..034bf2f6 100644
 --- a/apps/mobile/src/i18n/translations/ja.json
 +++ b/apps/mobile/src/i18n/translations/ja.json
-@@ -13804,5 +13804,12 @@
-   "1200e62a6d540c14": [["hop"], " · 未確認"],
+@@ -14014,5 +14014,12 @@
    "35191466396e93e0": ["今すぐ +", ["percent"], "%"],
    "eb1790e015a8b351": ["+", ["percent"], "% まもなくリセット"],
--  "8e371011c030c973": [["duration"], "後に +", ["percent"], "%"]
-+  "8e371011c030c973": [["duration"], "後に +", ["percent"], "%"],
+   "8e371011c030c973": [["duration"], "後に +", ["percent"], "%"],
+-  "69b9a667f6add019": [["source"], "内の参照"]
++  "69b9a667f6add019": [["source"], "内の参照"],
 +  "1a8616e9d6b3d875": "未送信の下書きを折りたたむ",
 +  "aa4989915d38ef58": "未送信の下書きをすべて表示",
 +  "a6da055d303f2d76": "追記",
@@ -1073,15 +1073,15 @@ index 25e8dfef..3457c2d3 100644
 +  "50f77742874db79d": ["挿入 (Q", ["number"], ")"]
  }
 diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
-index a6e19b95..d536396b 100644
+index 1f93fb20..d467dd47 100644
 --- a/apps/mobile/src/i18n/translations/ko.json
 +++ b/apps/mobile/src/i18n/translations/ko.json
-@@ -13721,5 +13721,12 @@
-   "1200e62a6d540c14": [["hop"], " · 확인 안 됨"],
+@@ -13926,5 +13926,12 @@
    "35191466396e93e0": ["지금 +", ["percent"], "%"],
    "eb1790e015a8b351": ["+", ["percent"], "% 곧 초기화됨"],
--  "8e371011c030c973": [["duration"], " 후 +", ["percent"], "%"]
-+  "8e371011c030c973": [["duration"], " 후 +", ["percent"], "%"],
+   "8e371011c030c973": [["duration"], " 후 +", ["percent"], "%"],
+-  "69b9a667f6add019": [["source"], "의 참조"]
++  "69b9a667f6add019": [["source"], "의 참조"],
 +  "1a8616e9d6b3d875": "보내지 않은 초안 접기",
 +  "aa4989915d38ef58": "보내지 않은 초안 전체 보기",
 +  "a6da055d303f2d76": "추가",
@@ -1091,15 +1091,15 @@ index a6e19b95..d536396b 100644
 +  "50f77742874db79d": ["삽입 (Q", ["number"], ")"]
  }
 diff --git a/apps/mobile/src/i18n/translations/pl.json b/apps/mobile/src/i18n/translations/pl.json
-index fdcc56b1..866ec9d9 100644
+index 037e66b8..36139b87 100644
 --- a/apps/mobile/src/i18n/translations/pl.json
 +++ b/apps/mobile/src/i18n/translations/pl.json
-@@ -15692,5 +15692,12 @@
-   "1200e62a6d540c14": [["hop"], " · Nie sprawdzono"],
+@@ -15906,5 +15906,12 @@
    "35191466396e93e0": ["+", ["percent"], "% teraz"],
    "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
--  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]]
-+  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
+   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
+-  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
++  "69b9a667f6add019": ["Odwołanie w ", ["source"]],
 +  "1a8616e9d6b3d875": "Zwiń niewysłany szkic",
 +  "aa4989915d38ef58": "Pokaż cały niewysłany szkic",
 +  "a6da055d303f2d76": "Dopisz",
@@ -1109,15 +1109,15 @@ index fdcc56b1..866ec9d9 100644
 +  "50f77742874db79d": ["Wstaw (P", ["number"], ")"]
  }
 diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
-index d4ea9fd5..a457936b 100644
+index de499faa..ccbfa5ab 100644
 --- a/apps/mobile/src/i18n/translations/pt-BR.json
 +++ b/apps/mobile/src/i18n/translations/pt-BR.json
-@@ -14560,5 +14560,12 @@
-   "1200e62a6d540c14": [["hop"], " · Não verificado"],
+@@ -14774,5 +14774,12 @@
    "35191466396e93e0": ["+", ["percent"], "% agora"],
    "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
--  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
-+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+-  "69b9a667f6add019": ["Referência em ", ["source"]]
++  "69b9a667f6add019": ["Referência em ", ["source"]],
 +  "1a8616e9d6b3d875": "Recolher rascunho não enviado",
 +  "aa4989915d38ef58": "Mostrar rascunho não enviado completo",
 +  "a6da055d303f2d76": "Anexar",
@@ -1127,15 +1127,15 @@ index d4ea9fd5..a457936b 100644
 +  "50f77742874db79d": ["Inserir (P", ["number"], ")"]
  }
 diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
-index 4bacfb2d..c81459b0 100644
+index 57a04b56..b42712f4 100644
 --- a/apps/mobile/src/i18n/translations/ru.json
 +++ b/apps/mobile/src/i18n/translations/ru.json
-@@ -15449,5 +15449,12 @@
-   "1200e62a6d540c14": [["hop"], " · Не проверено"],
+@@ -15663,5 +15663,12 @@
    "35191466396e93e0": ["+", ["percent"], "% сейчас"],
    "eb1790e015a8b351": ["+", ["percent"], "% Сброс через мгновение"],
--  "8e371011c030c973": ["+", ["percent"], "% через ", ["duration"]]
-+  "8e371011c030c973": ["+", ["percent"], "% через ", ["duration"]],
+   "8e371011c030c973": ["+", ["percent"], "% через ", ["duration"]],
+-  "69b9a667f6add019": ["Ссылка в ", ["source"]]
++  "69b9a667f6add019": ["Ссылка в ", ["source"]],
 +  "1a8616e9d6b3d875": "Свернуть неотправленный черновик",
 +  "aa4989915d38ef58": "Показать весь неотправленный черновик",
 +  "a6da055d303f2d76": "Добавить",
@@ -1145,15 +1145,15 @@ index 4bacfb2d..c81459b0 100644
 +  "50f77742874db79d": ["Вставить (В", ["number"], ")"]
  }
 diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
-index 2e3ad705..f1556c5d 100644
+index c372401f..490a304c 100644
 --- a/apps/mobile/src/i18n/translations/sv.json
 +++ b/apps/mobile/src/i18n/translations/sv.json
-@@ -14425,5 +14425,12 @@
-   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
+@@ -14633,5 +14633,12 @@
    "35191466396e93e0": ["+", ["percent"], " % nu"],
    "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
--  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
-+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+   "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+-  "69b9a667f6add019": ["Referens i ", ["source"]]
++  "69b9a667f6add019": ["Referens i ", ["source"]],
 +  "1a8616e9d6b3d875": "Fäll ihop oskickat utkast",
 +  "aa4989915d38ef58": "Visa hela oskickade utkastet",
 +  "a6da055d303f2d76": "Lägg till",
@@ -1163,15 +1163,15 @@ index 2e3ad705..f1556c5d 100644
 +  "50f77742874db79d": ["Infoga (F", ["number"], ")"]
  }
 diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
-index 2bff1da3..44bcee5e 100644
+index d64408d8..0d94f1e0 100644
 --- a/apps/mobile/src/i18n/translations/zh.json
 +++ b/apps/mobile/src/i18n/translations/zh.json
-@@ -13397,5 +13397,12 @@
-   "1200e62a6d540c14": [["hop"], " · 未检查"],
+@@ -13608,5 +13608,12 @@
    "35191466396e93e0": ["现在 +", ["percent"], "%"],
    "eb1790e015a8b351": ["+", ["percent"], "% 即将重置"],
--  "8e371011c030c973": [["duration"], " 后 +", ["percent"], "%"]
-+  "8e371011c030c973": [["duration"], " 后 +", ["percent"], "%"],
+   "8e371011c030c973": [["duration"], " 后 +", ["percent"], "%"],
+-  "69b9a667f6add019": [["source"], "中的引用"]
++  "69b9a667f6add019": [["source"], "中的引用"],
 +  "1a8616e9d6b3d875": "收起未发送的草稿",
 +  "aa4989915d38ef58": "显示完整未发送的草稿",
 +  "a6da055d303f2d76": "追加",
@@ -1181,7 +1181,7 @@ index 2bff1da3..44bcee5e 100644
 +  "50f77742874db79d": ["插入 (Q", ["number"], ")"]
  }
 diff --git a/apps/mobile/src/state/use-composer-drafts.test.ts b/apps/mobile/src/state/use-composer-drafts.test.ts
-index bbf433e3..0fc459d8 100644
+index 473e4779..ea01ba1c 100644
 --- a/apps/mobile/src/state/use-composer-drafts.test.ts
 +++ b/apps/mobile/src/state/use-composer-drafts.test.ts
 @@ -213,6 +213,7 @@ import {
@@ -1192,7 +1192,7 @@ index bbf433e3..0fc459d8 100644
    cutComposerDraftImageIds,
    insertComposerDraftContext,
    rememberComposerDraftSelection,
-@@ -1868,4 +1869,49 @@ describe("mobile composer drafts", () => {
+@@ -1886,4 +1887,49 @@ describe("mobile composer drafts", () => {
      });
      expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
    });
@@ -1243,10 +1243,10 @@ index bbf433e3..0fc459d8 100644
 +  });
  });
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 07fdf0d4..4364f2b6 100644
+index 7f57dfa2..0fcac63d 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -1770,6 +1770,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1778,6 +1778,7 @@ export default function ChatView(props: ChatViewProps) {
      onDismissUserInput: onDismissUserInputStable,
      onSelectActivePendingUserInputOption: onSelectActivePendingUserInputOptionStable,
      onChangeActivePendingUserInputCustomAnswer,
@@ -1254,7 +1254,7 @@ index 07fdf0d4..4364f2b6 100644
      onAdvanceActivePendingUserInput,
      onAdvanceActivePendingUserInputStable,
      onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
-@@ -4634,6 +4635,9 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4649,6 +4650,9 @@ export default function ChatView(props: ChatViewProps) {
                                  onChangeActivePendingUserInputCustomAnswer={
                                    onChangeActivePendingUserInputCustomAnswer
                                  }
@@ -1265,7 +1265,7 @@ index 07fdf0d4..4364f2b6 100644
                                  onOpenProviderSetup={openProviderSetupStable}
                                  getModelDisabledReason={getModelDisabledReason}
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 6a29888f..da221830 100644
+index 899f67cf..1ad0645e 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
 @@ -1,4 +1,5 @@
@@ -1274,7 +1274,7 @@ index 6a29888f..da221830 100644
  import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
  import { voiceMessageDuration } from "@t3tools/shared/speech";
  import { recordingFile } from "../files/voiceWaveform";
-@@ -632,6 +633,7 @@ export interface ChatComposerProps {
+@@ -650,6 +651,7 @@ export interface ChatComposerProps {
      expandedCursor: number,
      cursorAdjacentToMention: boolean,
    ) => void;
@@ -1282,7 +1282,7 @@ index 6a29888f..da221830 100644
  
    onProviderModelSelect: (
      instanceId: ProviderInstanceId,
-@@ -800,6 +802,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -819,6 +821,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      onDismissActivePendingUserInput,
      onPreviousActivePendingUserInputQuestion,
      onChangeActivePendingUserInputCustomAnswer,
@@ -1290,7 +1290,7 @@ index 6a29888f..da221830 100644
      onProviderModelSelect,
      onOpenProviderSetup,
      getModelDisabledReason,
-@@ -858,6 +861,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -877,6 +880,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    const isEditingQueuedMessage = editingQueuedAttachments !== null;
    const applyThreadModelPick = useApplyThreadModelPick();
    const composerDraft = useComposerThreadDraft(composerDraftTarget);
@@ -1299,7 +1299,7 @@ index 6a29888f..da221830 100644
    const composerDraftTargetKeyRef = useRef("");
    const committedComposerDraftTargetRef = useRef(composerDraftTarget);
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed draft target to refs read by async handlers
-@@ -4866,6 +4871,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5001,6 +5006,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      : shortcutLabelForCommand(keybindings, "thread.stop", {
          context: { composerEmpty: true, turnRunning: true },
        });
@@ -1343,7 +1343,7 @@ index 6a29888f..da221830 100644
    const composerForm = (
      <form
        ref={composerFormRef}
-@@ -4950,6 +4992,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5085,6 +5127,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      cwd={gitCwd ?? undefined}
                      threadRef={routeThreadRef}
                      disabled={!canOperateThread || rawAudioQuestionActive}
@@ -1352,7 +1352,7 @@ index 6a29888f..da221830 100644
                      respondingRequestIds={
                        activePendingIsResponding && activePendingUserInput
                          ? [...respondingRequestIds, activePendingUserInput.requestId]
-@@ -4960,6 +5004,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5095,6 +5139,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      onToggleOption={onSelectActivePendingUserInputOption}
                      onAdvance={onAdvanceActivePendingUserInput}
                      onDismiss={onDismissActivePendingUserInput}
@@ -1814,165 +1814,165 @@ index 7fc37403..a59e7b27 100644
      onAdvanceActivePendingUserInputStable,
      onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 56b04e4f..3c661041 100644
+index 7f43cb75..812c763a 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -23862,5 +23862,9 @@
-   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
-   "d474542c17ada902": "Überschreibung hinzufügen",
-   "8077d6efcae6cf94": "Issues werden geladen",
--  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden"
-+  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
+@@ -24063,5 +24063,9 @@
+   "c92bbabf1eecd3d7": "Beitrittsanfragen für T3 Connect",
+   "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
+   "01a419e11bbdf6df": "Maschine hinzufügen",
+-  "db97f5806fa2df30": "Gemeldeter Name"
++  "db97f5806fa2df30": "Gemeldeter Name",
 +  "1a8616e9d6b3d875": "Ungesendeten Entwurf einklappen",
 +  "aa4989915d38ef58": "Vollständigen ungesendeten Entwurf anzeigen",
 +  "a6da055d303f2d76": "Anhängen",
 +  "0b9b3151200b6c0e": "Einfügen"
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 2f4e2615..15c1ce5a 100644
+index 67f50c9d..d2f516a4 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -23486,5 +23486,9 @@
-   "1c62629150f90c20": "All of this owner's repositories",
-   "d474542c17ada902": "Add override",
-   "8077d6efcae6cf94": "Loading issues",
--  "cd87cdd348f8dc82": "Could not load issues"
-+  "cd87cdd348f8dc82": "Could not load issues",
+@@ -23686,5 +23686,9 @@
+   "c92bbabf1eecd3d7": "T3 Connect join requests",
+   "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
+   "01a419e11bbdf6df": "Add machine",
+-  "db97f5806fa2df30": "Reported name"
++  "db97f5806fa2df30": "Reported name",
 +  "1a8616e9d6b3d875": "Collapse unsent draft",
 +  "aa4989915d38ef58": "Show full unsent draft",
 +  "a6da055d303f2d76": "Append",
 +  "0b9b3151200b6c0e": "Insert"
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index f4e14728..32b10f08 100644
+index c9270b17..9056fddf 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -23791,5 +23791,9 @@
-   "1c62629150f90c20": "Todos los repositorios de este propietario",
-   "d474542c17ada902": "Añadir anulación",
-   "8077d6efcae6cf94": "Cargando issues",
--  "cd87cdd348f8dc82": "No se pudieron cargar las issues"
-+  "cd87cdd348f8dc82": "No se pudieron cargar las issues",
+@@ -23991,5 +23991,9 @@
+   "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
+   "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
+   "01a419e11bbdf6df": "Añadir máquina",
+-  "db97f5806fa2df30": "Nombre declarado"
++  "db97f5806fa2df30": "Nombre declarado",
 +  "1a8616e9d6b3d875": "Contraer borrador sin enviar",
 +  "aa4989915d38ef58": "Mostrar borrador sin enviar completo",
 +  "a6da055d303f2d76": "Añadir",
 +  "0b9b3151200b6c0e": "Insertar"
  }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 508f4b9f..6c7c4e25 100644
+index c466d8db..a5f37051 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -23899,5 +23899,9 @@
-   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
-   "d474542c17ada902": "Ajouter un remplacement",
-   "8077d6efcae6cf94": "Chargement des tickets",
--  "cd87cdd348f8dc82": "Impossible de charger les tickets"
-+  "cd87cdd348f8dc82": "Impossible de charger les tickets",
+@@ -24099,5 +24099,9 @@
+   "c92bbabf1eecd3d7": "Demandes d’accès à T3 Connect",
+   "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
+   "01a419e11bbdf6df": "Ajouter une machine",
+-  "db97f5806fa2df30": "Nom déclaré"
++  "db97f5806fa2df30": "Nom déclaré",
 +  "1a8616e9d6b3d875": "Réduire le brouillon non envoyé",
 +  "aa4989915d38ef58": "Afficher le brouillon non envoyé en entier",
 +  "a6da055d303f2d76": "Ajouter",
 +  "0b9b3151200b6c0e": "Insérer"
  }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 4c15bc6f..51e943dd 100644
+index d962dd52..756b84be 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -22715,5 +22715,9 @@
-   "1c62629150f90c20": "このオーナーのすべてのリポジトリ",
-   "d474542c17ada902": "上書きを追加",
-   "8077d6efcae6cf94": "Issue 一覧を読み込んでいます",
--  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした"
-+  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした",
+@@ -22908,5 +22908,9 @@
+   "c92bbabf1eecd3d7": "T3 Connect への参加リクエスト",
+   "af82430ae1f4707a": "マシンから参加リクエストが届いたときに通知します。通知を閉じるかリクエストを拒否すると、24 時間は新しい通知が表示されません。",
+   "01a419e11bbdf6df": "マシンを追加",
+-  "db97f5806fa2df30": "自己申告の名前"
++  "db97f5806fa2df30": "自己申告の名前",
 +  "1a8616e9d6b3d875": "未送信の下書きを折りたたむ",
 +  "aa4989915d38ef58": "未送信の下書きをすべて表示",
 +  "a6da055d303f2d76": "追記",
 +  "0b9b3151200b6c0e": "挿入"
  }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index c71e46a3..611a603b 100644
+index 952eb408..215e732f 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -22536,5 +22536,9 @@
-   "1c62629150f90c20": "이 소유자의 모든 저장소",
-   "d474542c17ada902": "재정의 추가",
-   "8077d6efcae6cf94": "이슈 목록 불러오는 중",
--  "cd87cdd348f8dc82": "이슈 목록을 불러올 수 없습니다"
-+  "cd87cdd348f8dc82": "이슈 목록을 불러올 수 없습니다",
+@@ -22729,5 +22729,9 @@
+   "c92bbabf1eecd3d7": "T3 Connect 참여 요청",
+   "af82430ae1f4707a": "기기가 참여를 요청하면 알림을 표시합니다. 알림을 닫거나 요청을 거부하면 24시간 동안 새 알림이 표시되지 않습니다.",
+   "01a419e11bbdf6df": "기기 추가",
+-  "db97f5806fa2df30": "기기에서 알린 이름"
++  "db97f5806fa2df30": "기기에서 알린 이름",
 +  "1a8616e9d6b3d875": "보내지 않은 초안 접기",
 +  "aa4989915d38ef58": "보내지 않은 초안 전체 보기",
 +  "a6da055d303f2d76": "추가",
 +  "0b9b3151200b6c0e": "삽입"
  }
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 7f2d5ba1..74b0e38b 100644
+index 88a08033..f47dd89a 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -25496,5 +25496,9 @@
-   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
-   "d474542c17ada902": "Dodaj nadpisanie",
-   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
--  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń"
-+  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
+@@ -25708,5 +25708,9 @@
+   "c92bbabf1eecd3d7": "Prośby o dołączenie do T3 Connect",
+   "af82430ae1f4707a": "Wyświetl powiadomienie, gdy maszyna poprosi o dołączenie. Zamknięcie powiadomienia lub odrzucenie prośby wycisza nowe powiadomienia na 24 godziny.",
+   "01a419e11bbdf6df": "Dodaj maszynę",
+-  "db97f5806fa2df30": "Zgłoszona nazwa"
++  "db97f5806fa2df30": "Zgłoszona nazwa",
 +  "1a8616e9d6b3d875": "Zwiń niewysłany szkic",
 +  "aa4989915d38ef58": "Pokaż cały niewysłany szkic",
 +  "a6da055d303f2d76": "Dopisz",
 +  "0b9b3151200b6c0e": "Wstaw"
  }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 71e7bfde..2e1f2abf 100644
+index d291c1f1..e1e8044a 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -23800,5 +23800,9 @@
-   "1c62629150f90c20": "Todos os repositórios deste proprietário",
-   "d474542c17ada902": "Adicionar substituição",
-   "8077d6efcae6cf94": "Carregando issues",
--  "cd87cdd348f8dc82": "Não foi possível carregar as issues"
-+  "cd87cdd348f8dc82": "Não foi possível carregar as issues",
+@@ -24000,5 +24000,9 @@
+   "c92bbabf1eecd3d7": "Solicitações de entrada no T3 Connect",
+   "af82430ae1f4707a": "Mostrar uma notificação quando uma máquina solicitar acesso. Dispensar a notificação ou rejeitar a solicitação silencia novas notificações por 24 horas.",
+   "01a419e11bbdf6df": "Adicionar máquina",
+-  "db97f5806fa2df30": "Nome informado"
++  "db97f5806fa2df30": "Nome informado",
 +  "1a8616e9d6b3d875": "Recolher rascunho não enviado",
 +  "aa4989915d38ef58": "Mostrar rascunho não enviado completo",
 +  "a6da055d303f2d76": "Anexar",
 +  "0b9b3151200b6c0e": "Inserir"
  }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index f829f15e..a5c9e611 100644
+index 5a8dd557..fe867da2 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -25336,5 +25336,9 @@
-   "1c62629150f90c20": "Все репозитории этого владельца",
-   "d474542c17ada902": "Добавить переопределение",
-   "8077d6efcae6cf94": "Загрузка issues",
--  "cd87cdd348f8dc82": "Не удалось загрузить issues"
-+  "cd87cdd348f8dc82": "Не удалось загрузить issues",
+@@ -25551,5 +25551,9 @@
+   "c92bbabf1eecd3d7": "Запросы на подключение к T3 Connect",
+   "af82430ae1f4707a": "Показывать уведомление, когда машина запрашивает подключение. Если закрыть уведомление или отклонить запрос, новые уведомления не будут появляться в течение 24 часов.",
+   "01a419e11bbdf6df": "Добавить машину",
+-  "db97f5806fa2df30": "Заявленное имя"
++  "db97f5806fa2df30": "Заявленное имя",
 +  "1a8616e9d6b3d875": "Свернуть неотправленный черновик",
 +  "aa4989915d38ef58": "Показать весь неотправленный черновик",
 +  "a6da055d303f2d76": "Добавить",
 +  "0b9b3151200b6c0e": "Вставить"
  }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 944f7e50..bf30a635 100644
+index 96b52c1a..0b8a3cec 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -23624,5 +23624,9 @@
-   "1c62629150f90c20": "Alla repon som ägaren har",
-   "d474542c17ada902": "Lägg till åsidosättning",
-   "8077d6efcae6cf94": "Läser in ärenden",
--  "cd87cdd348f8dc82": "Kunde inte läsa in ärenden"
-+  "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
+@@ -23824,5 +23824,9 @@
+   "c92bbabf1eecd3d7": "Förfrågningar om att gå med i T3 Connect",
+   "af82430ae1f4707a": "Visa en avisering när en maskin vill ansluta. Om du stänger aviseringen eller avslår förfrågan tystas nya aviseringar i 24 timmar.",
+   "01a419e11bbdf6df": "Lägg till maskin",
+-  "db97f5806fa2df30": "Rapporterat namn"
++  "db97f5806fa2df30": "Rapporterat namn",
 +  "1a8616e9d6b3d875": "Fäll ihop oskickat utkast",
 +  "aa4989915d38ef58": "Visa hela oskickade utkastet",
 +  "a6da055d303f2d76": "Lägg till",
 +  "0b9b3151200b6c0e": "Infoga"
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index c2b4cbbd..d3ffc794 100644
+index daa742b5..63167c2a 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -22147,5 +22147,9 @@
-   "1c62629150f90c20": "此所有者的所有仓库",
-   "d474542c17ada902": "添加覆盖",
-   "8077d6efcae6cf94": "正在加载 issues",
--  "cd87cdd348f8dc82": "无法加载 issues"
-+  "cd87cdd348f8dc82": "无法加载 issues",
+@@ -22338,5 +22338,9 @@
+   "c92bbabf1eecd3d7": "T3 Connect 加入请求",
+   "af82430ae1f4707a": "当计算机请求加入时显示通知。关闭通知或拒绝请求后，24 小时内不再显示新通知。",
+   "01a419e11bbdf6df": "添加计算机",
+-  "db97f5806fa2df30": "设备自报名称"
++  "db97f5806fa2df30": "设备自报名称",
 +  "1a8616e9d6b3d875": "收起未发送的草稿",
 +  "aa4989915d38ef58": "显示完整未发送的草稿",
 +  "a6da055d303f2d76": "追加",

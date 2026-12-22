@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/speech/SpeechService.test.ts b/apps/server/src/speech/SpeechService.test.ts
-index 6063e8b18d..e8ef98b7a6 100644
+index 01b9633aff..1043498553 100644
 --- a/apps/server/src/speech/SpeechService.test.ts
 +++ b/apps/server/src/speech/SpeechService.test.ts
 @@ -1,3 +1,10 @@
@@ -13,7 +13,7 @@ index 6063e8b18d..e8ef98b7a6 100644
  import { expect, vi } from "vite-plus/test";
  import { it } from "@effect/vitest";
  import * as NodeServices from "@effect/platform-node/NodeServices";
-@@ -824,3 +831,209 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
+@@ -834,3 +841,209 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
      expect(cpu.dispose).toHaveBeenCalledOnce();
    }).pipe(Effect.provide(layer));
  });
@@ -224,10 +224,10 @@ index 6063e8b18d..e8ef98b7a6 100644
 +  ).pipe(Effect.provide(layer));
 +});
 diff --git a/apps/server/src/speech/SpeechService.ts b/apps/server/src/speech/SpeechService.ts
-index 55ae7fe1b7..a910806ba2 100644
+index 3830b24384..716a3f3415 100644
 --- a/apps/server/src/speech/SpeechService.ts
 +++ b/apps/server/src/speech/SpeechService.ts
-@@ -25,6 +25,12 @@ import * as Scope from "effect/Scope";
+@@ -27,6 +27,12 @@ import * as Scope from "effect/Scope";
  import * as Stream from "effect/Stream";
  
  import * as ServerSettings from "../serverSettings.ts";
@@ -240,7 +240,7 @@ index 55ae7fe1b7..a910806ba2 100644
  import {
    makeSpeechTextCorrector,
    normalizeSpeechCustomWords,
-@@ -551,14 +557,15 @@ const make = Effect.gen(function* () {
+@@ -554,14 +560,15 @@ const make = Effect.gen(function* () {
        (loadedModelId === definition.id &&
          loadedAcceleration === "auto" &&
          model?.backend.toLowerCase() === "cpu");
@@ -258,7 +258,7 @@ index 55ae7fe1b7..a910806ba2 100644
        supportsModelLinking: true,
        supportsStreamPcm16: true,
        supportsConcurrentPreparation: true,
-@@ -660,6 +667,7 @@ const make = Effect.gen(function* () {
+@@ -663,6 +670,7 @@ const make = Effect.gen(function* () {
    // Prewarm: loads the selected model and Silero when installed. It holds no busy slot, so a
    // recording that starts meanwhile joins the same load instead of failing or loading twice.
    const prepareModel = Effect.gen(function* () {
@@ -266,13 +266,26 @@ index 55ae7fe1b7..a910806ba2 100644
      // Selection invalidates the old load before it saves the new model id.
      if (activeOperation) return yield* new SpeechBusyError({ operation: "model preparation" });
      const { signal } = lifetime;
-@@ -730,6 +738,17 @@ const make = Effect.gen(function* () {
+@@ -729,10 +737,12 @@ const make = Effect.gen(function* () {
+         Effect.gen(function* () {
+           yield* requireSupported;
+           const definition = selectedModel(settings);
+-          const [modelPath, installedVadPath] = yield* Effect.all(
++          const cascadeConfig = resolveSpeechCascadeConfig();
++          const localPaths = Effect.all(
+             [installedModelPath(definition), store.installedPath(SILERO_VAD)],
+             { concurrency: "unbounded" },
+           );
++          const installed = cascadeConfig === null ? yield* localPaths : undefined;
+           // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
+           const samples =
+             encoding === "m4a"
+@@ -748,6 +758,16 @@ const make = Effect.gen(function* () {
              catch: (cause) => speechError("transcription", cause),
            });
            if (pcm.length === 0) return "";
 +          const audioSec = Number((pcm.length / 16_000).toFixed(2));
 +          const startedAt = now();
-+          const cascadeConfig = resolveSpeechCascadeConfig();
 +          if (cascadeConfig !== null && isAllZeroPcm(pcm)) {
 +            yield* Effect.logInfo("speech.transcribe.complete", {
 +              tier: "silence-skip",
@@ -283,8 +296,8 @@ index 55ae7fe1b7..a910806ba2 100644
 +          }
            activeTranscriptions += 1;
            return yield* Effect.gen(function* () {
-             const definition = selectedModel(settings);
-@@ -738,6 +757,72 @@ const make = Effect.gen(function* () {
+             const language = effectiveSpeechLanguage(definition, options.speechLanguage);
+@@ -755,6 +775,73 @@ const make = Effect.gen(function* () {
                options.speechTranslateToEnglish &&
                definition.supportsTranslation &&
                language !== "en";
@@ -354,10 +367,11 @@ index 55ae7fe1b7..a910806ba2 100644
 +                });
 +              }
 +            }
-             const [modelPath, installedVadPath] = yield* Effect.all(
-               [installedModelPath(definition), store.installedPath(SILERO_VAD)],
-               { concurrency: "unbounded" },
-@@ -754,9 +839,6 @@ const make = Effect.gen(function* () {
++            const [modelPath, installedVadPath] = installed ?? (yield* localPaths);
+             const loaded = yield* Effect.tryPromise({
+               try: (signal) =>
+                 loadModel(
+@@ -767,9 +854,6 @@ const make = Effect.gen(function* () {
                catch: (cause) => speechError("model preparation", cause),
              });
              const vadPath = yield* silenceModelPath(loaded, options, false);
@@ -367,7 +381,7 @@ index 55ae7fe1b7..a910806ba2 100644
              // The vocabulary capability guarantees plain transcription, not translation.
              const vocabularyFor = (inference: LoadedModel) =>
                inference.supportsVocabulary && !translateToEnglish ? recognitionWords : [];
-@@ -813,13 +895,23 @@ const make = Effect.gen(function* () {
+@@ -826,13 +910,23 @@ const make = Effect.gen(function* () {
                vocabularyFor(inference).length > 0 ? [] : customWords,
                dictionary,
              );

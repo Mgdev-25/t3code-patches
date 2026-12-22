@@ -1,5 +1,5 @@
 diff --git a/apps/mobile-nitro/src/features/home/HostPressurePill.tsx b/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
-index 838825d87e..2555cb66e9 100644
+index bfb0904865..7829f01ca2 100644
 --- a/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
 +++ b/apps/mobile-nitro/src/features/home/HostPressurePill.tsx
 @@ -8,6 +8,7 @@ import {
@@ -11,7 +11,7 @@ index 838825d87e..2555cb66e9 100644
    shownHostPressureKinds,
  } from "@t3tools/client-runtime/host-pressure-dismissals";
 @@ -97,6 +98,7 @@ export function HostPressurePill(props: {
-   const insets = useSafeArea("left", "right", "bottom");
+   const bottomOffset = useFloatingBottom(12);
    const configs = useAtomValue(environmentServerConfigsAtom);
    const presentations = useAtomValue(environmentPresentations.presentationsAtom);
 +  const activeEnvironmentIds = useAtomValue(environmentThreadShells.activeEnvironmentIdsAtom);
@@ -232,7 +232,7 @@ index ff0f95ae8c..597f182dda 100644
 +  );
  });
 diff --git a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
-index bb8789fcf1..254315ad0c 100644
+index 727ce97dca..7d7d7084b3 100644
 --- a/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
 +++ b/apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
 @@ -9,6 +9,7 @@ import {
@@ -248,10 +248,10 @@ index bb8789fcf1..254315ad0c 100644
  import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
  import { canMoveThreadsAtom, openThreadHandoffDialog } from "../../state/threadHandoff";
 +import { environmentThreadShells } from "../../state/threads";
+ import { textDirection } from "../../textDirection";
  import { buildThreadRouteParams } from "../../threadRoutes";
  import { useForceStopThread } from "../chat/useForceStopThread";
- import { Button, InlineButton } from "../ui/button";
-@@ -55,15 +57,31 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
+@@ -56,15 +58,31 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
    const configs = useServerConfigs();
    const pressures = useAtomValue(environmentHostPressureAtom);
    const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -375,10 +375,10 @@ index f4eea0124c..52587204a9 100644
 +  });
  });
 diff --git a/packages/client-runtime/src/hostPressureDismissals.ts b/packages/client-runtime/src/hostPressureDismissals.ts
-index 4e67ebe445..c5aaf09ff5 100644
+index 2319abbfe7..80408f82e6 100644
 --- a/packages/client-runtime/src/hostPressureDismissals.ts
 +++ b/packages/client-runtime/src/hostPressureDismissals.ts
-@@ -35,6 +35,15 @@ export type HostPressureHide = "untilClear" | "hour" | "tomorrow";
+@@ -90,6 +90,15 @@ export type HostPressureHide = "untilClear" | "hour" | "tomorrow";
  export interface HostPressureTarget {
    readonly environmentId: EnvironmentId;
    readonly pressure: HostPressure;
@@ -394,7 +394,7 @@ index 4e67ebe445..c5aaf09ff5 100644
  }
  
  const HOUR_MS = 60 * 60 * 1000;
-@@ -47,14 +56,18 @@ const episodeOf = (pressure: HostPressure, kind: HostPressureKind) =>
+@@ -102,14 +111,18 @@ const episodeOf = (pressure: HostPressure, kind: HostPressureKind) =>
  /**
   * Warning kinds not hidden. A timed hide lasts until its time; "until it clears" covers one
   * episode, so the problem returning, or a gap nobody watched, shows it again.
@@ -414,7 +414,7 @@ index 4e67ebe445..c5aaf09ff5 100644
          (dismissal) =>
            dismissal.environmentId === target.environmentId &&
 diff --git a/packages/client-runtime/src/state/threadShell.test.ts b/packages/client-runtime/src/state/threadShell.test.ts
-index 3a70fabd33..cd9273d03f 100644
+index 31b35033bf..251aa8f395 100644
 --- a/packages/client-runtime/src/state/threadShell.test.ts
 +++ b/packages/client-runtime/src/state/threadShell.test.ts
 @@ -27,6 +27,7 @@ import {
@@ -425,7 +425,7 @@ index 3a70fabd33..cd9273d03f 100644
  } from "./threadShell.ts";
  
  const environmentId = EnvironmentId.make("environment-v2");
-@@ -1321,3 +1322,97 @@ describe("runningSubagentCount", () => {
+@@ -1367,3 +1368,97 @@ describe("runningSubagentCount", () => {
      registry.dispose();
    });
  });
