@@ -1,7 +1,7 @@
-diff --git c/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts w/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
+diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
 index 05d837aa..2a4f6ca9 100644
---- c/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
-+++ w/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
+--- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
++++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
 @@ -17,6 +17,7 @@ import {
    ThreadId,
  } from "@t3tools/contracts";
@@ -263,10 +263,10 @@ index 05d837aa..2a4f6ca9 100644
    it.effect("holds a wake queued before a push until the watch reads the new head", () =>
      Effect.gen(function* () {
        const orchestrator = yield* Orchestrator.OrchestratorV2;
-diff --git c/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts w/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
+diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 index 35de52e9..c4569a89 100644
---- c/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-+++ w/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
+--- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
++++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 @@ -142,6 +142,8 @@ interface LastRead {
    readonly inFlight: boolean;
    readonly pendingChecks?: string;
@@ -344,10 +344,10 @@ index 35de52e9..c4569a89 100644
        if (report.changes.length > 0) {
          const wake = {
            ...pullRequestWatchMessage({
-diff --git c/apps/server/src/orchestration-v2/pullRequestWatch.test.ts w/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
+diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
 index e026b4a2..fd9ccaa1 100644
---- c/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
-+++ w/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
+--- a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
++++ b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
 @@ -946,6 +946,174 @@ describe("evaluatePullRequestWatch", () => {
        ["no-checks"],
      );
@@ -523,10 +523,10 @@ index e026b4a2..fd9ccaa1 100644
  });
  
  describe("pullRequestWatchMessage", () => {
-diff --git c/apps/server/src/orchestration-v2/pullRequestWatch.ts w/apps/server/src/orchestration-v2/pullRequestWatch.ts
+diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.ts b/apps/server/src/orchestration-v2/pullRequestWatch.ts
 index bb934cbc..2787862c 100644
---- c/apps/server/src/orchestration-v2/pullRequestWatch.ts
-+++ w/apps/server/src/orchestration-v2/pullRequestWatch.ts
+--- a/apps/server/src/orchestration-v2/pullRequestWatch.ts
++++ b/apps/server/src/orchestration-v2/pullRequestWatch.ts
 @@ -36,6 +36,8 @@ export interface PullRequestWatchReport {
    readonly changes: ReadonlyArray<PullRequestWatchChange>;
    readonly next: ThreadPullRequestWatch;
