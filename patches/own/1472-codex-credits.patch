@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/provider/codexUsageLimits.test.ts b/apps/server/src/provider/codexUsageLimits.test.ts
-index 37d0c102dc..215d1efa1d 100644
+index 37d0c102..215d1efa 100644
 --- a/apps/server/src/provider/codexUsageLimits.test.ts
 +++ b/apps/server/src/provider/codexUsageLimits.test.ts
 @@ -47,6 +47,51 @@ describe("codexRateLimitsToLimits", () => {
@@ -55,10 +55,10 @@ index 37d0c102dc..215d1efa1d 100644
      expect(
        codexRateLimitsToLimits({
 diff --git a/apps/server/src/provider/codexUsageLimits.ts b/apps/server/src/provider/codexUsageLimits.ts
-index 42419c1d5c..b4ff0caaff 100644
+index a1c44145..dab6cf6f 100644
 --- a/apps/server/src/provider/codexUsageLimits.ts
 +++ b/apps/server/src/provider/codexUsageLimits.ts
-@@ -26,6 +26,10 @@ export interface CodexRateLimitSnapshot {
+@@ -27,6 +27,10 @@ export interface CodexRateLimitSnapshot {
      readonly remainingPercent: number;
      readonly resetsAt: number;
    } | null;
@@ -69,7 +69,7 @@ index 42419c1d5c..b4ff0caaff 100644
  }
  
  export interface CodexResetCreditsSummary {
-@@ -123,13 +127,18 @@ export function codexRateLimitsToLimits(input: {
+@@ -124,13 +128,18 @@ export function codexRateLimitsToLimits(input: {
    readonly checkedAt: string;
  }): ServerProviderUsageLimits {
    const resetCredits = codexResetCreditsToContract(input.resetCredits);
@@ -90,7 +90,7 @@ index 42419c1d5c..b4ff0caaff 100644
  }
  
 diff --git a/packages/contracts/src/providerUsageLimits.ts b/packages/contracts/src/providerUsageLimits.ts
-index bf31e218d0..1f8c95c9df 100644
+index bf31e218..1f8c95c9 100644
 --- a/packages/contracts/src/providerUsageLimits.ts
 +++ b/packages/contracts/src/providerUsageLimits.ts
 @@ -51,6 +51,13 @@ export const ServerProviderUsageLimits = Schema.Struct({
@@ -108,52 +108,32 @@ index bf31e218d0..1f8c95c9df 100644
      Schema.Struct({
        label: TrimmedNonEmptyString,
 diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
-index aabfafea34..345a2f0af8 100644
+index 0f56328d..5bbde545 100644
 --- a/packages/provider-core/src/server/usageLimits.test.ts
 +++ b/packages/provider-core/src/server/usageLimits.test.ts
-@@ -155,6 +155,24 @@ describe("applyUsageLimitsUpdate", () => {
-       }),
-     ).toEqual({ ...published, checkedAt: "2026-09-03T12:00:05.000Z" });
+@@ -72,6 +72,17 @@ describe("applyUsageLimitsUpdate", () => {
+       windows: [{ ...session, usedPercent: 55 }, weekly],
+     });
    });
 +
-+  it("keeps the Codex credit flags when a streamed or replaced window set arrives", () => {
++  it("keeps the Codex credit flags when a streamed window update arrives", () => {
 +    const credits = { hasCredits: true, unlimited: false };
 +    const streamed = applyUsageLimitsUpdate({
 +      previous: { ...published, credits },
 +      checkedAt: "2026-09-03T12:00:05.000Z",
 +      update: { windows: [{ ...weekly, usedPercent: 100 }] },
 +    });
-+    const replaced = applyUsageLimitsUpdate({
-+      previous: { ...published, credits },
-+      checkedAt: "2026-09-03T12:00:05.000Z",
-+      update: { windows: [session] },
-+      replace: true,
-+    });
 +
 +    expect(streamed?.credits).toEqual(credits);
-+    expect(replaced?.credits).toEqual(credits);
 +  });
  });
  
  describe("resolveUsageLimitsAfterProbe", () => {
 diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
-index 4aaab1f7ec..4513fb66bc 100644
+index a15346c0..d925760a 100644
 --- a/packages/provider-core/src/server/usageLimits.ts
 +++ b/packages/provider-core/src/server/usageLimits.ts
-@@ -119,7 +119,11 @@ export function applyUsageLimitsUpdate(input: {
-       previous.windows.every((window, index) => usageWindowEquals(window, next.windows[index]!))
-     )
-       return previous;
--    return { ...next, ...(previous?.resetCredits ? { resetCredits: previous.resetCredits } : {}) };
-+    return {
-+      ...next,
-+      ...(previous?.resetCredits ? { resetCredits: previous.resetCredits } : {}),
-+      ...(previous?.credits ? { credits: previous.credits } : {}),
-+    };
-   }
-   if (update.windows.length === 0) {
-     return previous;
-@@ -156,6 +160,7 @@ export function applyUsageLimitsUpdate(input: {
+@@ -135,6 +135,7 @@ export function applyUsageLimitsUpdate(input: {
    return {
      ...limits,
      ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
@@ -162,10 +142,10 @@ index 4aaab1f7ec..4513fb66bc 100644
      ...(unavailable !== undefined ? { unavailable } : {}),
    };
 diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
-index 7ba9c5ed08..18d4603c5d 100644
+index a7613ced..2ce57857 100644
 --- a/packages/shared/src/usageLimits.ts
 +++ b/packages/shared/src/usageLimits.ts
-@@ -130,6 +130,12 @@ export function exhaustedUsageWindow(
+@@ -140,6 +140,12 @@ export function exhaustedUsageWindow(
          );
        });
      }

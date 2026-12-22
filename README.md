@@ -29,10 +29,6 @@ decisions.
     recordings with Send again and Discard, on 2026-11-24 in
     [Tasker issue 1273](https://github.com/Mgdev-25/Tasker/issues/1273#issuecomment-7132263804)
     and [t3code-patches issue 34](https://github.com/Mgdev-25/t3code-patches/issues/34).
-  - `44-muse-usage-cache`, persisting the latest verified Muse usage limits to
-    an atomic JSON cache file across server restarts, on 2026-11-26 in
-    [Shell issue 1716](https://github.com/Mgdev-25/shell/issues/1716) and
-    [t3code-patches issue 44](https://github.com/Mgdev-25/t3code-patches/issues/44).
   - `53-speech-cascade-hook`, optional loopback speech cascade hook in
     `SpeechService` forwarding recorded PCM audio and custom vocabulary to the
     local cascade daemon for `omarchy-cloud` Qwen3-ASR and Vertex AI
