@@ -244,6 +244,15 @@
       "summary": "Shows a tappable lock pill above the mobile composer that scrolls to a waiting secret card and renders a lock icon for waiting user-only secret cards in thread list rows.",
       "check": "In packages/client-runtime run vp test run src/work-log/threadFeed.test.ts src/state/threadShell.test.ts src/secretRequest.test.ts src/state/threadInbox.test.ts; in apps/mobile run T3_MOBILE_TEST_PLATFORM=android vp test run src/features/threads/floating-working-control.test.tsx src/features/threads/thread-list-items.test.tsx src/state/use-thread-selection.test.ts src/features/threads/SecretRequestCard.autofill.test.tsx src/features/threads/threadList.test.ts and effect-tsgo tsrs --noEmit. When an active or detached secret_request card is waiting in a thread, ThreadDetailScreen shows an interactive indigo lock pill ('Secret requested' / '<n> secrets requested') above the composer that dismisses the keyboard and jumps straight to the newest secret card, while thread list rows and detail-derived shells show the lock.fill Input badge (keeping questionmark.circle.fill for standard ask_question forms). Tracked in t3code-patches issue 125.",
       "dropWhen": "Upstream apps/mobile shows a docked/pinned indicator with jump-to-card for waiting secret_request cards inside ThreadDetailScreen and renders a distinct lock icon for waiting secret requests in thread list rows and threadDetailToShell."
+    },
+    {
+      "id": "82-html-render-insert-ref",
+      "bug": 82,
+      "file": "patches/own/82-html-render-insert-ref.patch",
+      "title": "Insert a picked mockup element into the chat",
+      "summary": "Lets the element picker of an html_render mockup put its reference into the open question form's text box, or into the message box when no form is open, on web and desktop, without sending it.",
+      "check": "In packages/shared run vp test run src/htmlRender.test.ts; in apps/web run vp test run src/components/files/BrowserDocumentFrame.browser.test.tsx src/components/ChatView.browser.test.tsx, plus effect-tsgo tsc --noEmit -p for both and vp run i18n:check. The host announces t3/notifications/insert-reference-available to a chat's html_render frame on load, takes t3/insert-reference only from that exact focused frame after a click (one insertion per 500 ms, one plain line of at most 80 characters), keeps existing text, names the destination in a toast, answers with result.target form or composer, and answers an error when nothing was inserted. Choice-only forms, required selections and other threads refuse. Guest pages, linked threads, file previews and mobile stay Copy-only. Tracked in t3code-patches issue 82.",
+      "dropWhen": "Upstream lets an html_render page insert text into the open question answer or the composer draft without sending it, with an acknowledgement to the page."
     }
   ]
 }
