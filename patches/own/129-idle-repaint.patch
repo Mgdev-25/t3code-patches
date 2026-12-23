@@ -1,0 +1,46 @@
+diff --git a/apps/web/src/components/ui/spinner.browser.test.tsx b/apps/web/src/components/ui/spinner.browser.test.tsx
+new file mode 100644
+index 00000000..049b41cb
+--- /dev/null
++++ b/apps/web/src/components/ui/spinner.browser.test.tsx
+@@ -0,0 +1,14 @@
++import { expect, it } from "vite-plus/test";
++
++import "~/index.css";
++import { render } from "../../../test/render";
++import { Spinner } from "./spinner";
++
++it("turns in 12 steps a second instead of redrawing on every vsync", async () => {
++  await using screen = await render(<Spinner />);
++  const animations = screen.container.querySelector("svg")!.getAnimations();
++  expect(animations).toHaveLength(1);
++  const effect = animations[0]!.effect as KeyframeEffect;
++  expect(effect.getTiming()).toMatchObject({ duration: 1000, iterations: Infinity });
++  expect(effect.getKeyframes().map(({ easing }) => easing)).toEqual(["steps(12)", "steps(12)"]);
++});
+diff --git a/apps/web/src/index.css b/apps/web/src/index.css
+index 9d97520b..5ea4140b 100644
+--- a/apps/web/src/index.css
++++ b/apps/web/src/index.css
+@@ -261,6 +261,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+     );
+   --color-zinc-25: oklch(99.2% 0 0);
+   --animate-skeleton: skeleton 2.4s infinite;
++  /* Stepped like the indicators below: a linear spin redraws the window on every vsync. */
++  --animate-spin: spin 1s steps(12) infinite;
+   /* Duty-cycled indicator animations: long holds with stepped ramps, so the
+      compositor updates discrete frames instead of every vsync. */
+   --animate-status-pulse: status-pulse 2s infinite;
+diff --git a/apps/web/src/pierre-tree-theme.css b/apps/web/src/pierre-tree-theme.css
+index 40b60fd2..b5ff638b 100644
+--- a/apps/web/src/pierre-tree-theme.css
++++ b/apps/web/src/pierre-tree-theme.css
+@@ -35,7 +35,7 @@ svg[data-icon-name="t3-tree-icon-loading"] {
+ }
+ @media (prefers-reduced-motion: no-preference) {
+   svg[data-icon-name="t3-tree-icon-loading"] {
+-    animation: t3-tree-spin 1s linear infinite;
++    animation: t3-tree-spin 1s steps(12) infinite;
+   }
+ }
+ @keyframes t3-tree-spin {
