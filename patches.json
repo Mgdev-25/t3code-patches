@@ -219,6 +219,15 @@
       "dropWhen": "Upstream Orchestrator and ProviderTurnStartService fuse consecutive compatible queued waiting messages into a single provider turn while preserving per-message turn items, attachments, limits, and crash-recovery un-fusing without a database migration."
     },
     {
+      "id": "129-idle-repaint",
+      "bug": 129,
+      "file": "patches/own/129-idle-repaint.patch",
+      "title": "Stop full-rate repaints from loading spinners",
+      "summary": "Turns loading spinners in 12 steps a second, so one spinner on screen no longer redraws the desktop window on every display refresh.",
+      "check": "In apps/web run vp test run --project browser src/components/ui/spinner.browser.test.tsx. A Spinner, for example on a running subagent row, has one endless 1 second animation with steps(12) timing, and stays still with prefers-reduced-motion. The loading icon of the file tree uses the same timing. Tracked in t3code-patches issue 129.",
+      "dropWhen": "Upstream apps/web gives visible-animate-spin (--animate-spin) stepped timing, or another animation that does not draw on every vsync."
+    },
+    {
       "id": "118-secret-card-autofill",
       "bug": 118,
       "file": "patches/own/118-secret-card-autofill.patch",
