@@ -1,5 +1,5 @@
 diff --git a/apps/web/src/components/ChatView.browser.test.tsx b/apps/web/src/components/ChatView.browser.test.tsx
-index c33ce4a6..a40b2e76 100644
+index c33ce4a6..0dfc5e81 100644
 --- a/apps/web/src/components/ChatView.browser.test.tsx
 +++ b/apps/web/src/components/ChatView.browser.test.tsx
 @@ -6,6 +6,9 @@ import {
@@ -12,15 +12,16 @@ index c33ce4a6..a40b2e76 100644
    ORCHESTRATION_V2_WS_METHODS,
    type OrchestrationV2ThreadLaunchInput,
    RunId,
-@@ -25,6 +28,7 @@ import * as Stream from "effect/Stream";
+@@ -25,6 +28,8 @@ import * as Stream from "effect/Stream";
  import { expect, it, vi } from "vite-plus/test";
  import { cdp, page, userEvent } from "vite-plus/test/browser";
  
 +import { useComposerHandleContext } from "~/composerHandleContext";
++import { HtmlRenderFrame } from "./chat/HtmlRenderFrame";
  import { AppRoot } from "~/AppRoot";
  // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
  // takes 6-11s; importing it here keeps that out of the test's timeout.
-@@ -60,6 +64,7 @@ import {
+@@ -60,6 +65,7 @@ import {
    rejectPendingCommand,
    threadWithHistory,
    type FakeDriver,
@@ -28,17 +29,20 @@ index c33ce4a6..a40b2e76 100644
  } from "../../test/fakeEnvironment";
  import { act, render, stubGlobal } from "../../test/render";
  
-@@ -137,6 +142,112 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
+@@ -137,6 +143,172 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
    };
  });
  
++// Capture the callback a mockup frame gets; BrowserDocumentFrame's tests cover the frame itself.
++vi.mock(import("./chat/HtmlRenderFrame"), () => ({ HtmlRenderFrame: vi.fn(() => <></>) }));
++
 +// Observe the mounted composer's own handle without replacing the context or its implementation.
 +vi.mock(import("~/composerHandleContext"), async (original) => {
 +  const actual = await original();
 +  return { ...actual, useComposerHandleContext: vi.fn(actual.useComposerHandleContext) };
 +});
 +
-+it.each(["composer", "form", "choices", "required selections"] as const)(
++it.each(["composer", "form", "set-aside answer", "choices", "required selections"] as const)(
 +  "a picker appends only to the editable draft and never sends (%s)",
 +  async (mode) => {
 +    const history = threadWithHistory("picker-" + mode.replace(" ", "-"), 1);
@@ -81,6 +85,7 @@ index c33ce4a6..a40b2e76 100644
 +                    question: "Which button?",
 +                    options: [{ label: "Cancel", description: "Stop the operation" }],
 +                    allowCustomAnswer: mode !== "choices",
++                    ...(mode === "set-aside answer" ? { multiSelect: true } : {}),
 +                    ...(mode === "required selections"
 +                      ? { required: true, multiSelect: true, minSelections: 1 }
 +                      : {}),
@@ -110,17 +115,30 @@ index c33ce4a6..a40b2e76 100644
 +        await editor.click();
 +        await insertText("Answer");
 +        await expect.element(editor).toHaveTextContent("Answer");
++      } else if (mode === "set-aside answer") {
++        await editor.click();
++        await insertText("B2 Retry button");
++        await expect.element(editor).toHaveTextContent("B2 Retry button");
++        // Choosing an option moves the typed answer into the message draft.
++        await page.getByRole("button", { name: /^Cancel/ }).click();
++        await vi.waitFor(() =>
++          expect(readComposerDraftPrompt(threadRef)).toContain("B2 Retry button"),
++        );
 +      }
 +    }
 +
 +    const handle = vi.mocked(useComposerHandleContext).mock.results.at(-1);
 +    if (handle?.type !== "return" || !handle.value?.current) throw new Error("Composer missing");
 +    const composer = handle.value.current;
++    const draftBefore = readComposerDraftPrompt(threadRef);
 +    expect(
 +      composer.insertReference(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("other")), "Other"),
 +    ).toBeNull();
 +    const result = await act(() => composer.insertReference(threadRef, "B2 Retry button"));
-+    if (mode === "composer" || mode === "form") {
++    if (mode === "set-aside answer") {
++      expect(result).toBe("form");
++      await expect.element(editor).toHaveTextContent("B2 Retry button");
++    } else if (mode === "composer" || mode === "form") {
 +      expect(result).toBe(mode);
 +      await expect
 +        .element(editor)
@@ -129,7 +147,7 @@ index c33ce4a6..a40b2e76 100644
 +      expect(result).toBeNull();
 +    }
 +    expect(readComposerDraftPrompt(threadRef)).toBe(
-+      mode === "composer" ? "Draft B2 Retry button " : "Draft",
++      mode === "composer" ? "Draft B2 Retry button " : draftBefore,
 +    );
 +    expect(dispatchedCommands().map((command) => command.type)).not.toContain("message.dispatch");
 +    expect(dispatchedCommands().map((command) => command.type)).not.toContain(
@@ -138,11 +156,54 @@ index c33ce4a6..a40b2e76 100644
 +  },
 +);
 +
++it.each([false, true])(
++  "offers mockup insertion only where a composer is mounted (read-only subagent: %s)",
++  async (readOnly) => {
++    vi.mocked(HtmlRenderFrame).mockClear();
++    const parent = threadWithHistory("mockup-parent", 1);
++    const history = threadWithHistory(`mockup-${readOnly}`, 1);
++    const item = history.items.find((entry) => entry.type === "assistant_message")!;
++    const thread: FakeThread = {
++      ...history,
++      ...(readOnly ? { providerSubagentOf: parent.id } : {}),
++      items: [
++        ...history.items,
++        {
++          ...item,
++          id: TurnItemId.make(`mockup-item-${readOnly}`),
++          ordinal: 2,
++          type: "dynamic_tool",
++          toolName: "mcp__t3-code__html_render",
++          input: {},
++          output: { htmlRender: { attachmentId: "mockup.html", title: "Mockup", height: 300 } },
++        },
++      ],
++    };
++    using _environment = installFakeEnvironment([parent, thread], { acceptCommands: true });
++    __setClientSettingsForTests({
++      ...DEFAULT_CLIENT_SETTINGS,
++      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++    });
++    const router = getRouter(
++      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++    );
++    await router.load();
++    // AppRoot brings its own router.
++    await using _app = await render(<AppRoot router={router} />, { router: false });
++    await vi.waitFor(() =>
++      expect(vi.mocked(HtmlRenderFrame).mock.lastCall![0].onInsertReference).toEqual(
++        readOnly ? undefined : expect.any(Function),
++      ),
++    );
++    expect(vi.mocked(HtmlRenderFrame)).toHaveBeenCalled();
++  },
++);
++
  it("a new draft does not load its reserved thread before the server lists it", async () => {
    using _environment = installFakeEnvironment([]);
    using fetchSpy = vi.spyOn(globalThis, "fetch");
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 0fcac63d..7cc0ed70 100644
+index 0fcac63d..033f690b 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -2358,6 +2358,10 @@ export default function ChatView(props: ChatViewProps) {
@@ -156,16 +217,18 @@ index 0fcac63d..7cc0ed70 100644
    const sendAppMessage = async (text: string) => {
      if (!isServerThread || activeThreadId === null) {
        throw new Error(gt`Messages from apps need a started thread.`);
-@@ -4382,6 +4386,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4382,6 +4386,9 @@ export default function ChatView(props: ChatViewProps) {
                    availableRevertTurnCounts={availableRevertTurnCounts}
                    onRevertToTurnCount={onRevertTimelineTurnStable}
                    onUseArtifactTemplate={insertArtifactTemplateStable}
-+                  onInsertReference={insertReferenceStable}
++                  onInsertReference={
++                    composerMounted && canOperateThread ? insertReferenceStable : undefined
++                  }
                    onSendAppMessage={sendAppMessageStable}
                    isRevertingCheckpoint={isRevertingCheckpoint}
                    onImageExpand={onExpandTimelineImageStable}
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 1ad0645e..2b8551b3 100644
+index 1ad0645e..bd0a7e9b 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
 @@ -453,6 +453,7 @@ export interface ChatComposerHandle {
@@ -176,7 +239,44 @@ index 1ad0645e..2b8551b3 100644
    insertTextAtEnd: (
      text: string,
      options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
-@@ -4622,6 +4623,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2260,6 +2261,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       expandedCursorAfterReplace?: number;
+       selectionAfterReplace?: { start: number; end: number };
+       focusEditorAfterReplace?: boolean;
++      /** Undo can bring a set-aside answer back; an insertion must not. */
++      restoreDisplaced?: boolean | undefined;
+       citationComment?: {
+         start: number;
+         sourceAnchor: AssistantCitationSourceAnchor;
+@@ -2309,7 +2312,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       expandedCursor: nextExpandedCursor,
+     };
+     const activePendingQuestion = activePendingProgress?.activeQuestion;
+-    if (activePendingQuestion && activePendingUserInput) {
++    if (activePendingQuestion && activePendingUserInput && options?.restoreDisplaced === false) {
++      onInsertActivePendingUserInputCustomAnswer(activePendingQuestion.id, next.text);
++    } else if (activePendingQuestion && activePendingUserInput) {
+       onChangeActivePendingUserInputCustomAnswer(
+         activePendingQuestion.id,
+         next.text,
+@@ -3639,6 +3644,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       reservedDraftKey?: string;
+       clipboardPaste?: PastedComposerClipboard;
+       focus?: boolean;
++      restoreDisplaced?: boolean;
+     },
+   ): boolean => {
+     if (
+@@ -3675,7 +3681,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+             focusEditorAfterReplace: false,
+           }
+         : options?.focus === false
+-          ? { focusEditorAfterReplace: false }
++          ? { focusEditorAfterReplace: false, restoreDisplaced: options.restoreDisplaced }
+           : undefined,
+     );
+   };
+@@ -4622,6 +4628,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        hasPendingAttachments: () =>
          countPreparingComposerImages(attachmentTargetKey) > 0 ||
          pendingDraftWork.has(attachmentTargetKey),
@@ -185,6 +285,7 @@ index 1ad0645e..2b8551b3 100644
 +        const inserted = insertComposerTextStable(`${text} `, "end", {
 +          ensureLeadingBoundary: true,
 +          focus: false,
++          restoreDisplaced: false,
 +        });
 +        if (!inserted) return null;
 +        return pendingUserInputs.length > 0 ? "form" : "composer";
@@ -192,7 +293,7 @@ index 1ad0645e..2b8551b3 100644
        insertTextAtEnd: insertComposerTextAtEndStable,
        pasteTextAtEnd: (clipboardData, options) => {
          if (!canInsertComposerText) return false;
-@@ -4905,6 +4915,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4905,6 +4921,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        environmentId,
        primaryEnvironmentId,
        isLiteralPendingAnswer,
@@ -538,7 +639,7 @@ index 7ce03f40..f1a6b0ba 100644
      for (const type of ["rawKeyDown", "keyUp"] as const) {
        await cdp().send("Input.dispatchKeyEvent", {
 diff --git a/apps/web/src/components/files/BrowserDocumentFrame.tsx b/apps/web/src/components/files/BrowserDocumentFrame.tsx
-index 2f099757..e43fd641 100644
+index 2f099757..c430130a 100644
 --- a/apps/web/src/components/files/BrowserDocumentFrame.tsx
 +++ b/apps/web/src/components/files/BrowserDocumentFrame.tsx
 @@ -18,6 +18,8 @@ import {
@@ -580,7 +681,26 @@ index 2f099757..e43fd641 100644
    const theme = useHtmlRenderTheme();
    const internalFrameRef = useRef<HTMLIFrameElement>(null);
    const frameRef = props.frameRef ?? internalFrameRef;
-@@ -461,7 +470,7 @@ export function HtmlRenderDocument(props: {
+@@ -414,6 +423,18 @@ export function HtmlRenderDocument(props: {
+   };
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
+   useEffect(postShortcuts, [blocked, shortcuts]);
++  const canInsertReference = props.onInsertReference !== undefined;
++  const postInsertAvailable = () => {
++    const frame = frameRef.current;
++    if (!canInsertReference || !frame?.contentWindow) return;
++    postMessageFrom(
++      frame.ownerDocument.defaultView ?? window,
++      frame.contentWindow,
++      htmlRenderInsertReferenceAvailable,
++    );
++  };
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells a loaded sandboxed page when the thread becomes writable
++  useEffect(postInsertAvailable, [canInsertReference, frameRef]);
+   // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
+   // shortcut.
+   const isShortcut = useEffectEvent(
+@@ -461,7 +482,7 @@ export function HtmlRenderDocument(props: {
      onFullscreenChange?.(true);
      return () => onFullscreenChange?.(false);
    }, [expandedImage, onFullscreenChange]);
@@ -589,7 +709,7 @@ index 2f099757..e43fd641 100644
    // focus by script, so this blocks opens on load, though not a page that waits for the
    // reader's next input.
    const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
-@@ -470,14 +479,46 @@ export function HtmlRenderDocument(props: {
+@@ -470,14 +491,46 @@ export function HtmlRenderDocument(props: {
        props.onContentHeight?.(followHeight(height, event.timeStamp));
        return;
      }
@@ -638,17 +758,11 @@ index 2f099757..e43fd641 100644
      if (view.navigator.userActivation?.isActive === false) return;
      const linkRequest = readHtmlRenderLinkRequest(event.data);
      if (linkRequest !== undefined) {
-@@ -535,6 +576,13 @@ export function HtmlRenderDocument(props: {
+@@ -535,6 +588,7 @@ export function HtmlRenderDocument(props: {
            // Covers a theme change that landed while the page was loading.
            postTheme();
            postShortcuts();
-+          if (props.onInsertReference && frame.contentWindow) {
-+            postMessageFrom(
-+              frame.ownerDocument.defaultView ?? window,
-+              frame.contentWindow,
-+              htmlRenderInsertReferenceAvailable,
-+            );
-+          }
++          postInsertAvailable();
          }}
          // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
          className={cn("border-0 scheme-light", props.className)}
