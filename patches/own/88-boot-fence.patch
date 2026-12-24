@@ -93,7 +93,7 @@ index 06a088c3..f896c297 100644
          Exit.isFailure(yield* Effect.exit(executor.execute(effect, { willRetry: true }))),
        );
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 2765a118..8a69daed 100644
+index 56153ab0..964f01a9 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
 @@ -175,6 +175,7 @@ import {
@@ -104,7 +104,7 @@ index 2765a118..8a69daed 100644
  import { CheckpointServiceV2 } from "./CheckpointService.ts";
  import {
    CanRememberProjectApproval,
-@@ -2612,6 +2613,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2629,6 +2630,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        delayMs?: number,
        releaseHold = false,
      ): Effect.fn.Return<void, ProjectionStoreV2Error> {
@@ -113,7 +113,7 @@ index 2765a118..8a69daed 100644
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -3227,6 +3230,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3244,6 +3247,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        },
      ) {
        if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
@@ -121,7 +121,7 @@ index 2765a118..8a69daed 100644
        const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
          omitOlderCompletedRuns: true,
          keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
-@@ -4557,6 +4561,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4567,6 +4571,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      });
      const unread = turnItems.filter((item) => item.type === "notification" || isUnreadSteer(item));
      if (unread.length === 0) return;
@@ -129,7 +129,7 @@ index 2765a118..8a69daed 100644
      // Notification items keep the message's derived item id but omit the message id.
      const projection = yield* projectionStore.getThreadRecords(
        threadId,
-@@ -4723,8 +4728,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4733,8 +4738,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
  
    const resumeQueuedRuns = Effect.gen(function* () {
      const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
@@ -199,18 +199,18 @@ index 53bead0b..47ba43a4 100644
      assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
        { kind: "subagent", label: "sleep 150 (subagent agent)", id: "agent" },
 diff --git a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
-index fa1051b6..b75cd056 100644
+index 128d58c4..a0de9a78 100644
 --- a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
-@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
- import * as Option from "effect/Option";
+@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
  import * as Schema from "effect/Schema";
+ import * as SqlClient from "effect/sql/SqlClient";
  
 +import { readBootFence } from "./BootFence.ts";
  import * as DelegateLaunches from "./DelegateLaunches.ts";
  import * as EffectOutbox from "./EffectOutbox.ts";
  import * as EventSink from "./EventSink.ts";
-@@ -1223,6 +1224,7 @@ export const make = Effect.gen(function* () {
+@@ -1258,6 +1259,7 @@ export const make = Effect.gen(function* () {
        }
      }
      const continueAfterRestart = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -218,7 +218,7 @@ index fa1051b6..b75cd056 100644
      const threadIds = yield* projections
        .getRecoveryThreadIds("runtime")
        .pipe(
-@@ -1255,6 +1257,7 @@ export const make = Effect.gen(function* () {
+@@ -1290,6 +1292,7 @@ export const make = Effect.gen(function* () {
            );
            const enabled =
              continueAfterRestart !== null &&
@@ -226,7 +226,7 @@ index fa1051b6..b75cd056 100644
              resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
                .continueThreadsAfterServerUpdate;
            const result = yield* reconcileProjection(projection, trigger, enabled, stoppedThisPass);
-@@ -1316,6 +1319,7 @@ export const make = Effect.gen(function* () {
+@@ -1351,6 +1354,7 @@ export const make = Effect.gen(function* () {
    const prepareForShutdown = Effect.gen(function* () {
      const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
      if (!enabled) return;
@@ -234,7 +234,7 @@ index fa1051b6..b75cd056 100644
      const enabledProjects = Object.entries(enabled.projectSettingsOverrides)
        .filter(([, overrides]) => overrides.continueThreadsAfterServerUpdate === true)
        .map(([id]) => id);
-@@ -1330,7 +1334,7 @@ export const make = Effect.gen(function* () {
+@@ -1365,7 +1369,7 @@ export const make = Effect.gen(function* () {
          : { include: enabledProjects },
      );
      yield* Effect.forEach(
@@ -335,10 +335,10 @@ index 90842906..621e4340 100644
          if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
            yield* orchestrator.autoArmLimitRecovery({
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 6ea18eae..1fec5727 100644
+index 9d436da9..2a2ba31d 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-@@ -76,6 +76,8 @@ import { createAttachmentId } from "../attachmentStore.ts";
+@@ -78,6 +78,8 @@ import { createAttachmentId } from "../attachmentStore.ts";
  import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
  import * as GitWorkflow from "../git/GitWorkflowService.ts";
  import * as ServerConfig from "../config.ts";
@@ -347,7 +347,7 @@ index 6ea18eae..1fec5727 100644
  import * as SqlitePersistence from "../persistence/Sqlite.ts";
  import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
  import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-@@ -7242,6 +7244,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
+@@ -7355,6 +7357,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
      return { orchestrator, sink, now, threadId, runId, children, offer, complete, deliver };
    });
  
@@ -420,7 +420,7 @@ index 6ea18eae..1fec5727 100644
    it.effect("groups two child ends 30 seconds apart into one notice run", () =>
      Effect.gen(function* () {
 diff --git a/apps/server/src/peer/RemoteDelegation.test.ts b/apps/server/src/peer/RemoteDelegation.test.ts
-index ca295d5b..e4949857 100644
+index e3056f15..4f3eeedd 100644
 --- a/apps/server/src/peer/RemoteDelegation.test.ts
 +++ b/apps/server/src/peer/RemoteDelegation.test.ts
 @@ -45,12 +45,14 @@ import * as Result from "effect/Result";
@@ -438,7 +438,7 @@ index ca295d5b..e4949857 100644
  import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
  import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
  import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-@@ -2329,7 +2331,12 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
+@@ -2333,7 +2335,12 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
  it.effect("a linked question wakes its parent once and an answer withdraws the queued wake", () =>
    Effect.scoped(
      Effect.gen(function* () {
@@ -452,7 +452,7 @@ index ca295d5b..e4949857 100644
        const run = (yield* a.orchestrator.getThreadProjection(remoteThreadId)).runs[0]!;
        const now = yield* DateTime.now;
        const request = {
-@@ -2355,6 +2362,17 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
+@@ -2359,6 +2366,17 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
          payload: request,
        } as const;
        yield* a.sink.write({ events: [event] });
@@ -471,7 +471,7 @@ index ca295d5b..e4949857 100644
          threadId: parentThreadId,
          afterSequence: 0,
 diff --git a/apps/server/src/peer/RemoteDelegation.ts b/apps/server/src/peer/RemoteDelegation.ts
-index 3c1720e2..bc20721e 100644
+index e66518b5..8881ee77 100644
 --- a/apps/server/src/peer/RemoteDelegation.ts
 +++ b/apps/server/src/peer/RemoteDelegation.ts
 @@ -49,6 +49,7 @@ import {
@@ -482,7 +482,7 @@ index 3c1720e2..bc20721e 100644
  import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
  import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
  import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-@@ -842,6 +843,9 @@ const make = Effect.gen(function* () {
+@@ -843,6 +844,9 @@ const make = Effect.gen(function* () {
        known.delete(id);
      }
      if (!pending.some((id) => !known.has(id))) return;

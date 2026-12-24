@@ -1078,10 +1078,10 @@ index 8da7a10b..2932fdb5 100644
    "src/native/NativeHeaderToolbar.test.tsx",
    "src/components/ComposerEditor.ios.test.tsx",
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 670d7777..f51ac302 100644
+index 29b4f180..61b63621 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -2396,7 +2396,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2398,7 +2398,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
          })
        : undefined;
    const acceptsAudio =
@@ -1091,7 +1091,7 @@ index 670d7777..f51ac302 100644
      fileStagingLimit !== null &&
      multipleModelSelections === null &&
      selectedProviderStatus !== null &&
-@@ -2455,6 +2456,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2457,6 +2458,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      },
    });
    const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
@@ -1101,7 +1101,7 @@ index 670d7777..f51ac302 100644
    // Another question in the same card may still be recording or transcribing while on the last question.
    const otherQuestionVoiceActive =
      speechInput.busyElsewhere &&
-@@ -2474,9 +2478,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2476,9 +2480,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
            activePendingProgress.canAdvance &&
            !attachmentBlockReason &&
            !(questionPreparations[attachmentTargetKey] ?? 0) &&
@@ -1115,7 +1115,7 @@ index 670d7777..f51ac302 100644
        }
      : null;
    const citationVoiceDraft = createComposerCitationVoiceDraft({
-@@ -2518,7 +2524,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2520,7 +2526,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    // The pending Submit button follows the answer's own blockers, matching submitComposer.
    const primaryActionSendDisabledReason =
      (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
@@ -1129,9 +1129,9 @@ index 670d7777..f51ac302 100644
      environmentUnavailable !== null ||
      (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
 @@ -3000,6 +3010,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
-       readonly staysInThread?: boolean;
      },
    ) => {
+     const sendIntent = options?.staysInThread ? "foreground" : submissionIntent;
 +    if (rawAudioQuestionActive) {
 +      event?.preventDefault();
 +      return false;
@@ -1397,10 +1397,10 @@ index 59efaba6..18777655 100644
                {gt({ context: "button that goes to the previous question" })`Previous`}
              </Button>
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 163f4fe3..5586e36a 100644
+index 4ad1f8b1..45a0c9b3 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -4567,6 +4567,7 @@
+@@ -4578,6 +4578,7 @@
    "ec537f9a128255ed": "Der Snapshot ist nicht mehr verfügbar.",
    "ea6854b703167275": "Der Snapshot ist noch nicht bereit zum Kopieren.",
    "27462e1470f4846e": "Spracheingabe wird vorbereitet",
@@ -1409,10 +1409,10 @@ index 163f4fe3..5586e36a 100644
    "1d6c2422201ab3f4": "Sende erneut, sobald der Chip aufgelöst ist.",
    "62a79f2a27bb1017": ["Antwort auf ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 4ea60f63..68cecde8 100644
+index cfc927dd..1cb62efa 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -3903,6 +3903,7 @@
+@@ -3914,6 +3914,7 @@
    "ec537f9a128255ed": "Snapshot is no longer available.",
    "ea6854b703167275": "The snapshot is not ready to copy.",
    "27462e1470f4846e": "Preparing voice input",
@@ -1421,10 +1421,10 @@ index 4ea60f63..68cecde8 100644
    "1d6c2422201ab3f4": "Send again once its chip resolves.",
    "62a79f2a27bb1017": ["Replying to ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 2448127d..cc82d008 100644
+index 6ce6148d..42943dc3 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -4397,6 +4397,7 @@
+@@ -4408,6 +4408,7 @@
    "ec537f9a128255ed": "La instantánea ya no está disponible.",
    "ea6854b703167275": "La instantánea no está lista para copiarla.",
    "27462e1470f4846e": "Preparando la entrada de voz",
@@ -1433,10 +1433,10 @@ index 2448127d..cc82d008 100644
    "1d6c2422201ab3f4": "Vuelve a enviar cuando se resuelva su chip.",
    "62a79f2a27bb1017": ["Respondiendo a ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 8d514af0..aacf8239 100644
+index 11c69468..e7cb998a 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -4428,6 +4428,7 @@
+@@ -4439,6 +4439,7 @@
    "ec537f9a128255ed": "L’instantané n’est plus disponible.",
    "ea6854b703167275": "L’instantané n’est pas prêt à être copié.",
    "27462e1470f4846e": "Préparation de la saisie vocale",
@@ -1445,10 +1445,10 @@ index 8d514af0..aacf8239 100644
    "1d6c2422201ab3f4": "Renvoyez quand sa puce est résolue.",
    "62a79f2a27bb1017": ["Réponse à ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 26eb1dfc..a787cc11 100644
+index 8403eaf2..5d6a1a7d 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -4471,6 +4471,7 @@
+@@ -4482,6 +4482,7 @@
    "ec537f9a128255ed": "スナップショットは利用できなくなりました。",
    "ea6854b703167275": "スナップショットはまだコピーできる状態ではありません。",
    "27462e1470f4846e": "音声入力を準備しています",
@@ -1457,10 +1457,10 @@ index 26eb1dfc..a787cc11 100644
    "1d6c2422201ab3f4": "チップが確定したら、もう一度送信してください。",
    "62a79f2a27bb1017": [["titles"], " に返信中"],
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index f56023b7..de5e09dc 100644
+index 7711ced7..dab8d9af 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -3709,6 +3709,7 @@
+@@ -3720,6 +3720,7 @@
    "ec537f9a128255ed": "스냅샷을 더 이상 사용할 수 없습니다.",
    "ea6854b703167275": "스냅샷을 복사할 준비가 되지 않았습니다.",
    "27462e1470f4846e": "음성 입력 준비 중",
@@ -1469,10 +1469,10 @@ index f56023b7..de5e09dc 100644
    "1d6c2422201ab3f4": "칩이 확인되면 다시 보내세요.",
    "62a79f2a27bb1017": [["titles"], "에 답장하는 중"],
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 0bf09498..49127aa5 100644
+index 9d6ecd1d..78b44c60 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -4898,6 +4898,7 @@
+@@ -4915,6 +4915,7 @@
    "ec537f9a128255ed": "Migawka nie jest już dostępna.",
    "ea6854b703167275": "Migawka nie jest gotowa do skopiowania.",
    "27462e1470f4846e": "Przygotowywanie wprowadzania głosowego",
@@ -1481,10 +1481,10 @@ index 0bf09498..49127aa5 100644
    "1d6c2422201ab3f4": "Wyślij ponownie, gdy jego kafelek będzie gotowy.",
    "62a79f2a27bb1017": ["Odpowiadanie na ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index d7b347da..c39aa034 100644
+index 176c29c6..66ec7968 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -4361,6 +4361,7 @@
+@@ -4372,6 +4372,7 @@
    "ec537f9a128255ed": "O snapshot não está mais disponível.",
    "ea6854b703167275": "O snapshot não está pronto para copiar.",
    "27462e1470f4846e": "Preparando a entrada de voz",
@@ -1493,10 +1493,10 @@ index d7b347da..c39aa034 100644
    "1d6c2422201ab3f4": "Envie novamente quando o chip carregar.",
    "62a79f2a27bb1017": ["Respondendo a ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index c0af6b91..429154d3 100644
+index c901f935..38243be9 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -4776,6 +4776,7 @@
+@@ -4787,6 +4787,7 @@
    "ec537f9a128255ed": "Снимок больше недоступен.",
    "ea6854b703167275": "Снимок ещё не готов к копированию.",
    "27462e1470f4846e": "Подготовка голосового ввода",
@@ -1505,10 +1505,10 @@ index c0af6b91..429154d3 100644
    "1d6c2422201ab3f4": "Отправьте снова, когда чип загрузится.",
    "62a79f2a27bb1017": ["Ответ на ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index ee4f868c..34033cc1 100644
+index 7014ec9b..cd83d6fc 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -4155,6 +4155,7 @@
+@@ -4166,6 +4166,7 @@
    "ec537f9a128255ed": "Ögonblicksbilden är inte längre tillgänglig.",
    "ea6854b703167275": "Ögonblicksbilden är inte redo att kopieras.",
    "27462e1470f4846e": "Förbereder röstinmatning",
@@ -1517,10 +1517,10 @@ index ee4f868c..34033cc1 100644
    "1d6c2422201ab3f4": "Skicka igen när dess etikett har lästs in.",
    "62a79f2a27bb1017": ["Svarar på ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 3332b74f..4ed12fe8 100644
+index 130e5170..92323669 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -3506,6 +3506,7 @@
+@@ -3517,6 +3517,7 @@
    "ec537f9a128255ed": "快照已不可用。",
    "ea6854b703167275": "快照尚未准备好复制。",
    "27462e1470f4846e": "正在准备语音输入",
