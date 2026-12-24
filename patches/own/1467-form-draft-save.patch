@@ -1,8 +1,8 @@
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.tsx b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-index 5587f2b5..ab366699 100644
+index 707daf3a..ad1730f4 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-@@ -128,6 +128,8 @@ export function QuestionAttachments(props: {
+@@ -129,6 +129,8 @@ export function QuestionAttachments(props: {
    const inputRef = useRef<TextInputInstance>(null);
    const [input, setInput] = useState(() => ({ text: props.value, version: 0 }));
    const nativeText = useRef(props.value);
@@ -11,7 +11,7 @@ index 5587f2b5..ab366699 100644
    const [selection, setSelection] = useState<ComposerEditorSelection>(() => ({
      start: props.value.length,
      end: props.value.length,
-@@ -158,6 +160,7 @@ export function QuestionAttachments(props: {
+@@ -164,6 +166,7 @@ export function QuestionAttachments(props: {
          focusedRef.current = false;
          onInputFocusChange?.(false);
        }
@@ -19,7 +19,7 @@ index 5587f2b5..ab366699 100644
        nativeText.current = text;
        setInput((current) => ({ text, version: current.version + 1 }));
        props.onChangeText(text);
-@@ -197,6 +200,13 @@ export function QuestionAttachments(props: {
+@@ -203,6 +206,13 @@ export function QuestionAttachments(props: {
      inputRef.current?.clear();
      setSelection({ start: 0, end: 0 });
    }, [props.value]);
@@ -33,7 +33,7 @@ index 5587f2b5..ab366699 100644
    const append = (
      key: string,
      attachments: Parameters<typeof appendComposerDraftAttachments>[1],
-@@ -313,6 +323,7 @@ export function QuestionAttachments(props: {
+@@ -319,6 +329,7 @@ export function QuestionAttachments(props: {
                submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
                editable={!props.disabled && !voice.freezesEditor}
                onChangeText={(text) => {
@@ -42,7 +42,7 @@ index 5587f2b5..ab366699 100644
                  props.onChangeText(text);
                }}
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
-index f46e3870..48f3ea3f 100644
+index 9d035486..b59e8da1 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 @@ -247,6 +247,7 @@ import { QuestionAttachments } from "./QuestionAttachments";
@@ -141,18 +141,10 @@ index f46e3870..48f3ea3f 100644
 +  screen.unmount();
 +});
 diff --git a/apps/mobile/src/state/use-selected-thread-requests.ts b/apps/mobile/src/state/use-selected-thread-requests.ts
-index b50e9024..d47adebf 100644
+index ac107c59..41d939f0 100644
 --- a/apps/mobile/src/state/use-selected-thread-requests.ts
 +++ b/apps/mobile/src/state/use-selected-thread-requests.ts
-@@ -48,7 +48,6 @@ import {
-   userInputDraftKey,
- } from "@t3tools/client-runtime/state/thread-requests";
- import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
--import { Atom } from "effect/reactivity";
- 
- import { environmentThreadDetails, threadEnvironment } from "./threads";
- import {
-@@ -62,12 +61,15 @@ import { useSelectedThreadPendingRequests } from "./use-thread-detail";
+@@ -58,12 +58,15 @@ import { useSelectedThreadPendingRequests } from "./use-thread-detail";
  import { useThreadSelection } from "./use-thread-selection";
  import { useAtomCommand } from "./use-atom-command";
  import { readEnvironmentScope } from "./session";
@@ -171,7 +163,7 @@ index b50e9024..d47adebf 100644
  
  // Writes start from the suggested answer the user was looking at.
  function seededDraft(
-@@ -86,7 +88,7 @@ function setUserInputDraftOption(
+@@ -82,7 +85,7 @@ function setUserInputDraftOption(
    const current = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
    const draft = seededDraft(current[requestKey], question);
    const next = togglePendingUserInputOptionSelection(question, draft, value);
@@ -180,7 +172,7 @@ index b50e9024..d47adebf 100644
      ...current,
      [requestKey]: { ...current[requestKey], [question.id]: next },
    });
-@@ -99,7 +101,7 @@ function setUserInputDraftCustomAnswer(
+@@ -95,7 +98,7 @@ function setUserInputDraftCustomAnswer(
    customAnswer: string,
  ): void {
    const current = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
@@ -189,7 +181,7 @@ index b50e9024..d47adebf 100644
      ...current,
      [requestKey]: {
        ...current[requestKey],
-@@ -126,7 +128,7 @@ function pruneResolvedRequestDrafts(
+@@ -122,7 +125,7 @@ function pruneResolvedRequestDrafts(
      threadId,
      pendingRequestIds,
    );

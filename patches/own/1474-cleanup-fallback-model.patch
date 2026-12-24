@@ -1,28 +1,33 @@
 diff --git a/apps/server/src/textGeneration/CodexTextGeneration.test.ts b/apps/server/src/textGeneration/CodexTextGeneration.test.ts
-index b96cfcd766..36895cd96a 100644
+index 8fc16894..27db804c 100644
 --- a/apps/server/src/textGeneration/CodexTextGeneration.test.ts
 +++ b/apps/server/src/textGeneration/CodexTextGeneration.test.ts
-@@ -1,3 +1,9 @@
-+import { type ModelSelection, type ServerProvider, ProviderDriverKind } from "@t3tools/contracts";
-+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
-+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-+import * as ServerSettings from "../serverSettings.ts";
-+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
- import * as NodeServices from "@effect/platform-node/NodeServices";
- import { it } from "@effect/vitest";
- import * as Cause from "effect/Cause";
-@@ -16,7 +22,8 @@ import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
+@@ -12,14 +12,22 @@ import * as Scope from "effect/Scope";
+ import { createModelSelection } from "@t3tools/shared/model";
+ import { expect } from "vite-plus/test";
+ 
+-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+ import { CodexSettings } from "@t3tools/contracts/settings";
  
  import * as ServerConfig from "../config.ts";
  import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
 -import type * as TextGeneration from "./TextGeneration.ts";
-+import * as TextGenerators from "./TextGenerators.ts";
 +import * as TextGeneration from "./TextGeneration.ts";
  import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
++import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
++import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
++import * as ServerSettings from "../serverSettings.ts";
++import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
++import * as TextGenerators from "./TextGenerators.ts";
  import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
++import type { ModelSelection } from "@t3tools/contracts/modelSelection";
++import type { ServerProvider } from "@t3tools/contracts/server";
++import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
  const decodeCodexSettings = Schema.decodeSync(CodexSettings);
-@@ -444,3 +451,155 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
+ 
+ const DEFAULT_TEST_MODEL_SELECTION = createModelSelection(
+@@ -445,3 +453,155 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
      }),
    );
  });
@@ -179,18 +184,22 @@ index b96cfcd766..36895cd96a 100644
 +    }),
 +);
 diff --git a/apps/server/src/textGeneration/TextGeneration.ts b/apps/server/src/textGeneration/TextGeneration.ts
-index aab0649505..cfffe181a6 100644
+index 9aee5bb3..e1773c54 100644
 --- a/apps/server/src/textGeneration/TextGeneration.ts
 +++ b/apps/server/src/textGeneration/TextGeneration.ts
-@@ -6,6 +6,7 @@ import {
-   isProviderAvailable,
-   isProviderTextGenerationCapable,
-   resolveProjectProviderInstanceEnabled,
+@@ -7,7 +7,10 @@ import { TextGenerationError } from "@t3tools/contracts/git";
+ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+ import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
++import {
++  resolveProjectProviderInstanceEnabled,
 +  textGeneratorForSelection,
- } from "@t3tools/contracts";
++} from "@t3tools/contracts/settings";
  import * as DateTime from "effect/DateTime";
  import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
-@@ -126,31 +127,63 @@ export const make = Effect.gen(function* () {
+ import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
+@@ -126,31 +129,63 @@ export const make = Effect.gen(function* () {
              }),
          ),
        );
@@ -273,19 +282,20 @@ index aab0649505..cfffe181a6 100644
      if (cannotInvestigate && selection.instanceId === rejectedId) {
        return yield* new TextGenerationError({
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx
-index e5a15bef21..464bf28156 100644
+index 047a3222..1f4ce973 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.browser.test.tsx
-@@ -22,5 +22,6 @@ import {
+@@ -18,6 +18,7 @@ import {
    useEnvironmentSpeechInput,
    useVoiceTranscriptionDestination,
  } from "../../speech/useEnvironmentSpeechInput";
 +import { chooseAudioDestination, chooseTranscriptCleanup } from "../../speech/voiceConsent";
  import { useEnvironmentScope } from "../../state/session";
  import { toastManager } from "../ui/toast";
-@@ -646,6 +647,24 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
-   },
- );
+ import {
+@@ -611,6 +612,24 @@ it("loads relay models using the server tier", async () => {
+   expect(region.element().textContent).toContain("Speed: 1 s / 30 s");
+ });
  
 +it("searching for disabled speech-post-processing-fallback-model focuses its opt-in without enabling it", async () => {
 +  chooseAudioDestination(null);
@@ -309,18 +319,18 @@ index e5a15bef21..464bf28156 100644
    const previous = getClientSettings();
    using cleanup = new DisposableStack();
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-index 2a6e969428..ec3a8d8818 100644
+index a1d5172c..b2bc594f 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-@@ -25,6 +25,7 @@ import {
-   type EnvironmentId,
-   type EnvironmentSpeechModel,
-   type EnvironmentSpeechStatus,
-+  type ModelSelection,
-   type ProjectId,
-   type SpeechAcceleration,
-   type SpeechBenchmarkTier,
-@@ -546,8 +547,11 @@ function ProjectDictionaryRow() {
+@@ -42,6 +42,7 @@ import {
+   speechModelDownloadPercent,
+   type SpeechRecommendationRole,
+ } from "@t3tools/shared/speech";
++import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+ import {
+   AudioLinesIcon,
+   CheckIcon,
+@@ -567,8 +568,11 @@ function ProjectDictionaryRow() {
    );
  }
  
@@ -334,7 +344,7 @@ index 2a6e969428..ec3a8d8818 100644
    const setting = useSearchableSetting();
    const gt = useGT();
    const { environment, connectedEnvironments } = useSettingsScope();
-@@ -565,20 +569,30 @@ function CleanupModelRow() {
+@@ -586,20 +590,30 @@ function CleanupModelRow() {
      projectId: null,
      selections: [
        settings.speechPostProcessingModelSelection,
@@ -370,7 +380,7 @@ index 2a6e969428..ec3a8d8818 100644
      },
      textGenerationProviders,
    );
-@@ -595,20 +609,26 @@ function CleanupModelRow() {
+@@ -620,20 +634,26 @@ function CleanupModelRow() {
      if (reason) {
        toastManager.add({
          type: "error",
@@ -403,7 +413,7 @@ index 2a6e969428..ec3a8d8818 100644
        control={
          connectedEnvironments.length === 0 ? (
            <span className="text-sm text-muted-foreground">
-@@ -653,17 +673,19 @@ function CleanupModelRow() {
+@@ -678,17 +698,19 @@ function CleanupModelRow() {
                checked={dedicated}
                disabled={!dedicated && !hasProvider}
                onCheckedChange={(checked) =>
@@ -427,7 +437,7 @@ index 2a6e969428..ec3a8d8818 100644
              />
            </div>
          )
-@@ -1539,6 +1561,8 @@ export function VoiceSettingsPanel() {
+@@ -1571,6 +1593,8 @@ export function VoiceSettingsPanel() {
              : undefined,
          "speech-post-processing-model":
            cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
@@ -436,7 +446,7 @@ index 2a6e969428..ec3a8d8818 100644
          "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
        }}
      >
-@@ -2032,6 +2056,7 @@ export function VoiceSettingsPanel() {
+@@ -2078,6 +2102,7 @@ export function VoiceSettingsPanel() {
                  ) : null}
                </SettingsRow>
                {settingsScope !== null ? <CleanupModelRow /> : null}
@@ -445,10 +455,10 @@ index 2a6e969428..ec3a8d8818 100644
                  {...setting("speech-correction-word")}
                  title={gt`Correction cue`}
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 870615fbfa..9ffbf27d0b 100644
+index 02e7acd0..3e94503d 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -751,6 +751,13 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -746,6 +746,13 @@ const SETTINGS_SEARCH_ITEMS = [
      scope: "environment",
      searchTerms: [msg("speech voice transcript cleanup provider model post-processing")],
    },
@@ -462,11 +472,297 @@ index 870615fbfa..9ffbf27d0b 100644
    {
      id: "speech-correction-word",
      title: msg("Correction cue"),
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index 5586e36a..7199cca4 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -11572,9 +11572,13 @@
+   "7fe127faedc0decb": "Wird von allen verwendet, die in dieser Umgebung diktieren.",
+   "f7f02a74c7e47854": "Projektwörterbuch",
+   "d2ab60edcbe5bf62": "gemeinsames Wörterbuch",
++  "f1470040e2f13edd": "Ersatzmodell für die Bereinigung nicht gespeichert",
+   "a723a1d6aaf921e4": "Bereinigungsmodell nicht gespeichert",
++  "e3a5f215a500f508": "Ersatzmodell für die Bereinigung",
+   "cd9b1c1e88f7f0e7": "Bereinigungsmodell",
++  "2ea33791b4ddcd8d": "Dieses Modell übernimmt die Bereinigung, wenn das gewählte Modell nicht verfügbar oder sein Limit erreicht ist. Ist die Option aus, wählt T3 selbst ein Ersatzmodell.",
+   "d3b8e536205dde84": "Modell für die Bereinigung von Transkripten, etwa ein günstigeres oder schnelleres. Wenn deaktiviert, wird das für diese Umgebung konfigurierte Modell für Textgenerierung verwendet.",
++  "974cf01129ab8d1e": "Ein Ersatzmodell für die Bereinigung verwenden",
+   "cb68cc443bde7c35": "Separates Bereinigungsmodell verwenden",
+   "75449ad90d0c0de2": "Transkriptionsmodelle konnten nicht geladen werden",
+   "64b7380f4187297c": "Die Spracherkennung ist gerade beschäftigt.",
+@@ -11876,6 +11880,7 @@
+   "81770023a27be38a": "sprache spracheingabe transkription vokabular namen glossar alias",
+   "85ee6e84044167f7": "sprache spracheingabe transkription vokabular gemeinsames wörterbuch team umgebung glossar",
+   "a50d607b7b8b5313": "sprache spracheingabe transkript bereinigung anbieter modell nachbearbeitung",
++  "61e767412ecee858": "Sprache Stimme Transkript Bereinigung Ersatzmodell Limit Guthaben",
+   "6a8e01b8ad05ad37": "sprache spracheingabe bereinigung sorry vergiss das fehler korrigieren",
+   "dcbb63960222cddf": "spracheingabe sprache vad silero pausen rauschen",
+   "69b0b58c2f98cecc": "spracheingabe sprache transkription zögern äh ähm bereinigung",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 68cecde8..bbfd5970 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -10788,9 +10788,13 @@
+   "7fe127faedc0decb": "Used by everyone who dictates on this environment.",
+   "f7f02a74c7e47854": "project dictionary",
+   "d2ab60edcbe5bf62": "shared dictionary",
++  "f1470040e2f13edd": "Fallback cleanup model not saved",
+   "a723a1d6aaf921e4": "Cleanup model not saved",
++  "e3a5f215a500f508": "Fallback cleanup model",
+   "cd9b1c1e88f7f0e7": "Cleanup model",
++  "2ea33791b4ddcd8d": "Model for cleanup when the cleanup model cannot run or is out of usage. When disabled, T3 picks a fallback itself.",
+   "d3b8e536205dde84": "Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.",
++  "974cf01129ab8d1e": "Use a fallback cleanup model",
+   "cb68cc443bde7c35": "Use a separate cleanup model",
+   "75449ad90d0c0de2": "Could not load transcription models",
+   "64b7380f4187297c": "The speech engine is busy.",
+@@ -11092,6 +11096,7 @@
+   "81770023a27be38a": "speech voice transcription vocabulary names glossary alias",
+   "85ee6e84044167f7": "speech voice transcription vocabulary shared dictionary team environment glossary",
+   "a50d607b7b8b5313": "speech voice transcript cleanup provider model post-processing",
++  "61e767412ecee858": "speech voice transcript cleanup fallback backup model usage limit credits",
+   "6a8e01b8ad05ad37": "speech voice cleanup sorry scratch that fix mistake",
+   "dcbb63960222cddf": "voice speech vad silero pauses noise",
+   "69b0b58c2f98cecc": "voice speech transcription hesitation um uh cleanup",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index cc82d008..7ed536a8 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -11318,9 +11318,13 @@
+   "7fe127faedc0decb": "Lo usan todos los que dictan en este entorno.",
+   "f7f02a74c7e47854": "diccionario del proyecto",
+   "d2ab60edcbe5bf62": "diccionario compartido",
++  "f1470040e2f13edd": "No se guardó el modelo de limpieza alternativo",
+   "a723a1d6aaf921e4": "No se guardó el modelo de limpieza",
++  "e3a5f215a500f508": "Modelo de limpieza alternativo",
+   "cd9b1c1e88f7f0e7": "Modelo de limpieza",
++  "2ea33791b4ddcd8d": "Modelo que se usa si el de limpieza no puede ejecutarse o ha agotado su cuota. Si desactivas esta opción, T3 elige una alternativa.",
+   "d3b8e536205dde84": "Modelo para limpiar las transcripciones, como uno más barato o más rápido. Si está desactivado, se usa el modelo de generación de texto configurado para este entorno.",
++  "974cf01129ab8d1e": "Usar un modelo de limpieza alternativo",
+   "cb68cc443bde7c35": "Usar un modelo de limpieza distinto",
+   "75449ad90d0c0de2": "No se pudieron cargar los modelos de transcripción",
+   "64b7380f4187297c": "El motor de reconocimiento de voz está ocupado.",
+@@ -11622,6 +11626,7 @@
+   "81770023a27be38a": "voz habla transcripción vocabulario nombres glosario alias",
+   "85ee6e84044167f7": "voz habla transcripción vocabulario diccionario compartido equipo entorno glosario",
+   "a50d607b7b8b5313": "voz habla transcripción limpieza proveedor modelo posprocesamiento",
++  "61e767412ecee858": "voz audio transcripción limpieza modelo alternativo respaldo límite uso créditos",
+   "6a8e01b8ad05ad37": "voz habla limpieza perdón olvida eso corregir error",
+   "dcbb63960222cddf": "voz habla vad silero pausas ruido",
+   "69b0b58c2f98cecc": "voz habla transcripción vacilación eh em limpieza",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index aacf8239..8f5f8e7b 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -11381,9 +11381,13 @@
+   "7fe127faedc0decb": "Utilisé par tous ceux qui dictent dans cet environnement.",
+   "f7f02a74c7e47854": "dictionnaire du projet",
+   "d2ab60edcbe5bf62": "dictionnaire partagé",
++  "f1470040e2f13edd": "Le modèle de nettoyage de secours n’a pas été enregistré",
+   "a723a1d6aaf921e4": "Modèle de nettoyage non enregistré",
++  "e3a5f215a500f508": "Modèle de nettoyage de secours",
+   "cd9b1c1e88f7f0e7": "Modèle de nettoyage",
++  "2ea33791b4ddcd8d": "Modèle utilisé si le modèle de nettoyage ne peut pas s’exécuter ou a épuisé son quota. Si cette option est désactivée, T3 choisit le modèle de secours.",
+   "d3b8e536205dde84": "Modèle pour le nettoyage des transcriptions, par exemple un modèle moins cher ou plus rapide. Désactivé, le modèle de génération de texte configuré pour cet environnement est utilisé.",
++  "974cf01129ab8d1e": "Utiliser un modèle de nettoyage de secours",
+   "cb68cc443bde7c35": "Utiliser un modèle de nettoyage distinct",
+   "75449ad90d0c0de2": "Impossible de charger les modèles de transcription",
+   "64b7380f4187297c": "Le moteur de reconnaissance vocale est occupé.",
+@@ -11685,6 +11689,7 @@
+   "81770023a27be38a": "parole voix transcription vocabulaire noms glossaire alias",
+   "85ee6e84044167f7": "parole voix transcription vocabulaire dictionnaire partagé équipe environnement glossaire",
+   "a50d607b7b8b5313": "parole voix nettoyage de transcription fournisseur modèle post-traitement",
++  "61e767412ecee858": "voix audio transcription nettoyage modèle secours repli limite quota crédits",
+   "6a8e01b8ad05ad37": "parole voix nettoyage pardon oublie ça corriger erreur",
+   "dcbb63960222cddf": "voix parole vad silero pauses bruit",
+   "69b0b58c2f98cecc": "voix parole transcription hésitation euh heu nettoyage",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index a787cc11..8fed275d 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -11398,9 +11398,13 @@
+   "7fe127faedc0decb": "この環境で音声入力するすべての人が使用します。",
+   "f7f02a74c7e47854": "プロジェクトの辞書",
+   "d2ab60edcbe5bf62": "共有辞書",
++  "f1470040e2f13edd": "整形用の予備モデルを保存できませんでした",
+   "a723a1d6aaf921e4": "整形モデルを保存できませんでした",
++  "e3a5f215a500f508": "整形用の予備モデル",
+   "cd9b1c1e88f7f0e7": "整形モデル",
++  "2ea33791b4ddcd8d": "整形モデルが実行できない場合や利用上限に達した場合に使うモデルです。無効にすると、T3 が予備モデルを選びます。",
+   "d3b8e536205dde84": "文字起こしの整形に使うモデルです (安価なモデルや高速なモデルなど)。無効の場合は、この環境で設定したテキスト生成モデルを使用します。",
++  "974cf01129ab8d1e": "整形用の予備モデルを使う",
+   "cb68cc443bde7c35": "整形に別のモデルを使用",
+   "75449ad90d0c0de2": "文字起こしモデルを読み込めませんでした",
+   "64b7380f4187297c": "音声認識エンジンは使用中です。",
+@@ -11702,6 +11706,7 @@
+   "81770023a27be38a": "音声 文字起こし 語彙 名前 用語集 エイリアス vocabulary",
+   "85ee6e84044167f7": "音声 文字起こし 語彙 共有 辞書 チーム 環境 用語集 vocabulary",
+   "a50d607b7b8b5313": "音声 文字起こし クリーンアップ プロバイダー モデル 後処理 cleanup",
++  "61e767412ecee858": "音声 文字起こし 整形 予備 代替 モデル 利用上限 クレジット",
+   "6a8e01b8ad05ad37": "音声 クリーンアップ 言い直し 取り消し 修正 間違い cleanup",
+   "dcbb63960222cddf": "音声 VAD Silero ポーズ ノイズ vad",
+   "69b0b58c2f98cecc": "音声 文字起こし 言いよどみ えー あの クリーンアップ filler",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index de5e09dc..705b97cb 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -10562,9 +10562,13 @@
+   "7fe127faedc0decb": "이 환경에서 받아쓰는 모든 사람이 사용합니다.",
+   "f7f02a74c7e47854": "프로젝트 사전",
+   "d2ab60edcbe5bf62": "공유 사전",
++  "f1470040e2f13edd": "대체 정리 모델을 저장하지 못했습니다",
+   "a723a1d6aaf921e4": "정리 모델이 저장되지 않았습니다",
++  "e3a5f215a500f508": "대체 정리 모델",
+   "cd9b1c1e88f7f0e7": "정리 모델",
++  "2ea33791b4ddcd8d": "정리 모델을 실행할 수 없거나 사용 한도에 도달했을 때 사용할 모델입니다. 끄면 T3가 대체 모델을 선택합니다.",
+   "d3b8e536205dde84": "받아쓰기 정리에 사용할 모델로, 더 저렴하거나 빠른 모델 등을 지정합니다. 사용하지 않으면 이 환경에 구성된 텍스트 생성 모델을 사용합니다.",
++  "974cf01129ab8d1e": "대체 정리 모델 사용",
+   "cb68cc443bde7c35": "별도의 정리 모델 사용",
+   "75449ad90d0c0de2": "받아쓰기 모델을 불러올 수 없습니다",
+   "64b7380f4187297c": "음성 인식 엔진이 사용 중입니다.",
+@@ -10866,6 +10870,7 @@
+   "81770023a27be38a": "음성 받아쓰기 어휘 이름 용어집 별칭",
+   "85ee6e84044167f7": "음성 받아쓰기 어휘 공유 사전 팀 환경 용어집",
+   "a50d607b7b8b5313": "음성 받아쓰기 다듬기 제공자 모델 후처리",
++  "61e767412ecee858": "음성 받아쓰기 정리 대체 백업 모델 사용 한도 크레딧",
+   "6a8e01b8ad05ad37": "음성 다듬기 정정 취소 실수 수정",
+   "dcbb63960222cddf": "음성 vad silero 일시 정지 소음",
+   "69b0b58c2f98cecc": "음성 받아쓰기 머뭇거림 음 어 다듬기",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 49127aa5..c5952510 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -11990,9 +11990,13 @@
+   "7fe127faedc0decb": "Używany przez wszystkich, którzy dyktują w tym środowisku.",
+   "f7f02a74c7e47854": "słownik projektu",
+   "d2ab60edcbe5bf62": "słownik współdzielony",
++  "f1470040e2f13edd": "Nie zapisano zapasowego modelu korekty",
+   "a723a1d6aaf921e4": "Nie zapisano modelu czyszczenia",
++  "e3a5f215a500f508": "Zapasowy model korekty",
+   "cd9b1c1e88f7f0e7": "Model czyszczenia",
++  "2ea33791b4ddcd8d": "Model używany, gdy nie można uruchomić modelu korekty lub wyczerpano jego limit. Po wyłączeniu tej opcji T3 sam wybierze model zapasowy.",
+   "d3b8e536205dde84": "Model do czyszczenia transkrypcji, na przykład tańszy lub szybszy. Gdy wyłączone, używany jest model generowania tekstu skonfigurowany dla tego środowiska.",
++  "974cf01129ab8d1e": "Użyj zapasowego modelu korekty",
+   "cb68cc443bde7c35": "Użyj osobnego modelu czyszczenia",
+   "75449ad90d0c0de2": "Nie udało się wczytać modeli transkrypcji",
+   "64b7380f4187297c": "Silnik rozpoznawania mowy jest zajęty.",
+@@ -12294,6 +12298,7 @@
+   "81770023a27be38a": "mowa głos transkrypcja słownik nazwy glosariusz alias",
+   "85ee6e84044167f7": "mowa głos transkrypcja słownik współdzielony słownik zespół środowisko glosariusz",
+   "a50d607b7b8b5313": "mowa głos transkrypt czyszczenie dostawca model przetwarzanie końcowe",
++  "61e767412ecee858": "mowa głos transkrypcja korekta model zapasowy limit użycia kredyty",
+   "6a8e01b8ad05ad37": "mowa głos czyszczenie przepraszam odwołaj to popraw błąd",
+   "dcbb63960222cddf": "głos mowa vad silero pauzy szum",
+   "69b0b58c2f98cecc": "głos mowa transkrypcja wahanie yyy eee czyszczenie",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index c39aa034..7fbfc36d 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -11280,9 +11280,13 @@
+   "7fe127faedc0decb": "Usado por todos que ditam neste ambiente.",
+   "f7f02a74c7e47854": "dicionário do projeto",
+   "d2ab60edcbe5bf62": "dicionário compartilhado",
++  "f1470040e2f13edd": "Não foi possível salvar o modelo de revisão alternativo",
+   "a723a1d6aaf921e4": "Modelo de limpeza não salvo",
++  "e3a5f215a500f508": "Modelo de revisão alternativo",
+   "cd9b1c1e88f7f0e7": "Modelo de limpeza",
++  "2ea33791b4ddcd8d": "Modelo usado se o modelo de revisão não puder ser executado ou atingir o limite de uso. Se a opção estiver desativada, o T3 escolhe uma alternativa.",
+   "d3b8e536205dde84": "Modelo para a limpeza da transcrição, como um mais barato ou mais rápido. Quando desativado, usa o modelo de geração de texto configurado para este ambiente.",
++  "974cf01129ab8d1e": "Usar um modelo de revisão alternativo",
+   "cb68cc443bde7c35": "Usar um modelo de limpeza separado",
+   "75449ad90d0c0de2": "Não foi possível carregar os modelos de transcrição",
+   "64b7380f4187297c": "O mecanismo de reconhecimento de fala está ocupado.",
+@@ -11584,6 +11588,7 @@
+   "81770023a27be38a": "fala voz transcrição vocabulário nomes glossário alias",
+   "85ee6e84044167f7": "fala voz transcrição vocabulário dicionário compartilhado equipe ambiente glossário",
+   "a50d607b7b8b5313": "fala voz transcrição limpeza provedor modelo pós-processamento",
++  "61e767412ecee858": "fala voz transcrição revisão modelo alternativo reserva limite uso créditos",
+   "6a8e01b8ad05ad37": "fala voz limpeza desculpa esquece isso corrigir erro",
+   "dcbb63960222cddf": "voz fala vad silero pausas ruído",
+   "69b0b58c2f98cecc": "voz fala transcrição hesitação hum ãh limpeza",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index 429154d3..ab9eebe5 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -11959,9 +11959,13 @@
+   "7fe127faedc0decb": "Используется всеми, кто диктует в этом окружении.",
+   "f7f02a74c7e47854": "словарь проекта",
+   "d2ab60edcbe5bf62": "общий словарь",
++  "f1470040e2f13edd": "Не удалось сохранить резервную модель обработки",
+   "a723a1d6aaf921e4": "Модель очистки не сохранена",
++  "e3a5f215a500f508": "Резервная модель обработки",
+   "cd9b1c1e88f7f0e7": "Модель очистки",
++  "2ea33791b4ddcd8d": "Эта модель используется, если основная модель обработки не запускается или исчерпала лимит. Если параметр выключен, T3 сам выберет резервную модель.",
+   "d3b8e536205dde84": "Модель для очистки расшифровки, например более дешёвая или быстрая. Если отключено, используется модель генерации текста этого окружения.",
++  "974cf01129ab8d1e": "Использовать резервную модель обработки",
+   "cb68cc443bde7c35": "Использовать отдельную модель очистки",
+   "75449ad90d0c0de2": "Не удалось загрузить модели расшифровки",
+   "64b7380f4187297c": "Движок распознавания речи занят.",
+@@ -12263,6 +12267,7 @@
+   "81770023a27be38a": "речь голос расшифровка словарь имена глоссарий псевдоним",
+   "85ee6e84044167f7": "речь голос расшифровка словарь общий словарь команда окружение глоссарий",
+   "a50d607b7b8b5313": "речь голос расшифровка очистка провайдер модель постобработка",
++  "61e767412ecee858": "речь голос расшифровка обработка резервная модель лимит использования кредиты",
+   "6a8e01b8ad05ad37": "речь голос очистка извините зачеркни исправить ошибку",
+   "dcbb63960222cddf": "голос речь vad silero паузы шум",
+   "69b0b58c2f98cecc": "голос речь расшифровка запинки эм э очистка",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index 34033cc1..9f766bf2 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -11062,9 +11062,13 @@
+   "7fe127faedc0decb": "Används av alla som dikterar i den här miljön.",
+   "f7f02a74c7e47854": "projektordlistan",
+   "d2ab60edcbe5bf62": "den gemensamma ordlistan",
++  "f1470040e2f13edd": "Reservmodellen för rensning sparades inte",
+   "a723a1d6aaf921e4": "Rensningsmodellen sparades inte",
++  "e3a5f215a500f508": "Reservmodell för rensning",
+   "cd9b1c1e88f7f0e7": "Rensningsmodell",
++  "2ea33791b4ddcd8d": "Modell som används om rensningsmodellen inte kan köras eller har nått sin användningsgräns. När alternativet är avstängt väljer T3 en reservmodell.",
+   "d3b8e536205dde84": "Modell för rensning av transkriptioner, till exempel en billigare eller snabbare. När den är inaktiverad används modellen för textgenerering som konfigurerats för miljön.",
++  "974cf01129ab8d1e": "Använd en reservmodell för rensning",
+   "cb68cc443bde7c35": "Använd en separat rensningsmodell",
+   "75449ad90d0c0de2": "Kunde inte läsa in transkriberingsmodeller",
+   "64b7380f4187297c": "Taligenkänningen är upptagen.",
+@@ -11366,6 +11370,7 @@
+   "81770023a27be38a": "tal röst transkribering ordförråd namn ordlista alias",
+   "85ee6e84044167f7": "tal röst transkribering ordförråd delad ordbok team miljö ordlista",
+   "a50d607b7b8b5313": "tal röst transkription rensning leverantör modell efterbearbetning",
++  "61e767412ecee858": "tal röst transkribering rensning reservmodell användningsgräns krediter",
+   "6a8e01b8ad05ad37": "tal röst rensning förlåt stryk det rätta misstag",
+   "dcbb63960222cddf": "röst tal vad silero pauser brus",
+   "69b0b58c2f98cecc": "röst tal transkribering tvekan öh eh rensning",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index 4ed12fe8..60e1261e 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -10346,9 +10346,13 @@
+   "7fe127faedc0decb": "供在此环境中使用语音输入的所有人使用。",
+   "f7f02a74c7e47854": "项目词典",
+   "d2ab60edcbe5bf62": "共享词典",
++  "f1470040e2f13edd": "未能保存备用整理模型",
+   "a723a1d6aaf921e4": "未保存文本整理模型",
++  "e3a5f215a500f508": "备用整理模型",
+   "cd9b1c1e88f7f0e7": "文本整理模型",
++  "2ea33791b4ddcd8d": "整理模型无法运行或用量耗尽时使用的模型。关闭此选项后，T3 会自行选择备用模型。",
+   "d3b8e536205dde84": "整理转写文本所用的模型，例如更便宜或更快的模型。关闭时使用此环境配置的文本生成模型。",
++  "974cf01129ab8d1e": "使用备用整理模型",
+   "cb68cc443bde7c35": "使用单独的文本整理模型",
+   "75449ad90d0c0de2": "无法加载转写模型",
+   "64b7380f4187297c": "语音识别引擎正忙。",
+@@ -10650,6 +10654,7 @@
+   "81770023a27be38a": "语音 转写 词汇 名称 术语表 别名",
+   "85ee6e84044167f7": "语音 转写 词汇 共享 词典 团队 环境 术语表",
+   "a50d607b7b8b5313": "语音 转写 清理 提供方 模型 后处理",
++  "61e767412ecee858": "语音 转写 整理 备用 替代 模型 用量 限额 点数",
+   "6a8e01b8ad05ad37": "语音 清理 抱歉 删掉 修正 错误",
+   "dcbb63960222cddf": "语音 vad silero 停顿 噪音",
+   "69b0b58c2f98cecc": "语音 转写 犹豫 嗯 呃 清理",
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index 99baf04dbd..e04918e3e1 100644
+index cebdef4d..67bf8b4a 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
-@@ -1531,6 +1531,10 @@ export const ServerSettings = Schema.Struct({
+@@ -1596,6 +1596,10 @@ export const ServerSettings = Schema.Struct({
    speechPostProcessingModelSelection: Schema.NullOr(ModelSelection).pipe(
      Schema.withDecodingDefault(Effect.succeed(null)),
    ),
@@ -477,7 +773,7 @@ index 99baf04dbd..e04918e3e1 100644
    projectAgentBrowserAccessOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
      Schema.withDecodingDefault(Effect.succeed({})),
    ),
-@@ -2289,6 +2293,7 @@ export const ServerSettingsPatch = Schema.Struct({
+@@ -2403,6 +2407,7 @@ export const ServerSettingsPatch = Schema.Struct({
    speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
    speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
    speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
@@ -486,10 +782,10 @@ index 99baf04dbd..e04918e3e1 100644
      Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
    ),
 diff --git a/packages/shared/src/serverSettings.test.ts b/packages/shared/src/serverSettings.test.ts
-index b307813b3a..1c4f11ca12 100644
+index d21264ec..0323e51f 100644
 --- a/packages/shared/src/serverSettings.test.ts
 +++ b/packages/shared/src/serverSettings.test.ts
-@@ -290,6 +290,35 @@ describe("serverSettings helpers", () => {
+@@ -292,6 +292,35 @@ describe("serverSettings helpers", () => {
      expect(settings.sourceControlWriterModelSelection).toBe(sourceControlWriterModelSelection);
    });
  
@@ -526,10 +822,10 @@ index b307813b3a..1c4f11ca12 100644
      const generatorId = ProviderInstanceId.make("openrouter");
      const selection = createModelSelection(generatorId, "openai/gpt-5-mini");
 diff --git a/packages/shared/src/serverSettings.ts b/packages/shared/src/serverSettings.ts
-index 433a5d302f..d3ce2b6adb 100644
+index e6611318..645c43a5 100644
 --- a/packages/shared/src/serverSettings.ts
 +++ b/packages/shared/src/serverSettings.ts
-@@ -172,12 +172,15 @@ export function resolveSpeechPostProcessingModelSelection(
+@@ -177,12 +177,15 @@ export function resolveSpeechPostProcessingModelSelection(
    settings: ServerSettings,
    providers?: ReadonlyArray<ServerProvider>,
  ): ModelSelection {
@@ -550,7 +846,7 @@ index 433a5d302f..d3ce2b6adb 100644
  }
  
  export interface PersistedServerObservabilitySettings {
-@@ -667,6 +670,12 @@ export function applyServerSettingsPatch(
+@@ -688,6 +691,12 @@ export function applyServerSettingsPatch(
      ...(patch.speechPostProcessingModelSelection !== undefined
        ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
        : {}),
@@ -563,201 +859,3 @@ index 433a5d302f..d3ce2b6adb 100644
      ...(patch.defaultProjectScripts !== undefined
        ? { defaultProjectScripts: patch.defaultProjectScripts }
        : {}),
-diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 9e1b7205b0..cad5dc0bfb 100644
---- a/apps/web/src/i18n/translations/de.json
-+++ b/apps/web/src/i18n/translations/de.json
-@@ -21005,5 +21005,9 @@
-   "d2ab60edcbe5bf62": "gemeinsames Wörterbuch",
-+  "f1470040e2f13edd": "Ersatzmodell für die Bereinigung nicht gespeichert",
-   "a723a1d6aaf921e4": "Bereinigungsmodell nicht gespeichert",
-+  "e3a5f215a500f508": "Ersatzmodell für die Bereinigung",
-   "cd9b1c1e88f7f0e7": "Bereinigungsmodell",
-+  "2ea33791b4ddcd8d": "Dieses Modell übernimmt die Bereinigung, wenn das gewählte Modell nicht verfügbar oder sein Limit erreicht ist. Ist die Option aus, wählt T3 selbst ein Ersatzmodell.",
-   "d3b8e536205dde84": "Modell für die Bereinigung von Transkripten, etwa ein günstigeres oder schnelleres. Wenn deaktiviert, wird das für diese Umgebung konfigurierte Modell für Textgenerierung verwendet.",
-+  "974cf01129ab8d1e": "Ein Ersatzmodell für die Bereinigung verwenden",
-   "cb68cc443bde7c35": "Separates Bereinigungsmodell verwenden",
-@@ -21360,2 +21364,3 @@
-   "a50d607b7b8b5313": "sprache spracheingabe transkript bereinigung anbieter modell nachbearbeitung",
-+  "61e767412ecee858": "Sprache Stimme Transkript Bereinigung Ersatzmodell Limit Guthaben",
-   "6a8e01b8ad05ad37": "sprache spracheingabe bereinigung sorry vergiss das fehler korrigieren",
-diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 26c53b19a1..7888a7145c 100644
---- a/apps/web/src/i18n/translations/en.json
-+++ b/apps/web/src/i18n/translations/en.json
-@@ -20673,5 +20673,9 @@
-   "d2ab60edcbe5bf62": "shared dictionary",
-+  "f1470040e2f13edd": "Fallback cleanup model not saved",
-   "a723a1d6aaf921e4": "Cleanup model not saved",
-+  "e3a5f215a500f508": "Fallback cleanup model",
-   "cd9b1c1e88f7f0e7": "Cleanup model",
-+  "2ea33791b4ddcd8d": "Model for cleanup when the cleanup model cannot run or is out of usage. When disabled, T3 picks a fallback itself.",
-   "d3b8e536205dde84": "Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.",
-+  "974cf01129ab8d1e": "Use a fallback cleanup model",
-   "cb68cc443bde7c35": "Use a separate cleanup model",
-@@ -21018,2 +21022,3 @@
-   "a50d607b7b8b5313": "speech voice transcript cleanup provider model post-processing",
-+  "61e767412ecee858": "speech voice transcript cleanup fallback backup model usage limit credits",
-   "6a8e01b8ad05ad37": "speech voice cleanup sorry scratch that fix mistake",
-diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 6f253e5dbf..8c7a96a6a6 100644
---- a/apps/web/src/i18n/translations/es.json
-+++ b/apps/web/src/i18n/translations/es.json
-@@ -20916,5 +20916,9 @@
-   "d2ab60edcbe5bf62": "diccionario compartido",
-+  "f1470040e2f13edd": "No se guardó el modelo de limpieza alternativo",
-   "a723a1d6aaf921e4": "No se guardó el modelo de limpieza",
-+  "e3a5f215a500f508": "Modelo de limpieza alternativo",
-   "cd9b1c1e88f7f0e7": "Modelo de limpieza",
-+  "2ea33791b4ddcd8d": "Modelo que se usa si el de limpieza no puede ejecutarse o ha agotado su cuota. Si desactivas esta opción, T3 elige una alternativa.",
-   "d3b8e536205dde84": "Modelo para limpiar las transcripciones, como uno más barato o más rápido. Si está desactivado, se usa el modelo de generación de texto configurado para este entorno.",
-+  "974cf01129ab8d1e": "Usar un modelo de limpieza alternativo",
-   "cb68cc443bde7c35": "Usar un modelo de limpieza distinto",
-@@ -21267,2 +21271,3 @@
-   "a50d607b7b8b5313": "voz habla transcripción limpieza proveedor modelo posprocesamiento",
-+  "61e767412ecee858": "voz audio transcripción limpieza modelo alternativo respaldo límite uso créditos",
-   "6a8e01b8ad05ad37": "voz habla limpieza perdón olvida eso corregir error",
-diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 2b3e276b4d..368f348276 100644
---- a/apps/web/src/i18n/translations/fr.json
-+++ b/apps/web/src/i18n/translations/fr.json
-@@ -21040,5 +21040,9 @@
-   "d2ab60edcbe5bf62": "dictionnaire partagé",
-+  "f1470040e2f13edd": "Le modèle de nettoyage de secours n’a pas été enregistré",
-   "a723a1d6aaf921e4": "Modèle de nettoyage non enregistré",
-+  "e3a5f215a500f508": "Modèle de nettoyage de secours",
-   "cd9b1c1e88f7f0e7": "Modèle de nettoyage",
-+  "2ea33791b4ddcd8d": "Modèle utilisé si le modèle de nettoyage ne peut pas s’exécuter ou a épuisé son quota. Si cette option est désactivée, T3 choisit le modèle de secours.",
-   "d3b8e536205dde84": "Modèle pour le nettoyage des transcriptions, par exemple un modèle moins cher ou plus rapide. Désactivé, le modèle de génération de texte configuré pour cet environnement est utilisé.",
-+  "974cf01129ab8d1e": "Utiliser un modèle de nettoyage de secours",
-   "cb68cc443bde7c35": "Utiliser un modèle de nettoyage distinct",
-@@ -21398,2 +21402,3 @@
-   "a50d607b7b8b5313": "parole voix nettoyage de transcription fournisseur modèle post-traitement",
-+  "61e767412ecee858": "voix audio transcription nettoyage modèle secours repli limite quota crédits",
-   "6a8e01b8ad05ad37": "parole voix nettoyage pardon oublie ça corriger erreur",
-diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index baaecbf4e7..adfed5ed99 100644
---- a/apps/web/src/i18n/translations/ja.json
-+++ b/apps/web/src/i18n/translations/ja.json
-@@ -20022,5 +20022,9 @@
-   "d2ab60edcbe5bf62": "共有辞書",
-+  "f1470040e2f13edd": "整形用の予備モデルを保存できませんでした",
-   "a723a1d6aaf921e4": "整形モデルを保存できませんでした",
-+  "e3a5f215a500f508": "整形用の予備モデル",
-   "cd9b1c1e88f7f0e7": "整形モデル",
-+  "2ea33791b4ddcd8d": "整形モデルが実行できない場合や利用上限に達した場合に使うモデルです。無効にすると、T3 が予備モデルを選びます。",
-   "d3b8e536205dde84": "文字起こしの整形に使うモデルです (安価なモデルや高速なモデルなど)。無効の場合は、この環境で設定したテキスト生成モデルを使用します。",
-+  "974cf01129ab8d1e": "整形用の予備モデルを使う",
-   "cb68cc443bde7c35": "整形に別のモデルを使用",
-@@ -20380,2 +20384,3 @@
-   "a50d607b7b8b5313": "音声 文字起こし クリーンアップ プロバイダー モデル 後処理 cleanup",
-+  "61e767412ecee858": "音声 文字起こし 整形 予備 代替 モデル 利用上限 クレジット",
-   "6a8e01b8ad05ad37": "音声 クリーンアップ 言い直し 取り消し 修正 間違い cleanup",
-diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index fd27a8b031..bcf771dbb1 100644
---- a/apps/web/src/i18n/translations/ko.json
-+++ b/apps/web/src/i18n/translations/ko.json
-@@ -19880,5 +19880,9 @@
-   "d2ab60edcbe5bf62": "공유 사전",
-+  "f1470040e2f13edd": "대체 정리 모델을 저장하지 못했습니다",
-   "a723a1d6aaf921e4": "정리 모델이 저장되지 않았습니다",
-+  "e3a5f215a500f508": "대체 정리 모델",
-   "cd9b1c1e88f7f0e7": "정리 모델",
-+  "2ea33791b4ddcd8d": "정리 모델을 실행할 수 없거나 사용 한도에 도달했을 때 사용할 모델입니다. 끄면 T3가 대체 모델을 선택합니다.",
-   "d3b8e536205dde84": "받아쓰기 정리에 사용할 모델로, 더 저렴하거나 빠른 모델 등을 지정합니다. 사용하지 않으면 이 환경에 구성된 텍스트 생성 모델을 사용합니다.",
-+  "974cf01129ab8d1e": "대체 정리 모델 사용",
-   "cb68cc443bde7c35": "별도의 정리 모델 사용",
-@@ -20232,2 +20236,3 @@
-   "a50d607b7b8b5313": "음성 받아쓰기 다듬기 제공자 모델 후처리",
-+  "61e767412ecee858": "음성 받아쓰기 정리 대체 백업 모델 사용 한도 크레딧",
-   "6a8e01b8ad05ad37": "음성 다듬기 정정 취소 실수 수정",
-diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index f2ee48b037..242382624a 100644
---- a/apps/web/src/i18n/translations/pl.json
-+++ b/apps/web/src/i18n/translations/pl.json
-@@ -22466,5 +22466,9 @@
-   "d2ab60edcbe5bf62": "słownik współdzielony",
-+  "f1470040e2f13edd": "Nie zapisano zapasowego modelu korekty",
-   "a723a1d6aaf921e4": "Nie zapisano modelu czyszczenia",
-+  "e3a5f215a500f508": "Zapasowy model korekty",
-   "cd9b1c1e88f7f0e7": "Model czyszczenia",
-+  "2ea33791b4ddcd8d": "Model używany, gdy nie można uruchomić modelu korekty lub wyczerpano jego limit. Po wyłączeniu tej opcji T3 sam wybierze model zapasowy.",
-   "d3b8e536205dde84": "Model do czyszczenia transkrypcji, na przykład tańszy lub szybszy. Gdy wyłączone, używany jest model generowania tekstu skonfigurowany dla tego środowiska.",
-+  "974cf01129ab8d1e": "Użyj zapasowego modelu korekty",
-   "cb68cc443bde7c35": "Użyj osobnego modelu czyszczenia",
-@@ -22830,2 +22834,3 @@
-   "a50d607b7b8b5313": "mowa głos transkrypt czyszczenie dostawca model przetwarzanie końcowe",
-+  "61e767412ecee858": "mowa głos transkrypcja korekta model zapasowy limit użycia kredyty",
-   "6a8e01b8ad05ad37": "mowa głos czyszczenie przepraszam odwołaj to popraw błąd",
-diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 309ac1dbb9..a627e85e81 100644
---- a/apps/web/src/i18n/translations/pt-BR.json
-+++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -20946,5 +20946,9 @@
-   "d2ab60edcbe5bf62": "dicionário compartilhado",
-+  "f1470040e2f13edd": "Não foi possível salvar o modelo de revisão alternativo",
-   "a723a1d6aaf921e4": "Modelo de limpeza não salvo",
-+  "e3a5f215a500f508": "Modelo de revisão alternativo",
-   "cd9b1c1e88f7f0e7": "Modelo de limpeza",
-+  "2ea33791b4ddcd8d": "Modelo usado se o modelo de revisão não puder ser executado ou atingir o limite de uso. Se a opção estiver desativada, o T3 escolhe uma alternativa.",
-   "d3b8e536205dde84": "Modelo para a limpeza da transcrição, como um mais barato ou mais rápido. Quando desativado, usa o modelo de geração de texto configurado para este ambiente.",
-+  "974cf01129ab8d1e": "Usar um modelo de revisão alternativo",
-   "cb68cc443bde7c35": "Usar um modelo de limpeza separado",
-@@ -21306,2 +21310,3 @@
-   "a50d607b7b8b5313": "fala voz transcrição limpeza provedor modelo pós-processamento",
-+  "61e767412ecee858": "fala voz transcrição revisão modelo alternativo reserva limite uso créditos",
-   "6a8e01b8ad05ad37": "fala voz limpeza desculpa esquece isso corrigir erro",
-diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index b131e8ad13..df801466ad 100644
---- a/apps/web/src/i18n/translations/ru.json
-+++ b/apps/web/src/i18n/translations/ru.json
-@@ -22293,5 +22293,9 @@
-   "d2ab60edcbe5bf62": "общий словарь",
-+  "f1470040e2f13edd": "Не удалось сохранить резервную модель обработки",
-   "a723a1d6aaf921e4": "Модель очистки не сохранена",
-+  "e3a5f215a500f508": "Резервная модель обработки",
-   "cd9b1c1e88f7f0e7": "Модель очистки",
-+  "2ea33791b4ddcd8d": "Эта модель используется, если основная модель обработки не запускается или исчерпала лимит. Если параметр выключен, T3 сам выберет резервную модель.",
-   "d3b8e536205dde84": "Модель для очистки расшифровки, например более дешёвая или быстрая. Если отключено, используется модель генерации текста этого окружения.",
-+  "974cf01129ab8d1e": "Использовать резервную модель обработки",
-   "cb68cc443bde7c35": "Использовать отдельную модель очистки",
-@@ -22651,2 +22655,3 @@
-   "a50d607b7b8b5313": "речь голос расшифровка очистка провайдер модель постобработка",
-+  "61e767412ecee858": "речь голос расшифровка обработка резервная модель лимит использования кредиты",
-   "6a8e01b8ad05ad37": "речь голос очистка извините зачеркни исправить ошибку",
-diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index b44497f5a5..eb4726558c 100644
---- a/apps/web/src/i18n/translations/sv.json
-+++ b/apps/web/src/i18n/translations/sv.json
-@@ -20817,5 +20817,9 @@
-   "d2ab60edcbe5bf62": "den gemensamma ordlistan",
-+  "f1470040e2f13edd": "Reservmodellen för rensning sparades inte",
-   "a723a1d6aaf921e4": "Rensningsmodellen sparades inte",
-+  "e3a5f215a500f508": "Reservmodell för rensning",
-   "cd9b1c1e88f7f0e7": "Rensningsmodell",
-+  "2ea33791b4ddcd8d": "Modell som används om rensningsmodellen inte kan köras eller har nått sin användningsgräns. När alternativet är avstängt väljer T3 en reservmodell.",
-   "d3b8e536205dde84": "Modell för rensning av transkriptioner, till exempel en billigare eller snabbare. När den är inaktiverad används modellen för textgenerering som konfigurerats för miljön.",
-+  "974cf01129ab8d1e": "Använd en reservmodell för rensning",
-   "cb68cc443bde7c35": "Använd en separat rensningsmodell",
-@@ -21168,2 +21172,3 @@
-   "a50d607b7b8b5313": "tal röst transkription rensning leverantör modell efterbearbetning",
-+  "61e767412ecee858": "tal röst transkribering rensning reservmodell användningsgräns krediter",
-   "6a8e01b8ad05ad37": "tal röst rensning förlåt stryk det rätta misstag",
-diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 356bc2a144..f7c498b8b6 100644
---- a/apps/web/src/i18n/translations/zh.json
-+++ b/apps/web/src/i18n/translations/zh.json
-@@ -19547,5 +19547,9 @@
-   "d2ab60edcbe5bf62": "共享词典",
-+  "f1470040e2f13edd": "未能保存备用整理模型",
-   "a723a1d6aaf921e4": "未保存文本整理模型",
-+  "e3a5f215a500f508": "备用整理模型",
-   "cd9b1c1e88f7f0e7": "文本整理模型",
-+  "2ea33791b4ddcd8d": "整理模型无法运行或用量耗尽时使用的模型。关闭此选项后，T3 会自行选择备用模型。",
-   "d3b8e536205dde84": "整理转写文本所用的模型，例如更便宜或更快的模型。关闭时使用此环境配置的文本生成模型。",
-+  "974cf01129ab8d1e": "使用备用整理模型",
-   "cb68cc443bde7c35": "使用单独的文本整理模型",
-@@ -19888,2 +19892,3 @@
-   "a50d607b7b8b5313": "语音 转写 清理 提供方 模型 后处理",
-+  "61e767412ecee858": "语音 转写 整理 备用 替代 模型 用量 限额 点数",
-   "6a8e01b8ad05ad37": "语音 清理 抱歉 删掉 修正 错误",

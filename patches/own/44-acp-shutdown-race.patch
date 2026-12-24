@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index cadc7d45..d8e17d86 100644
+index 17a6b690..2765a118 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -3028,7 +3028,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3239,7 +3239,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          projection.thread.deletedAt !== null ||
          // A thread waiting to move, moving or moved starts nothing more here.
          (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
@@ -14,7 +14,7 @@ index cadc7d45..d8e17d86 100644
        ) {
          return;
        }
-@@ -19162,6 +19165,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19827,6 +19830,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
          const selectedRun = queued.find((run) => run.id === selectedRunId);
          if (selectedRunId !== undefined) {
@@ -37,8 +37,8 @@ index cadc7d45..d8e17d86 100644
            const selectedMessage = projection.messages.find(
              (message) => message.id === selectedRun?.userMessageId,
            );
-@@ -19746,14 +19765,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
-         }
+@@ -20421,14 +20440,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         );
        }
      }
 +    const cancelledMessageQuestion =
@@ -66,10 +66,10 @@ index cadc7d45..d8e17d86 100644
          }),
        );
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.test.ts b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-index 65e93eaa..0ac5abe1 100644
+index aa75109f..5d042702 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.test.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-@@ -2215,6 +2215,71 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
+@@ -2093,6 +2093,71 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
    }).pipe(Effect.provide(layerTest)),
  );
  
@@ -142,10 +142,10 @@ index 65e93eaa..0ac5abe1 100644
    "SQL and memory shells count active subagents during a running turn without counting owed deliveries",
    () =>
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index 9a4b3912..dc045605 100644
+index 3e9a9060..1c37bbc2 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -9351,7 +9351,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -10093,7 +10093,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                  AND json_extract(payload_json, '$.queueHeld') IS NOT 1)
              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
                WHERE thread_id = ${threadId}
@@ -159,10 +159,10 @@ index 9a4b3912..dc045605 100644
            }),
          )
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-index 007c6f89..db1114ee 100644
+index 7d8588a6..7f1386be 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-@@ -2834,6 +2834,198 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
+@@ -3249,6 +3249,198 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
    }),
  );
  
@@ -362,10 +362,10 @@ index 007c6f89..db1114ee 100644
    "ProviderSessionManagerV2 archives a delivered delegated child only once across parent detaches",
    () =>
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-index 3c23e2e1..1e67723c 100644
+index d9d5e3c4..db33323e 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-@@ -376,6 +376,8 @@ interface LiveSessionEntry {
+@@ -402,6 +402,8 @@ interface LiveSessionEntry {
    readonly readyCompactions: Ref.Ref<ReadonlySet<string>>;
    readonly requestEventPermit: Semaphore.Semaphore;
    readonly scope: Scope.Closeable;
@@ -374,7 +374,7 @@ index 3c23e2e1..1e67723c 100644
    /** Increases with every open, so a late release can tell a replacement took its session id. */
    readonly openGeneration: number;
    readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
-@@ -1778,6 +1780,7 @@ export const layerWithOptions = (
+@@ -1837,6 +1839,7 @@ export const layerWithOptions = (
          function* (input: {
            readonly providerSessionId: ProviderSessionId;
            readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
@@ -382,7 +382,7 @@ index 3c23e2e1..1e67723c 100644
            readonly keepIfBusyOtherThan?: OwnBusyTurns;
            readonly keepIf?: Effect.Effect<boolean>;
          }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
-@@ -1786,6 +1789,9 @@ export const layerWithOptions = (
+@@ -1845,6 +1848,9 @@ export const layerWithOptions = (
            if (candidate === undefined) {
              return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
            }
@@ -392,7 +392,7 @@ index 3c23e2e1..1e67723c 100644
            const remove = (keepRequested: boolean) =>
              Effect.zip(
                Ref.modify(sessions, (current) => {
-@@ -3412,7 +3418,7 @@ export const layerWithOptions = (
+@@ -3628,7 +3634,7 @@ export const layerWithOptions = (
            // Several adapters never end their event stream, and a parked pump retains the whole session.
            Stream.interruptWhen(Deferred.await(sessionClosed)),
            Stream.runForEach((nativeEvent) => {
@@ -401,7 +401,7 @@ index 3c23e2e1..1e67723c 100644
              // Live output bypasses persistence and subscribers so floods cannot delay domain events.
              if (nativeEvent.type === "command_output.delta") {
                return refreshPinnedIdle(entry).pipe(
-@@ -3566,7 +3572,7 @@ export const layerWithOptions = (
+@@ -3783,7 +3789,7 @@ export const layerWithOptions = (
            Effect.exit,
            Effect.flatMap((exit) =>
              Effect.gen(function* () {
@@ -410,7 +410,7 @@ index 3c23e2e1..1e67723c 100644
                const current = (yield* Ref.get(sessions)).get(
                  sessionKey(entry.runtime.providerSessionId),
                );
-@@ -3643,6 +3649,7 @@ export const layerWithOptions = (
+@@ -3860,6 +3866,7 @@ export const layerWithOptions = (
        // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
        const sessionScopes = yield* Scope.make("parallel");
        const shutdown = Effect.gen(function* () {
@@ -418,7 +418,7 @@ index 3c23e2e1..1e67723c 100644
          const activeSessions = [...(yield* Ref.get(sessions)).values()];
          yield* Effect.forEach(
            activeSessions,
-@@ -3885,6 +3892,7 @@ export const layerWithOptions = (
+@@ -4164,6 +4171,7 @@ export const layerWithOptions = (
                  readyCompactions,
                  requestEventPermit: yield* Semaphore.make(1),
                  scope: sessionScope,
@@ -427,10 +427,10 @@ index 3c23e2e1..1e67723c 100644
                  requestIdleRelease,
                  superseded,
 diff --git a/apps/server/src/orchestration-v2/RestartBackgroundNote.ts b/apps/server/src/orchestration-v2/RestartBackgroundNote.ts
-index 3d364914..f1936fea 100644
+index 8e2186b5..55fa49d0 100644
 --- a/apps/server/src/orchestration-v2/RestartBackgroundNote.ts
 +++ b/apps/server/src/orchestration-v2/RestartBackgroundNote.ts
-@@ -671,8 +671,8 @@ export function restartContinuationBlockReason(
+@@ -701,8 +701,8 @@ export function restartContinuationBlockReason(
      (request) =>
        request.kind !== "dynamic_tool_call" &&
        request.kind !== "auth_refresh" &&
@@ -442,10 +442,10 @@ index 3d364914..f1936fea 100644
            request.responseCapability.type === "not_resumable" &&
            turn !== undefined &&
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 1595b580..5f7dae4b 100644
+index d144eb07..6ea18eae 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-@@ -6962,3 +6962,798 @@ it.layer(layerTest)("idle parent notice hold", (it) => {
+@@ -7740,3 +7740,798 @@ it.layer(layerTest)("idle parent notice hold", (it) => {
      }),
    );
  });
@@ -1245,23 +1245,25 @@ index 1595b580..5f7dae4b 100644
 +  }).pipe(Effect.provide(layerTest)),
 +);
 diff --git a/apps/server/src/process/agentScope.test.ts b/apps/server/src/process/agentScope.test.ts
-index e071ec90..b921b2d5 100644
+index a5f89952..64e02068 100644
 --- a/apps/server/src/process/agentScope.test.ts
 +++ b/apps/server/src/process/agentScope.test.ts
-@@ -42,10 +42,12 @@ const withFakeSystemd = <A, E>(
-     oomPolicy = true,
+@@ -51,12 +51,14 @@ const withFakeSystemd = <A, E>(
      leftovers = false,
      liveOwner = false,
+     slow = false,
 +    bootServiceUnit,
    }: {
      readonly oomPolicy?: boolean;
      readonly leftovers?: boolean;
      readonly liveOwner?: boolean;
+     /** Every systemd call takes a second on the test clock, which runs alongside `body`. */
+     readonly slow?: boolean;
 +    readonly bootServiceUnit?: string;
    } = {},
  ) =>
    Effect.gen(function* () {
-@@ -101,6 +103,7 @@ const withFakeSystemd = <A, E>(
+@@ -122,6 +124,7 @@ const withFakeSystemd = <A, E>(
        Effect.provideService(HostProcess.Environment, {
          PATH: bin,
          XDG_RUNTIME_DIR: "/run/user/1",
@@ -1269,7 +1271,7 @@ index e071ec90..b921b2d5 100644
        }),
        Effect.provideService(FileSystem.FileSystem, {
          ...fileSystem,
-@@ -357,4 +360,38 @@ describe("AgentScope service", () => {
+@@ -590,4 +593,38 @@ describe("AgentScope service", () => {
        }),
      ),
    );
@@ -1309,46 +1311,46 @@ index e071ec90..b921b2d5 100644
 +  );
  });
 diff --git a/apps/server/src/process/agentScope.ts b/apps/server/src/process/agentScope.ts
-index 2ce27f1f..ba6002ea 100644
+index 129fc3a0..9ed327e4 100644
 --- a/apps/server/src/process/agentScope.ts
 +++ b/apps/server/src/process/agentScope.ts
-@@ -96,6 +96,8 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
- // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
- // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
- const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
+@@ -113,6 +113,8 @@ const HOLD_SCRIPT = [
+ const OOMD_KILL_MESSAGE_ID = "d989611b15e44c9dbf31e3c81256e4ed";
+ const STOP_RETRY_INTERVAL = "5 seconds";
+ const STOP_RETRY_ATTEMPTS = 5;
 +// Valid systemd service unit name for shutdown ordering (Before=<unit> makes exit.target stop T3 first).
 +const BOOT_SERVICE_UNIT_PATTERN = /^[A-Za-z0-9_.@-]+\.service$/;
  const STOPPING_POLL_INTERVAL = "100 millis";
  const STOPPING_POLL_ATTEMPTS = 20;
  const CLEAR_FAILED_INTERVAL = "1 second";
-@@ -248,6 +250,18 @@ export const make = Effect.gen(function* () {
-         yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
-         return undefined;
-       }
-+      // Order transient scopes before the T3 boot service so systemd stops T3 first on reboot
-+      // (inverse stop ordering), letting server shutdown preserve pending user questions.
-+      const rawBootServiceUnit = hostEnvironment.T3_BOOT_SERVICE_UNIT?.trim();
-+      const candidateBootServiceUnit =
-+        rawBootServiceUnit !== undefined && BOOT_SERVICE_UNIT_PATTERN.test(rawBootServiceUnit)
-+          ? rawBootServiceUnit
-+          : undefined;
-+      const bootServiceUnit =
-+        candidateBootServiceUnit !== undefined &&
-+        (yield* probe([...SCOPE_OPTIONS, `--property=Before=${candidateBootServiceUnit}`]))
-+          ? candidateBootServiceUnit
-+          : undefined;
-       const setProperties = Effect.fn("agentScope.setProperties")(function* (
-         slice: string,
-         properties: ReadonlyArray<string>,
-@@ -312,6 +326,7 @@ export const make = Effect.gen(function* () {
-         systemctl,
-         runtimeDir,
-         supportsOomPolicy,
-+        bootServiceUnit,
-         applyMemoryLimits,
-       };
-     }),
-@@ -563,6 +578,7 @@ export const make = Effect.gen(function* () {
+@@ -281,6 +283,18 @@ export const make = Effect.gen(function* () {
+       yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
+       return undefined;
+     }
++    // Order transient scopes before the T3 boot service so systemd stops T3 first on reboot
++    // (inverse stop ordering), letting server shutdown preserve pending user questions.
++    const rawBootServiceUnit = hostEnvironment.T3_BOOT_SERVICE_UNIT?.trim();
++    const candidateBootServiceUnit =
++      rawBootServiceUnit !== undefined && BOOT_SERVICE_UNIT_PATTERN.test(rawBootServiceUnit)
++        ? rawBootServiceUnit
++        : undefined;
++    const bootServiceUnit =
++      candidateBootServiceUnit !== undefined &&
++      (yield* probe([...SCOPE_OPTIONS, `--property=Before=${candidateBootServiceUnit}`]))
++        ? candidateBootServiceUnit
++        : undefined;
+     const setProperties = Effect.fn("agentScope.setProperties")(function* (
+       slice: string,
+       properties: ReadonlyArray<string>,
+@@ -347,6 +361,7 @@ export const make = Effect.gen(function* () {
+       systemctl,
+       runtimeDir,
+       supportsOomPolicy,
++      bootServiceUnit,
+       applyMemoryLimits,
+     };
+   });
+@@ -704,6 +719,7 @@ export const make = Effect.gen(function* () {
          // unload the unit even when it fails.
          options: [
            ...SCOPE_OPTIONS,

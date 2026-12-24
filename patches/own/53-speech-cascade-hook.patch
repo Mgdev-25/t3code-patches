@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/speech/SpeechService.test.ts b/apps/server/src/speech/SpeechService.test.ts
-index 01b9633aff..1043498553 100644
+index 356c83cd..17b338b0 100644
 --- a/apps/server/src/speech/SpeechService.test.ts
 +++ b/apps/server/src/speech/SpeechService.test.ts
 @@ -1,3 +1,10 @@
@@ -13,7 +13,7 @@ index 01b9633aff..1043498553 100644
  import { expect, vi } from "vite-plus/test";
  import { it } from "@effect/vitest";
  import * as NodeServices from "@effect/platform-node/NodeServices";
-@@ -834,3 +841,209 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
+@@ -844,3 +851,209 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
      expect(cpu.dispose).toHaveBeenCalledOnce();
    }).pipe(Effect.provide(layer));
  });
@@ -224,23 +224,23 @@ index 01b9633aff..1043498553 100644
 +  ).pipe(Effect.provide(layer));
 +});
 diff --git a/apps/server/src/speech/SpeechService.ts b/apps/server/src/speech/SpeechService.ts
-index 3830b24384..716a3f3415 100644
+index 0c6c73d7..dd4f0b50 100644
 --- a/apps/server/src/speech/SpeechService.ts
 +++ b/apps/server/src/speech/SpeechService.ts
-@@ -27,6 +27,12 @@ import * as Scope from "effect/Scope";
- import * as Stream from "effect/Stream";
- 
- import * as ServerSettings from "../serverSettings.ts";
+@@ -46,6 +46,12 @@ import { nativeSpeechLanguage } from "./nativeLanguage.ts";
+ import { SILERO_VAD } from "./silero.ts";
+ import { isSpeechPlatformSupported } from "./platform.ts";
+ import * as SpeechModelStore from "./SpeechModelStore.ts";
 +import {
 +  isAllZeroPcm,
 +  isSpeechCascadeConfigured,
 +  resolveSpeechCascadeConfig,
 +  transcribeViaSpeechCascade,
 +} from "./cascade.ts";
- import {
-   makeSpeechTextCorrector,
-   normalizeSpeechCustomWords,
-@@ -554,14 +560,15 @@ const make = Effect.gen(function* () {
+ 
+ const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
+ 
+@@ -565,14 +571,15 @@ const make = Effect.gen(function* () {
        (loadedModelId === definition.id &&
          loadedAcceleration === "auto" &&
          model?.backend.toLowerCase() === "cpu");
@@ -258,7 +258,7 @@ index 3830b24384..716a3f3415 100644
        supportsModelLinking: true,
        supportsStreamPcm16: true,
        supportsConcurrentPreparation: true,
-@@ -663,6 +670,7 @@ const make = Effect.gen(function* () {
+@@ -674,6 +681,7 @@ const make = Effect.gen(function* () {
    // Prewarm: loads the selected model and Silero when installed. It holds no busy slot, so a
    // recording that starts meanwhile joins the same load instead of failing or loading twice.
    const prepareModel = Effect.gen(function* () {
@@ -266,7 +266,7 @@ index 3830b24384..716a3f3415 100644
      // Selection invalidates the old load before it saves the new model id.
      if (activeOperation) return yield* new SpeechBusyError({ operation: "model preparation" });
      const { signal } = lifetime;
-@@ -729,10 +737,12 @@ const make = Effect.gen(function* () {
+@@ -740,10 +748,12 @@ const make = Effect.gen(function* () {
          Effect.gen(function* () {
            yield* requireSupported;
            const definition = selectedModel(settings);
@@ -280,7 +280,7 @@ index 3830b24384..716a3f3415 100644
            // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
            const samples =
              encoding === "m4a"
-@@ -748,6 +758,16 @@ const make = Effect.gen(function* () {
+@@ -759,6 +769,16 @@ const make = Effect.gen(function* () {
              catch: (cause) => speechError("transcription", cause),
            });
            if (pcm.length === 0) return "";
@@ -297,12 +297,11 @@ index 3830b24384..716a3f3415 100644
            activeTranscriptions += 1;
            return yield* Effect.gen(function* () {
              const language = effectiveSpeechLanguage(definition, options.speechLanguage);
-@@ -755,6 +775,73 @@ const make = Effect.gen(function* () {
+@@ -766,6 +786,72 @@ const make = Effect.gen(function* () {
                options.speechTranslateToEnglish &&
                definition.supportsTranslation &&
                language !== "en";
-+            const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
-+            const customWords = dictionary.map(({ term }) => term);
++            const customWords = normalizeSpeechCustomWords(options.speechCustomWords).terms;
 +            const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
 +            let cascadeFallbackReason: string | undefined;
 +            let cascadeRequestId: string | undefined;
@@ -341,7 +340,7 @@ index 3830b24384..716a3f3415 100644
 +                  }
 +                  const correct = makeSpeechTextCorrector(
 +                    outcome.usedVocabulary ? [] : customWords,
-+                    dictionary,
++                    options.speechCustomWords,
 +                  );
 +                  const finalized = yield* finalizeTranscript(
 +                    correct(outcome.text),
@@ -371,19 +370,18 @@ index 3830b24384..716a3f3415 100644
              const loaded = yield* Effect.tryPromise({
                try: (signal) =>
                  loadModel(
-@@ -767,9 +854,6 @@ const make = Effect.gen(function* () {
+@@ -778,8 +864,6 @@ const make = Effect.gen(function* () {
                catch: (cause) => speechError("model preparation", cause),
              });
              const vadPath = yield* silenceModelPath(loaded, options, false);
--            const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
--            const customWords = dictionary.map(({ term }) => term);
+-            const customWords = normalizeSpeechCustomWords(options.speechCustomWords).terms;
 -            const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
              // The vocabulary capability guarantees plain transcription, not translation.
              const vocabularyFor = (inference: LoadedModel) =>
                inference.supportsVocabulary && !translateToEnglish ? recognitionWords : [];
-@@ -826,13 +910,23 @@ const make = Effect.gen(function* () {
+@@ -836,13 +920,23 @@ const make = Effect.gen(function* () {
                vocabularyFor(inference).length > 0 ? [] : customWords,
-               dictionary,
+               options.speechCustomWords,
              );
 -            return yield* finalizeTranscript(
 +            const finalized = yield* finalizeTranscript(
@@ -408,7 +406,7 @@ index 3830b24384..716a3f3415 100644
                Effect.sync(() => {
 diff --git a/apps/server/src/speech/cascade.test.ts b/apps/server/src/speech/cascade.test.ts
 new file mode 100644
-index 0000000000..030e1a5a33
+index 00000000..030e1a5a
 --- /dev/null
 +++ b/apps/server/src/speech/cascade.test.ts
 @@ -0,0 +1,321 @@
@@ -735,7 +733,7 @@ index 0000000000..030e1a5a33
 +});
 diff --git a/apps/server/src/speech/cascade.ts b/apps/server/src/speech/cascade.ts
 new file mode 100644
-index 0000000000..5fe946f711
+index 00000000..5fe946f7
 --- /dev/null
 +++ b/apps/server/src/speech/cascade.ts
 @@ -0,0 +1,382 @@

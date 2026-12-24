@@ -1,18 +1,18 @@
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
-index 05d837aa..2a4f6ca9 100644
+index f1ae9ca9..cdd556d7 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
-@@ -17,6 +17,7 @@ import {
-   ThreadId,
- } from "@t3tools/contracts";
+@@ -13,6 +13,7 @@ import {
+ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
  import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-+import type { ProviderChangeRequestWatchFingerprint } from "@t3tools/source-control-core/server/PullRequestProvider";
  import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
++import type { ProviderChangeRequestWatchFingerprint } from "@t3tools/source-control-core/server/PullRequestProvider";
  import * as DateTime from "effect/DateTime";
  import * as Deferred from "effect/Deferred";
-@@ -1440,6 +1441,252 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
-     return { threadId, key, watch, snapshotSyncedAt };
-   });
+ import * as Effect from "effect/Effect";
+@@ -1513,6 +1514,252 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
+     }),
+   );
  
 +  const watchUnderAutoMerge = Effect.fnUntraced(function* (
 +    name: string,
@@ -264,10 +264,10 @@ index 05d837aa..2a4f6ca9 100644
      Effect.gen(function* () {
        const orchestrator = yield* Orchestrator.OrchestratorV2;
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-index 35de52e9..c4569a89 100644
+index 54da7797..a9cf6fba 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-@@ -142,6 +142,8 @@ interface LastRead {
+@@ -144,6 +144,8 @@ interface LastRead {
    readonly inFlight: boolean;
    readonly pendingChecks?: string;
    readonly remarksComplete: boolean;
@@ -276,7 +276,7 @@ index 35de52e9..c4569a89 100644
    readonly watches: ReadonlySet<string>;
    readonly status: string | null;
    readonly remarks: string | null;
-@@ -241,7 +243,7 @@ function planRead(
+@@ -243,7 +245,7 @@ function planRead(
        !last.remarksComplete ||
        last.fingerprint !== group.fingerprint ||
        now - last.at >= QUIET_REREAD_MS;
@@ -285,7 +285,7 @@ index 35de52e9..c4569a89 100644
    }
    const activity =
      last.remarks !== fingerprint.remarks ||
-@@ -251,6 +253,7 @@ function planRead(
+@@ -253,6 +255,7 @@ function planRead(
      detail:
        activity ||
        checksDue ||
@@ -293,7 +293,7 @@ index 35de52e9..c4569a89 100644
        last.status !== fingerprint.status ||
        (last.inFlight && fingerprint.coversDetail !== true),
      activity,
-@@ -714,7 +717,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+@@ -724,7 +727,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
      }
      const reference = referenceOf(group);
      // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
@@ -307,7 +307,7 @@ index 35de52e9..c4569a89 100644
      const [detailRead, activityRead] = yield* Effect.all(
        [
          Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
-@@ -864,6 +872,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+@@ -874,6 +882,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
          (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
          now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
      );
@@ -327,7 +327,7 @@ index 35de52e9..c4569a89 100644
      const running = detail.checks.some((check) => check.status === "pending");
      lastReads.set(group.key, {
        ...(pending && { pending }),
-@@ -881,12 +902,15 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+@@ -895,12 +916,15 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
        remarksComplete: plan.activity
          ? remarks !== null && !reread
          : (last?.remarksComplete ?? false),
@@ -345,10 +345,10 @@ index 35de52e9..c4569a89 100644
          const wake = {
            ...pullRequestWatchMessage({
 diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
-index e026b4a2..fd9ccaa1 100644
+index 79785cfb..044da500 100644
 --- a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
 +++ b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
-@@ -946,6 +946,174 @@ describe("evaluatePullRequestWatch", () => {
+@@ -1143,6 +1143,174 @@ describe("evaluatePullRequestWatch", () => {
        ["no-checks"],
      );
    });
@@ -524,10 +524,10 @@ index e026b4a2..fd9ccaa1 100644
  
  describe("pullRequestWatchMessage", () => {
 diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.ts b/apps/server/src/orchestration-v2/pullRequestWatch.ts
-index bb934cbc..2787862c 100644
+index f0db6718..8ead1e40 100644
 --- a/apps/server/src/orchestration-v2/pullRequestWatch.ts
 +++ b/apps/server/src/orchestration-v2/pullRequestWatch.ts
-@@ -36,6 +36,8 @@ export interface PullRequestWatchReport {
+@@ -45,6 +45,8 @@ export interface PullRequestWatchReport {
    readonly changes: ReadonlyArray<PullRequestWatchChange>;
    readonly next: ThreadPullRequestWatch;
    readonly exhausted: boolean;
@@ -536,7 +536,7 @@ index bb934cbc..2787862c 100644
  }
  
  const isFailedCheck = (check: PullRequestCheck) =>
-@@ -100,6 +102,7 @@ export function evaluatePullRequestWatch(
+@@ -145,6 +147,7 @@ export function evaluatePullRequestWatch(
      | "author"
      | "rebaseRequired"
      | "mergeQueueRemoval"
@@ -544,7 +544,7 @@ index bb934cbc..2787862c 100644
    >,
    remarks: ReadonlyArray<PullRequestComment> | null,
    now: number,
-@@ -129,6 +132,12 @@ export function evaluatePullRequestWatch(
+@@ -177,6 +180,12 @@ export function evaluatePullRequestWatch(
    const failedBefore = failedChecks;
    const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
    let toldFailed = false;
@@ -557,17 +557,16 @@ index bb934cbc..2787862c 100644
    if (checks.length > 0) {
      // A run awaiting approval waits on a person, like a review, so only running checks count.
      // An unfinished baseline read keeps the seed below for the next one.
-@@ -207,7 +216,7 @@ export function evaluatePullRequestWatch(
-       // CI running at the start that has since settled green is news. The start rollup can be
-       // pending only on optional checks, so a passed gate alone is not.
-       if (!checksBaseline || (watch.checksPending === true && settled)) {
+@@ -274,14 +283,14 @@ export function evaluatePullRequestWatch(
+         ? watch.checksPending === true && (required.length === 0 || settled)
+         : required.length > 0 || ranBefore || !passedEarlier;
+       if (news) {
 -        changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
 +        tellPassed(gate.length, required.length > 0);
        }
        owedChecks =
          required.length > 0
-@@ -216,7 +225,7 @@ export function evaluatePullRequestWatch(
-               .map((check) => check.name)
+           ? unfinished.filter((check) => check.required !== true).map((check) => check.name)
            : [];
      } else if (settled && owed.length > 0) {
 -      changes.push({ kind: "checks-passed", count: checks.length, required: false });
@@ -575,7 +574,7 @@ index bb934cbc..2787862c 100644
        owedChecks = [];
      } else if (gateFailed) {
        // A failed gate never sends the passed wake. A failure seen while other checks run, or a
-@@ -238,15 +247,20 @@ export function evaluatePullRequestWatch(
+@@ -303,15 +312,20 @@ export function evaluatePullRequestWatch(
          });
        }
      }
@@ -603,9 +602,9 @@ index bb934cbc..2787862c 100644
 +            : [...new Set([...told, ...gateNames])];
 +    }
    }
- 
-   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
-@@ -350,6 +364,7 @@ export function evaluatePullRequestWatch(
+   const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
+   if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
+@@ -426,6 +440,7 @@ export function evaluatePullRequestWatch(
        ...(watch.until !== undefined && { until: watch.until }),
      },
      exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
