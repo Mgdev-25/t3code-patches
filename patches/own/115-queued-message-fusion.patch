@@ -751,10 +751,10 @@ index a3667a3f..97f9ac37 100644
            );
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts
 new file mode 100644
-index 00000000..48e8a6c5
+index 00000000..f9c806a1
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,206 @@
 +import { assert, it } from "@effect/vitest";
 +import {
 +  ChatAttachmentId,
@@ -841,6 +841,7 @@ index 00000000..48e8a6c5
 +    { role: "assistant" },
 +    { creationSource: "server" },
 +    { scheduledTaskId: ScheduledTaskId.make("scheduled") },
++    { askingProviderThreadId: ProviderThreadId.make("scheduled-session") },
 +    { notification: { source: { kind: "system" }, outcome: "completed", summary: "done" } },
 +    { delegatedCompletion: { parentRunId: first.id, generation: 1, taskIds: [] } },
 +    {
@@ -916,6 +917,9 @@ index 00000000..48e8a6c5
 +    assert.deepEqual(yield* select({}, { creationSource: "mobile" }), [2, 3]);
 +    assert.deepEqual(yield* select({}, { createdBy: "agent", creationSource: "mcp" }), []);
 +    assert.deepEqual(yield* select({}, { text: "/compact" }), []);
++    const answer = { askingProviderThreadId: ProviderThreadId.make("scheduled-session") };
++    assert.deepEqual(yield* select({}, answer), []);
++    assert.deepEqual(yield* select(answer, {}), []);
 +    assert.deepEqual(
 +      yield* select({}, {}, { modelSelection: { ...first.modelSelection, model: "other" } }),
 +      [],
@@ -959,10 +963,10 @@ index 00000000..48e8a6c5
 +});
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusion.ts b/apps/server/src/orchestration-v2/QueuedMessageFusion.ts
 new file mode 100644
-index 00000000..c349466c
+index 00000000..a707269e
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/QueuedMessageFusion.ts
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,233 @@
 +import {
 +  type ChatAttachment,
 +  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -1007,6 +1011,8 @@ index 00000000..c349466c
 +    message.notification === undefined &&
 +    message.delegatedCompletion === undefined &&
 +    message.scheduledTaskId === undefined &&
++    // An answer to a scheduled session goes to that session, not to the conversation.
++    message.askingProviderThreadId === undefined &&
 +    message.context?.guest === undefined &&
 +    ((message.createdBy === "agent" && message.creationSource === "mcp") ||
 +      (message.createdBy === "user" &&
