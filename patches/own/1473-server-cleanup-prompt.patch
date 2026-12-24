@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/speech/http.test.ts b/apps/server/src/speech/http.test.ts
-index 3b7d64eb1d..43526970a3 100644
+index 497c3235..a8429ec2 100644
 --- a/apps/server/src/speech/http.test.ts
 +++ b/apps/server/src/speech/http.test.ts
-@@ -154,6 +154,7 @@ const sourceControlRegistryLayer = Layer.effect(
+@@ -168,6 +168,7 @@ const sourceControlRegistryLayer = Layer.effect(
    Layer.provide(nodeLayer),
  );
  const baseDependencies = Layer.mergeAll(
@@ -12,7 +12,7 @@ index 3b7d64eb1d..43526970a3 100644
    MathSpeech.layer,
 diff --git a/apps/server/src/speech/postProcessing.prompt.test.ts b/apps/server/src/speech/postProcessing.prompt.test.ts
 new file mode 100644
-index 0000000000..52cc80d0f6
+index 00000000..e5d9b430
 --- /dev/null
 +++ b/apps/server/src/speech/postProcessing.prompt.test.ts
 @@ -0,0 +1,83 @@
@@ -20,9 +20,9 @@ index 0000000000..52cc80d0f6
 +import { assert, it } from "@effect/vitest";
 +import {
 +  DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-+  ProviderInstanceId,
 +  type SpeechPostProcessingPromptSettings,
-+} from "@t3tools/contracts";
++} from "@t3tools/contracts/speech";
++import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 +import * as Effect from "effect/Effect";
 +import * as FileSystem from "effect/FileSystem";
 +import * as Layer from "effect/Layer";
@@ -100,7 +100,7 @@ index 0000000000..52cc80d0f6
 +    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 +);
 diff --git a/apps/server/src/speech/postProcessing.ts b/apps/server/src/speech/postProcessing.ts
-index 92f4af1769..3c3f162a3a 100644
+index 399628f8..96ffce35 100644
 --- a/apps/server/src/speech/postProcessing.ts
 +++ b/apps/server/src/speech/postProcessing.ts
 @@ -6,8 +6,10 @@ import * as Context from "effect/Context";

@@ -1,8 +1,8 @@
 diff --git a/apps/mobile-nitro/src/App.tsx b/apps/mobile-nitro/src/App.tsx
-index d0b2d614..d42de9b9 100644
+index 2b1c94ca..0958bcad 100644
 --- a/apps/mobile-nitro/src/App.tsx
 +++ b/apps/mobile-nitro/src/App.tsx
-@@ -62,6 +62,7 @@ import { appAtomRegistry } from "./state/registry.ts";
+@@ -63,6 +63,7 @@ import { appAtomRegistry } from "./state/registry.ts";
  import { workspaceConnections } from "./state/threadList.ts";
  import { installMovedThreadDrafts } from "./state/threadRun.ts";
  import { onAppStateChange } from "./platform/deviceSignals.ts";
@@ -10,7 +10,7 @@ index d0b2d614..d42de9b9 100644
  import { flushComposerDrafts } from "./state/composerDrafts.ts";
  import { useAppearanceTypography } from "./ui/fonts.ts";
  import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
-@@ -171,6 +172,7 @@ export function App() {
+@@ -172,6 +173,7 @@ export function App() {
        if (state === "active") void restoreUnsentNewChats();
        else void flushComposerDrafts();
      });
@@ -18,19 +18,19 @@ index d0b2d614..d42de9b9 100644
      const stopShortcuts = installAppShortcuts();
      const stopIntents = installAppIntents();
      const stopShares = installIncomingShareRuntime();
-@@ -182,6 +184,7 @@ export function App() {
-       stopMovedThreadDrafts();
+@@ -185,6 +187,7 @@ export function App() {
        stopIdleThreadPages();
+       stopStoreUpdateChecks();
        stopDraftFlush();
 +      stopDraftSync();
        stopAgentRowLayout();
        stopShortcuts();
        stopIntents();
 diff --git a/apps/mobile-nitro/src/features/thread/Composer.tsx b/apps/mobile-nitro/src/features/thread/Composer.tsx
-index 97811b29..a30b2545 100644
+index 553db144..5f234ee2 100644
 --- a/apps/mobile-nitro/src/features/thread/Composer.tsx
 +++ b/apps/mobile-nitro/src/features/thread/Composer.tsx
-@@ -127,6 +127,7 @@ import {
+@@ -129,6 +129,7 @@ import {
    setFreshSessionPending,
    setKeepFullHistory,
    setSentOverSuggestion,
@@ -38,7 +38,7 @@ index 97811b29..a30b2545 100644
    useComposerDraftsReady,
  } from "../../state/composerDrafts.ts";
  import { environmentPresentations } from "../../state/environments.ts";
-@@ -830,13 +831,12 @@ export const Composer = memo(function Composer(props: {
+@@ -841,13 +842,12 @@ export const Composer = memo(function Composer(props: {
      latestReplaceDraft.current = replaceDraft;
    });
  
@@ -58,10 +58,10 @@ index 97811b29..a30b2545 100644
    useLayoutEffect(() => {
 diff --git a/apps/mobile-nitro/src/state/composerDraftSync.ts b/apps/mobile-nitro/src/state/composerDraftSync.ts
 new file mode 100644
-index 00000000..ffe0a296
+index 00000000..eb0b523c
 --- /dev/null
 +++ b/apps/mobile-nitro/src/state/composerDraftSync.ts
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,166 @@
 +import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 +import {
 +  createComposerDraftSyncController,
@@ -70,10 +70,9 @@ index 00000000..ffe0a296
 +import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 +import {
 +  THREAD_COMPOSER_DRAFT_PREFIX,
-+  type EnvironmentId,
 +  type SyncedComposerDraft,
-+  ThreadId,
-+} from "@t3tools/contracts";
++} from "@t3tools/contracts/composerDraftSync";
++import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 +import * as Option from "effect/Option";
 +import { AsyncResult } from "effect/reactivity";
 +
@@ -230,10 +229,10 @@ index 00000000..ffe0a296
 +  };
 +}
 diff --git a/apps/mobile-nitro/src/state/composerDrafts.ts b/apps/mobile-nitro/src/state/composerDrafts.ts
-index dcfef7ba..89fdc1ef 100644
+index ee1a2a8c..c48ff960 100644
 --- a/apps/mobile-nitro/src/state/composerDrafts.ts
 +++ b/apps/mobile-nitro/src/state/composerDrafts.ts
-@@ -60,7 +60,7 @@ export interface ComposerDraft {
+@@ -69,7 +69,7 @@ export interface ComposerDraft {
  
  const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
  
@@ -242,7 +241,7 @@ index dcfef7ba..89fdc1ef 100644
  
  /** A queued message is edited in a draft of its own, so the thread's unsent draft survives it. */
  export function queuedEditDraftKey(threadKey: string, runId: string): string {
-@@ -92,6 +92,7 @@ const state = Atom.make<{
+@@ -109,6 +109,7 @@ const state = Atom.make<{
    readonly ready: boolean;
  }>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
  
@@ -251,7 +250,7 @@ index dcfef7ba..89fdc1ef 100644
  export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
  
 diff --git a/apps/mobile/src/App.tsx b/apps/mobile/src/App.tsx
-index 74e191b0..56f5a4b2 100644
+index 9db2af65..3b902586 100644
 --- a/apps/mobile/src/App.tsx
 +++ b/apps/mobile/src/App.tsx
 @@ -1,5 +1,6 @@
@@ -261,7 +260,7 @@ index 74e191b0..56f5a4b2 100644
  import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
  import * as Linking from "expo-linking";
  import * as SplashScreen from "expo-splash-screen";
-@@ -291,6 +292,7 @@ const appServiceDisposers = [
+@@ -292,6 +293,7 @@ const appServiceDisposers = [
    installThreadOutboxDelivery(),
    installIdleThreadPages(),
    installComposerAttachmentUploads(),
@@ -271,10 +270,10 @@ index 74e191b0..56f5a4b2 100644
    installAppShortcuts(linkToAppPath),
 diff --git a/apps/mobile/src/state/composer-draft-sync.ts b/apps/mobile/src/state/composer-draft-sync.ts
 new file mode 100644
-index 00000000..399e6365
+index 00000000..1b3f9855
 --- /dev/null
 +++ b/apps/mobile/src/state/composer-draft-sync.ts
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,172 @@
 +import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 +import {
 +  createComposerDraftSyncController,
@@ -283,10 +282,9 @@ index 00000000..399e6365
 +import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 +import {
 +  THREAD_COMPOSER_DRAFT_PREFIX,
-+  type EnvironmentId,
 +  type SyncedComposerDraft,
-+  ThreadId,
-+} from "@t3tools/contracts";
++} from "@t3tools/contracts/composerDraftSync";
++import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 +import * as Option from "effect/Option";
 +import { AsyncResult } from "effect/reactivity";
 +
@@ -449,10 +447,10 @@ index 00000000..399e6365
 +  };
 +}
 diff --git a/apps/mobile/src/state/use-composer-drafts.ts b/apps/mobile/src/state/use-composer-drafts.ts
-index e97f12b9..9a4b77be 100644
+index 17e57af3..1767f7ef 100644
 --- a/apps/mobile/src/state/use-composer-drafts.ts
 +++ b/apps/mobile/src/state/use-composer-drafts.ts
-@@ -1480,6 +1480,15 @@ export function setComposerDraftText(draftKey: string, value: string): void {
+@@ -1628,6 +1628,15 @@ export function setComposerDraftText(draftKey: string, value: string): void {
    scheduleUnusedComposerAttachmentCleanup(removed);
  }
  
@@ -469,13 +467,13 @@ index e97f12b9..9a4b77be 100644
    draftKey: string,
    value: string,
 diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
-index 7c73ef91..0e02401e 100644
+index a81e62d7..87bec0a7 100644
 --- a/apps/server/src/auth/RpcAuthorization.ts
 +++ b/apps/server/src/auth/RpcAuthorization.ts
-@@ -144,6 +144,8 @@ export const RPC_REQUIRED_SCOPES = {
-   [WS_METHODS.serverRefreshUsageRates]: AuthDiagnosticsReadScope,
+@@ -148,6 +148,8 @@ export const RPC_REQUIRED_SCOPES = {
    [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
    [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,
+   [WS_METHODS.serverReportClientError]: AuthOrchestrationReadScope,
 +  [WS_METHODS.composerDraftsSubscribe]: AuthOrchestrationReadScope,
 +  [WS_METHODS.composerDraftsPut]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
@@ -483,13 +481,13 @@ index 7c73ef91..0e02401e 100644
    [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
 diff --git a/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts b/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts
 new file mode 100644
-index 00000000..c3732755
+index 00000000..888fe820
 --- /dev/null
 +++ b/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts
 @@ -0,0 +1,238 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { expect, it } from "@effect/vitest";
-+import { ComposerDraftSyncPutInput } from "@t3tools/contracts";
++import { ComposerDraftSyncPutInput } from "@t3tools/contracts/composerDraftSync";
 +import * as Deferred from "effect/Deferred";
 +import * as Effect from "effect/Effect";
 +import * as Fiber from "effect/Fiber";
@@ -727,7 +725,7 @@ index 00000000..c3732755
 +});
 diff --git a/apps/server/src/composerDrafts/ComposerDraftSyncService.ts b/apps/server/src/composerDrafts/ComposerDraftSyncService.ts
 new file mode 100644
-index 00000000..bc5a6944
+index 00000000..da7693bd
 --- /dev/null
 +++ b/apps/server/src/composerDrafts/ComposerDraftSyncService.ts
 @@ -0,0 +1,243 @@
@@ -739,7 +737,7 @@ index 00000000..bc5a6944
 +  type ComposerDraftSyncKey,
 +  type ComposerDraftSyncPutInput,
 +  type ComposerDraftSyncPutResult,
-+} from "@t3tools/contracts";
++} from "@t3tools/contracts/composerDraftSync";
 +import * as Context from "effect/Context";
 +import * as DateTime from "effect/DateTime";
 +import * as Effect from "effect/Effect";
@@ -975,10 +973,10 @@ index 00000000..bc5a6944
 +  }),
 +);
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index bb6c7b0a..aa17ed7a 100644
+index 8012184b..f17743c9 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
-@@ -127,6 +127,8 @@ const RPC_AGGREGATES = {
+@@ -131,6 +131,8 @@ const RPC_AGGREGATES = {
    [WS_METHODS.workflowsGetDefinition]: "workflows",
    [WS_METHODS.workflowsSaveDefinition]: "workflows",
    [WS_METHODS.workflowsDeleteDefinition]: "workflows",
@@ -988,7 +986,7 @@ index bb6c7b0a..aa17ed7a 100644
    [WS_METHODS.homeWidgetsSubscribe]: "homeWidgets",
    [WS_METHODS.homeWidgetsDelete]: "homeWidgets",
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.ts b/apps/server/src/orchestration-v2/runtimeLayer.ts
-index 424b083a..4ce213bb 100644
+index 6223d064..00deac54 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.ts
 @@ -69,6 +69,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
@@ -999,7 +997,7 @@ index 424b083a..4ce213bb 100644
  import * as SecretRequests from "../secrets/SecretRequests.ts";
  import * as FeedbackStore from "../feedback/FeedbackStore.ts";
  import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-@@ -448,6 +449,7 @@ export const layerProduction = Layer.mergeAll(
+@@ -450,6 +451,7 @@ export const layerProduction = Layer.mergeAll(
    layerThreadLaunchProvided,
    layerThreadImportProvided,
    layerScheduledTaskProvided,
@@ -1008,10 +1006,10 @@ index 424b083a..4ce213bb 100644
    layerThreadWorkspaceServiceProvided,
    layerSecretRequestsProvided,
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 6fe74679..c4edd609 100644
+index f2ee4a49..4665f3c4 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
-@@ -158,6 +158,7 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
+@@ -179,6 +179,7 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
  import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
  import * as ServerConfig from "./config.ts";
  import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -1019,7 +1017,7 @@ index 6fe74679..c4edd609 100644
  import * as HomeWidgets from "./homeWidgets.ts";
  import * as Keybindings from "./keybindings.ts";
  import * as ExternalLauncher from "./process/externalLauncher.ts";
-@@ -3390,6 +3391,7 @@ const layerWsRpc = (
+@@ -3489,6 +3490,7 @@ const layerWsRpc = (
          const threadViewers = yield* ThreadViewers.ThreadViewers;
          const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
          const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
@@ -1027,7 +1025,7 @@ index 6fe74679..c4edd609 100644
          const homeWidgets = yield* HomeWidgets.HomeWidgetService;
          const workflows = yield* Workflows.Workflows;
          const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
-@@ -3984,6 +3986,8 @@ const layerWsRpc = (
+@@ -4083,6 +4085,8 @@ const layerWsRpc = (
              Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
                Effect.andThen(scheduledTasks.setEnabled(input)),
              ),
@@ -1037,10 +1035,10 @@ index 6fe74679..c4edd609 100644
            [WS_METHODS.homeWidgetsApplyEdits]: (input) =>
              Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
 diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
-index 338906cc..0b90afe9 100644
+index 7d073b30..5e8818e3 100644
 --- a/apps/web/src/appInit.tsx
 +++ b/apps/web/src/appInit.tsx
-@@ -36,6 +36,7 @@ import {
+@@ -38,6 +38,7 @@ import {
    subscribeMovedComposerDrafts,
    useComposerDraftStore,
  } from "./composerDraftStore";
@@ -1048,7 +1046,7 @@ index 338906cc..0b90afe9 100644
  import { environmentCatalog } from "./connection/catalog";
  import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
  import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
-@@ -321,6 +322,7 @@ export function startAppServices(): AppRouter {
+@@ -338,6 +339,7 @@ export function startAppServices(): AppRouter {
      threadShellAtom: environmentThreadShells.quietThreadShellAtom,
      threadRefsAtom: environmentThreadShells.threadRefsAtom,
    });
@@ -1058,10 +1056,10 @@ index 338906cc..0b90afe9 100644
      threadShellAtom: environmentThreadShells.threadShellAtom,
 diff --git a/apps/web/src/composerDraftSync.ts b/apps/web/src/composerDraftSync.ts
 new file mode 100644
-index 00000000..37722893
+index 00000000..32a30ae3
 --- /dev/null
 +++ b/apps/web/src/composerDraftSync.ts
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,129 @@
 +import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 +import {
 +  createComposerDraftSyncController,
@@ -1070,10 +1068,9 @@ index 00000000..37722893
 +import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 +import {
 +  THREAD_COMPOSER_DRAFT_PREFIX,
-+  type EnvironmentId,
 +  type SyncedComposerDraft,
-+  ThreadId,
-+} from "@t3tools/contracts";
++} from "@t3tools/contracts/composerDraftSync";
++import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 +import * as Option from "effect/Option";
 +import { AsyncResult } from "effect/reactivity";
 +
@@ -1193,25 +1190,22 @@ index 00000000..37722893
 +  };
 +}
 diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
-index 8d328776..a518939b 100644
+index 9f215208..9af936df 100644
 --- a/packages/client-runtime/package.json
 +++ b/packages/client-runtime/package.json
-@@ -512,6 +512,10 @@
-       "types": "./src/state/server.ts",
-       "default": "./src/state/server.ts"
-     },
-+    "./state/composer-draft-sync": {
-+      "types": "./src/state/composerDraftSyncController.ts",
-+      "default": "./src/state/composerDraftSyncController.ts"
-+    },
-     "./state/outdatedServerUpdate": {
-       "types": "./src/state/outdatedServerUpdate.ts",
-       "default": "./src/state/outdatedServerUpdate.ts"
+@@ -161,6 +161,7 @@
+     "./state/usage-selection": "./src/state/usageSelection.ts",
+     "./state/usage-progress": "./src/state/usageProgress.ts",
+     "./state/server": "./src/state/server.ts",
++    "./state/composer-draft-sync": "./src/state/composerDraftSyncController.ts",
+     "./state/outdatedServerUpdate": "./src/state/outdatedServerUpdate.ts",
+     "./state/session": "./src/state/session.ts",
+     "./state/usage-access": "./src/state/usageAccess.ts",
 diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
-index 8a576d5d..c5875c1d 100644
+index 1330b8fe..aad9038a 100644
 --- a/packages/client-runtime/src/rpc/client.ts
 +++ b/packages/client-runtime/src/rpc/client.ts
-@@ -72,6 +72,7 @@ export type EnvironmentSubscriptionRpcTag =
+@@ -74,6 +74,7 @@ export type EnvironmentSubscriptionRpcTag =
    | typeof WS_METHODS.subscribeAuthAccess
    | typeof WS_METHODS.subscribeServerConfig
    | typeof WS_METHODS.subscribeServerLifecycle
@@ -1221,18 +1215,17 @@ index 8a576d5d..c5875c1d 100644
    | typeof WS_METHODS.workflowsSubscribe
 diff --git a/packages/client-runtime/src/state/composerDraftSyncController.test.ts b/packages/client-runtime/src/state/composerDraftSyncController.test.ts
 new file mode 100644
-index 00000000..d6033e1e
+index 00000000..8fb71b29
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerDraftSyncController.test.ts
-@@ -0,0 +1,617 @@
-+import {
-+  EnvironmentId,
-+  ThreadId,
-+  type ComposerDraftSyncEvent,
-+  type ComposerDraftSyncPutResult,
-+  type ComposerDraftSyncWrite,
-+  type SyncedComposerDraft,
-+} from "@t3tools/contracts";
+@@ -0,0 +1,616 @@
++import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
++import type {
++  ComposerDraftSyncEvent,
++  ComposerDraftSyncPutResult,
++  ComposerDraftSyncWrite,
++  SyncedComposerDraft,
++} from "@t3tools/contracts/composerDraftSync";
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import {
@@ -1844,10 +1837,10 @@ index 00000000..d6033e1e
 +});
 diff --git a/packages/client-runtime/src/state/composerDraftSyncController.ts b/packages/client-runtime/src/state/composerDraftSyncController.ts
 new file mode 100644
-index 00000000..3ecc2286
+index 00000000..4b244a1e
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerDraftSyncController.ts
-@@ -0,0 +1,577 @@
+@@ -0,0 +1,576 @@
 +import {
 +  composerDraftSyncBody,
 +  decideComposerDraftSync,
@@ -1857,10 +1850,9 @@ index 00000000..3ecc2286
 +  type ComposerDraftSyncLocal,
 +  type ComposerDraftSyncPutResult,
 +  type ComposerDraftSyncWrite,
-+  type EnvironmentId,
 +  type SyncedComposerDraft,
-+  type ThreadId,
-+} from "@t3tools/contracts";
++} from "@t3tools/contracts/composerDraftSync";
++import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 +import * as DateTime from "effect/DateTime";
 +
 +export interface LocalComposerDraftSnapshot {
@@ -2426,26 +2418,21 @@ index 00000000..3ecc2286
 +  };
 +}
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index 8ff22cf8..a1b41c47 100644
+index f76a690f..cf1075fb 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -7,6 +7,7 @@ import {
-   withI18nMessage,
- } from "../errors/translatable.ts";
- import {
-+  type ComposerDraftSyncEvent,
-   type DesktopUpdateChannel,
-   type EnvironmentId,
-   type ProjectId,
-@@ -14,6 +15,7 @@ import {
-   type ServerConfig,
-   type ServerFeatureFlags,
-   type ServerLifecycleStreamReadyEvent,
-+  type SyncedComposerDraft,
-   ServerSelfUpdateError,
-   applyWorkflowRunsUpdate,
-   type ServerSelfUpdateProgressEvent,
-@@ -1730,6 +1732,38 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -37,6 +37,10 @@ import {
+   KEYBINDINGS_DEFAULTS_DIGEST,
+   mergeWithDefaultKeybindings,
+ } from "@t3tools/shared/keybindings";
++import type {
++  ComposerDraftSyncEvent,
++  SyncedComposerDraft,
++} from "@t3tools/contracts/composerDraftSync";
+ import * as Cause from "effect/Cause";
+ import * as DateTime from "effect/DateTime";
+ import * as Duration from "effect/Duration";
+@@ -1742,6 +1746,38 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:scheduled-tasks:live",
        tag: WS_METHODS.scheduledTasksSubscribe,
      }),
@@ -2484,7 +2471,7 @@ index 8ff22cf8..a1b41c47 100644
      homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
        label: "environment-data:server:home-widgets:live",
        tag: WS_METHODS.homeWidgetsSubscribe,
-@@ -2078,6 +2112,14 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -2090,6 +2126,14 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:signal-process",
        tag: WS_METHODS.serverSignalProcess,
      }),
@@ -2499,11 +2486,23 @@ index 8ff22cf8..a1b41c47 100644
      upsertScheduledTask: createEnvironmentRpcCommand(runtime, {
        label: "environment-data:server:scheduled-task:upsert",
        tag: WS_METHODS.scheduledTasksUpsert,
+diff --git a/packages/contracts/package.json b/packages/contracts/package.json
+index 780ab77c..57157402 100644
+--- a/packages/contracts/package.json
++++ b/packages/contracts/package.json
+@@ -25,6 +25,7 @@
+     "./clientRpcPermissions": "./src/clientRpcPermissions.ts",
+     "./composerContext": "./src/composerContext.ts",
+     "./composerContextClipboard": "./src/composerContextClipboard.ts",
++    "./composerDraftSync": "./src/composerDraftSync.ts",
+     "./desktopAppActivation": "./src/desktopAppActivation.ts",
+     "./desktopBootstrap": "./src/desktopBootstrap.ts",
+     "./desktopBrowser": "./src/desktopBrowser.ts",
 diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
-index a7758eed..e471c152 100644
+index e04f164e..318e8700 100644
 --- a/packages/contracts/src/clientRpcPermissions.ts
 +++ b/packages/contracts/src/clientRpcPermissions.ts
-@@ -86,6 +86,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -87,6 +87,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
  
    // Starts an agent session on this environment that can read its logs and database.
    [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
@@ -2941,23 +2940,11 @@ index 00000000..7ce4b3b5
 +    write: toWrite(key, local, remote.revision, local.editedAt ?? now),
 +  };
 +}
-diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
-index f38bb856..63d5a594 100644
---- a/packages/contracts/src/index.ts
-+++ b/packages/contracts/src/index.ts
-@@ -68,6 +68,7 @@ export * from "./preview.ts";
- export * from "./previewAutomation.ts";
- export * from "./previewCapture.ts";
- export * from "./usage.ts";
-+export * from "./composerDraftSync.ts";
- export * from "./scheduledTask.ts";
- export * from "./homeWidget.ts";
- export * from "./milestones.ts";
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 4d540be8..ae3e366e 100644
+index 342759fe..23608c42 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
-@@ -475,6 +475,13 @@ import {
+@@ -479,6 +479,13 @@ import {
    WorkflowRunsUpdate,
    WorkflowRunsSubscribeInput,
  } from "./workflow.ts";
@@ -2971,7 +2958,7 @@ index 4d540be8..ae3e366e 100644
  import {
    ScheduledTaskDeleteInput,
    ScheduledTaskDeleteResult,
-@@ -714,6 +721,9 @@ export const WS_METHODS = {
+@@ -720,6 +727,9 @@ export const WS_METHODS = {
    workflowsSaveDefinition: "workflows.saveDefinition",
    workflowsDeleteDefinition: "workflows.deleteDefinition",
  
@@ -2981,7 +2968,7 @@ index 4d540be8..ae3e366e 100644
    scheduledTasksSubscribe: "scheduledTasks.subscribe",
    homeWidgetsSubscribe: "homeWidgets.subscribe",
    homeWidgetsDelete: "homeWidgets.delete",
-@@ -2658,6 +2668,19 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
+@@ -2677,6 +2687,19 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
    error: EnvironmentAuthorizationError,
  });
  
@@ -3001,7 +2988,7 @@ index 4d540be8..ae3e366e 100644
  const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
    payload: ScheduledTaskListInput,
    success: ScheduledTaskListResult,
-@@ -2876,6 +2899,8 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2897,6 +2920,8 @@ export const WsRpcGroup = RpcGroup.make(
    WsWorkflowsGetDefinitionRpc,
    WsWorkflowsSaveDefinitionRpc,
    WsWorkflowsDeleteDefinitionRpc,
