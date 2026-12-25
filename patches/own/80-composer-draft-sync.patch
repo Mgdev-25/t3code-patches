@@ -27,10 +27,10 @@ index 2b1c94ca..0958bcad 100644
        stopShortcuts();
        stopIntents();
 diff --git a/apps/mobile-nitro/src/features/thread/Composer.tsx b/apps/mobile-nitro/src/features/thread/Composer.tsx
-index 553db144..5f234ee2 100644
+index f042004e..f0ac48dc 100644
 --- a/apps/mobile-nitro/src/features/thread/Composer.tsx
 +++ b/apps/mobile-nitro/src/features/thread/Composer.tsx
-@@ -129,6 +129,7 @@ import {
+@@ -134,6 +134,7 @@ import {
    setFreshSessionPending,
    setKeepFullHistory,
    setSentOverSuggestion,
@@ -38,7 +38,7 @@ index 553db144..5f234ee2 100644
    useComposerDraftsReady,
  } from "../../state/composerDrafts.ts";
  import { environmentPresentations } from "../../state/environments.ts";
-@@ -841,13 +842,12 @@ export const Composer = memo(function Composer(props: {
+@@ -870,13 +871,12 @@ export const Composer = memo(function Composer(props: {
      latestReplaceDraft.current = replaceDraft;
    });
  
@@ -447,11 +447,11 @@ index 00000000..1b3f9855
 +  };
 +}
 diff --git a/apps/mobile/src/state/use-composer-drafts.ts b/apps/mobile/src/state/use-composer-drafts.ts
-index 17e57af3..1767f7ef 100644
+index d7133c1e..e906c720 100644
 --- a/apps/mobile/src/state/use-composer-drafts.ts
 +++ b/apps/mobile/src/state/use-composer-drafts.ts
-@@ -1628,6 +1628,15 @@ export function setComposerDraftText(draftKey: string, value: string): void {
-   scheduleUnusedComposerAttachmentCleanup(removed);
+@@ -1651,6 +1651,15 @@ export function insertComposerCitation(draftKey: string, citation: AssistantCita
+   return true;
  }
  
 +/** Updates synced draft text without pruning device-local attachments or context records. */
@@ -986,10 +986,10 @@ index 8012184b..f17743c9 100644
    [WS_METHODS.homeWidgetsSubscribe]: "homeWidgets",
    [WS_METHODS.homeWidgetsDelete]: "homeWidgets",
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.ts b/apps/server/src/orchestration-v2/runtimeLayer.ts
-index 6223d064..00deac54 100644
+index 3c4f05c2..6a8d2538 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.ts
-@@ -69,6 +69,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
+@@ -70,6 +70,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
  import * as ThreadForkService from "./ThreadForkService.ts";
  import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
  import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -997,7 +997,7 @@ index 6223d064..00deac54 100644
  import * as SecretRequests from "../secrets/SecretRequests.ts";
  import * as FeedbackStore from "../feedback/FeedbackStore.ts";
  import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-@@ -450,6 +451,7 @@ export const layerProduction = Layer.mergeAll(
+@@ -453,6 +454,7 @@ export const layerProduction = Layer.mergeAll(
    layerThreadLaunchProvided,
    layerThreadImportProvided,
    layerScheduledTaskProvided,
@@ -1006,7 +1006,7 @@ index 6223d064..00deac54 100644
    layerThreadWorkspaceServiceProvided,
    layerSecretRequestsProvided,
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index f2ee4a49..4665f3c4 100644
+index af4092f5..b54c461e 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -179,6 +179,7 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
@@ -1017,7 +1017,7 @@ index f2ee4a49..4665f3c4 100644
  import * as HomeWidgets from "./homeWidgets.ts";
  import * as Keybindings from "./keybindings.ts";
  import * as ExternalLauncher from "./process/externalLauncher.ts";
-@@ -3489,6 +3490,7 @@ const layerWsRpc = (
+@@ -3494,6 +3495,7 @@ const layerWsRpc = (
          const threadViewers = yield* ThreadViewers.ThreadViewers;
          const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
          const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
@@ -1025,7 +1025,7 @@ index f2ee4a49..4665f3c4 100644
          const homeWidgets = yield* HomeWidgets.HomeWidgetService;
          const workflows = yield* Workflows.Workflows;
          const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
-@@ -4083,6 +4085,8 @@ const layerWsRpc = (
+@@ -4088,6 +4090,8 @@ const layerWsRpc = (
              Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
                Effect.andThen(scheduledTasks.setEnabled(input)),
              ),
@@ -1190,10 +1190,10 @@ index 00000000..32a30ae3
 +  };
 +}
 diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
-index 9f215208..9af936df 100644
+index f8fb232c..53d1d1aa 100644
 --- a/packages/client-runtime/package.json
 +++ b/packages/client-runtime/package.json
-@@ -161,6 +161,7 @@
+@@ -181,6 +181,7 @@
      "./state/usage-selection": "./src/state/usageSelection.ts",
      "./state/usage-progress": "./src/state/usageProgress.ts",
      "./state/server": "./src/state/server.ts",
@@ -2418,7 +2418,7 @@ index 00000000..4b244a1e
 +  };
 +}
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index f76a690f..cf1075fb 100644
+index 4887889f..a7ae747e 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
 @@ -37,6 +37,10 @@ import {
@@ -2432,7 +2432,7 @@ index f76a690f..cf1075fb 100644
  import * as Cause from "effect/Cause";
  import * as DateTime from "effect/DateTime";
  import * as Duration from "effect/Duration";
-@@ -1742,6 +1746,38 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1775,6 +1779,38 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:scheduled-tasks:live",
        tag: WS_METHODS.scheduledTasksSubscribe,
      }),
@@ -2471,7 +2471,7 @@ index f76a690f..cf1075fb 100644
      homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
        label: "environment-data:server:home-widgets:live",
        tag: WS_METHODS.homeWidgetsSubscribe,
-@@ -2090,6 +2126,14 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -2123,6 +2159,14 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:signal-process",
        tag: WS_METHODS.serverSignalProcess,
      }),

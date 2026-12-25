@@ -1,8 +1,8 @@
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
-index 5b1c61a6..a696f4bf 100644
+index edfbcc2e..8456dfe9 100644
 --- a/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
-@@ -43,6 +43,8 @@ import {
+@@ -44,6 +44,8 @@ import {
    type PendingUserInputDraftAnswer,
  } from "@t3tools/client-runtime/state/pending-user-input";
  import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -11,7 +11,7 @@ index 5b1c61a6..a696f4bf 100644
  
  export interface PendingUserInputCardProps {
    readonly environmentId: EnvironmentId;
-@@ -138,6 +140,20 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+@@ -139,6 +141,20 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
    const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
    const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
    const responseDisabled = !canRespond || isResponding;
@@ -32,7 +32,7 @@ index 5b1c61a6..a696f4bf 100644
    const setDirection = markdownFieldsDirection(
      props.pendingUserInput.questions.flatMap((question) => [
        question.header,
-@@ -243,6 +259,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+@@ -244,6 +260,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
          contentContainerClassName="gap-2.5 pb-1"
          keyboardShouldPersistTaps="handled"
          nestedScrollEnabled
@@ -41,7 +41,7 @@ index 5b1c61a6..a696f4bf 100644
          showsVerticalScrollIndicator
          style={{ flexShrink: 1 }}
        >
-@@ -363,6 +381,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+@@ -364,6 +382,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                    question={question}
                    questions={props.pendingUserInput.questions}
                    disabled={responseDisabled}
@@ -49,7 +49,7 @@ index 5b1c61a6..a696f4bf 100644
                    value={draft?.customAnswer ?? ""}
                    onChangeText={(value) =>
                      props.onChangeCustomAnswer(props.pendingUserInput.requestId, question.id, value)
-@@ -385,7 +404,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+@@ -386,7 +405,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
              label={count === 1 ? gt`Submit answer` : gt`Submit answers`}
              fullWidth
              tone={props.answers ? "primary" : "secondary"}
@@ -285,10 +285,10 @@ index 00000000..9c958d4a
 +  harness.voice = { isBusy: false, ownerKey: null };
 +});
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.tsx b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-index 8f2d36dd..707daf3a 100644
+index 2ac84af9..ace44fc1 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-@@ -13,7 +13,7 @@ import { loadResizeImageAttachments } from "../../state/preferences";
+@@ -14,7 +14,7 @@ import { loadResizeImageAttachments } from "../../state/preferences";
  import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
  import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
  import { useAtomValue } from "@effect/atom-react";
@@ -297,7 +297,7 @@ index 8f2d36dd..707daf3a 100644
  import { useEffect, useEffectEvent, useRef, useState } from "react";
  import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
  import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
-@@ -35,12 +35,25 @@ import {
+@@ -36,12 +36,25 @@ import {
    pickQuestionAttachments,
    startQuestionImagePreparation,
  } from "../../state/question-attachment-preparation";
@@ -323,7 +323,7 @@ index 8f2d36dd..707daf3a 100644
    value: string;
    onChangeText: (value: string) => void;
    onInputFocusChange?: ((focused: boolean) => void) | undefined;
-@@ -53,6 +66,44 @@ export function QuestionAttachments(props: {
+@@ -54,6 +67,44 @@ export function QuestionAttachments(props: {
    const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
    const configs = useServerConfigs();
    const drafts = useAtomValue(composerDraftsAtom);
@@ -368,7 +368,7 @@ index 8f2d36dd..707daf3a 100644
    const focusedRef = useRef(false);
    const onInputFocusChange = props.onInputFocusChange;
    // The caller keys this component by request and question, so unmounting ends any open
-@@ -73,32 +124,91 @@ export function QuestionAttachments(props: {
+@@ -74,16 +125,84 @@ export function QuestionAttachments(props: {
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases keyboard ownership on unmount, since an unmounted native input never emits blur
    useEffect(() => () => releaseFocus(), []);
    // A controlled value makes Fabric rebuild the native text on every keystroke, which discards
@@ -456,7 +456,8 @@ index 8f2d36dd..707daf3a 100644
    }, [props.value]);
    const append = (
      key: string,
-     attachments: Parameters<typeof appendComposerDraftAttachments>[1],
+@@ -91,16 +210,7 @@ export function QuestionAttachments(props: {
+     addition: AttachmentAddition,
    ) => {
      if (!selectedThread) return 0;
 -    const current = appAtomRegistry.get(composerDraftsAtom);
@@ -472,8 +473,8 @@ index 8f2d36dd..707daf3a 100644
 +    const otherCount = countOtherQuestionAttachments(key);
      return appendComposerDraftAttachments(key, attachments, {
        maxAttachments: Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - otherCount),
-     });
-@@ -135,7 +245,6 @@ export function QuestionAttachments(props: {
+       addition,
+@@ -138,7 +248,6 @@ export function QuestionAttachments(props: {
    });
    if (!selectedThread || props.question.allowCustomAnswer === false) return null;
    const { environmentId, id: threadId } = selectedThread;
@@ -481,7 +482,7 @@ index 8f2d36dd..707daf3a 100644
    const canAttach = capabilities !== undefined;
    const key = questionAttachmentDraftKey(
      environmentId,
-@@ -197,31 +306,59 @@ export function QuestionAttachments(props: {
+@@ -200,31 +309,59 @@ export function QuestionAttachments(props: {
        />
        <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
        <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
@@ -1065,10 +1066,10 @@ index 00000000..9d035486
 +  harness.rawAudioEnabled = false;
 +});
 diff --git a/apps/mobile/vite.config.ts b/apps/mobile/vite.config.ts
-index 8da7a10b..2932fdb5 100644
+index d749b17c..e360b5f3 100644
 --- a/apps/mobile/vite.config.ts
 +++ b/apps/mobile/vite.config.ts
-@@ -41,6 +41,8 @@ const reactTests = [
+@@ -43,6 +43,8 @@ const reactTests = [
    "src/features/threads/ThreadMarkdownImage.test.tsx",
    "src/components/ui/FilePreviewSession.test.tsx",
    "src/features/threads/UsageLimitRecoveryCard.test.tsx",
@@ -1078,10 +1079,10 @@ index 8da7a10b..2932fdb5 100644
    "src/native/NativeHeaderToolbar.test.tsx",
    "src/components/ComposerEditor.ios.test.tsx",
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 29b4f180..61b63621 100644
+index dad74273..fc0c9855 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -2398,7 +2398,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2414,7 +2414,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
          })
        : undefined;
    const acceptsAudio =
@@ -1091,7 +1092,7 @@ index 29b4f180..61b63621 100644
      fileStagingLimit !== null &&
      multipleModelSelections === null &&
      selectedProviderStatus !== null &&
-@@ -2457,6 +2458,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2473,6 +2474,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      },
    });
    const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
@@ -1101,7 +1102,7 @@ index 29b4f180..61b63621 100644
    // Another question in the same card may still be recording or transcribing while on the last question.
    const otherQuestionVoiceActive =
      speechInput.busyElsewhere &&
-@@ -2476,9 +2480,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2492,9 +2496,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
            activePendingProgress.canAdvance &&
            !attachmentBlockReason &&
            !(questionPreparations[attachmentTargetKey] ?? 0) &&
@@ -1115,7 +1116,7 @@ index 29b4f180..61b63621 100644
        }
      : null;
    const citationVoiceDraft = createComposerCitationVoiceDraft({
-@@ -2520,7 +2526,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2536,7 +2542,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    // The pending Submit button follows the answer's own blockers, matching submitComposer.
    const primaryActionSendDisabledReason =
      (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
@@ -1128,7 +1129,7 @@ index 29b4f180..61b63621 100644
    const primaryActionEnvironmentUnavailable =
      environmentUnavailable !== null ||
      (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
-@@ -3000,6 +3010,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3016,6 +3026,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      },
    ) => {
      const sendIntent = options?.staysInThread ? "foreground" : submissionIntent;
@@ -1139,7 +1140,7 @@ index 29b4f180..61b63621 100644
      if (voiceInputActive && !options?.afterDictation) {
        event?.preventDefault();
        const queuedOwnerKey = attachmentTargetKey;
-@@ -3170,7 +3184,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3186,7 +3200,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        submitComposerStable(undefined, mode, intent, options);
    }, [submitComposerStable]);
    useDictationSubmissionShortcut({
@@ -1148,7 +1149,7 @@ index 29b4f180..61b63621 100644
      onKeyDown: (event) => {
        const intent = composerSubmissionIntentForKey({
          event,
-@@ -5111,7 +5125,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5130,7 +5144,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        pendingUserInputs={pendingUserInputs}
                        cwd={gitCwd ?? undefined}
                        threadRef={routeThreadRef}
@@ -1157,7 +1158,7 @@ index 29b4f180..61b63621 100644
                        respondingRequestIds={
                          activePendingIsResponding && activePendingUserInput
                            ? [...respondingRequestIds, activePendingUserInput.requestId]
-@@ -5451,7 +5465,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5470,7 +5484,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        isPreparingWorktree={false}
                        hasSendableContent={false}
                        preserveComposerFocusOnPointerDown
@@ -1168,7 +1169,7 @@ index 29b4f180..61b63621 100644
                        onInterrupt={handleInterruptPrimaryActionStable}
                      />
                    </div>
-@@ -5534,7 +5550,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5553,7 +5569,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      canSteer={canSteer}
                      alternateShortcutLabel={alternateSendShortcutLabel}
                      stopShortcutLabel={stopShortcutLabel}
@@ -1177,7 +1178,7 @@ index 29b4f180..61b63621 100644
                      isSendBusy={isSendBusy}
                      isSendHeld={composerSendHeld}
                      sendDisabledReason={primaryActionSendDisabledReason}
-@@ -5546,7 +5562,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5565,7 +5581,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      isEditingQueuedMessage={isEditingQueuedMessage}
                      onSubmitMessage={handleSubmitMessageStable}
                      onResume={onResume}
@@ -1397,7 +1398,7 @@ index 59efaba6..18777655 100644
                {gt({ context: "button that goes to the previous question" })`Previous`}
              </Button>
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 4ad1f8b1..45a0c9b3 100644
+index 9b99635e..f09eafb1 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -4578,6 +4578,7 @@
@@ -1409,7 +1410,7 @@ index 4ad1f8b1..45a0c9b3 100644
    "1d6c2422201ab3f4": "Sende erneut, sobald der Chip aufgelöst ist.",
    "62a79f2a27bb1017": ["Antwort auf ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index cfc927dd..1cb62efa 100644
+index 9cc3ee48..784b1f38 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -3914,6 +3914,7 @@
@@ -1421,7 +1422,7 @@ index cfc927dd..1cb62efa 100644
    "1d6c2422201ab3f4": "Send again once its chip resolves.",
    "62a79f2a27bb1017": ["Replying to ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 6ce6148d..42943dc3 100644
+index 07a4826c..2a982043 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -4408,6 +4408,7 @@
@@ -1433,7 +1434,7 @@ index 6ce6148d..42943dc3 100644
    "1d6c2422201ab3f4": "Vuelve a enviar cuando se resuelva su chip.",
    "62a79f2a27bb1017": ["Respondiendo a ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 11c69468..e7cb998a 100644
+index 4e5029e0..2faff100 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -4439,6 +4439,7 @@
@@ -1445,7 +1446,7 @@ index 11c69468..e7cb998a 100644
    "1d6c2422201ab3f4": "Renvoyez quand sa puce est résolue.",
    "62a79f2a27bb1017": ["Réponse à ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 8403eaf2..5d6a1a7d 100644
+index b7a718cb..c0af1bea 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -4482,6 +4482,7 @@
@@ -1457,7 +1458,7 @@ index 8403eaf2..5d6a1a7d 100644
    "1d6c2422201ab3f4": "チップが確定したら、もう一度送信してください。",
    "62a79f2a27bb1017": [["titles"], " に返信中"],
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 7711ced7..dab8d9af 100644
+index a64dba43..cfcd7026 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -3720,6 +3720,7 @@
@@ -1469,7 +1470,7 @@ index 7711ced7..dab8d9af 100644
    "1d6c2422201ab3f4": "칩이 확인되면 다시 보내세요.",
    "62a79f2a27bb1017": [["titles"], "에 답장하는 중"],
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 9d6ecd1d..78b44c60 100644
+index 413a0c07..a5e9e459 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -4915,6 +4915,7 @@
@@ -1481,7 +1482,7 @@ index 9d6ecd1d..78b44c60 100644
    "1d6c2422201ab3f4": "Wyślij ponownie, gdy jego kafelek będzie gotowy.",
    "62a79f2a27bb1017": ["Odpowiadanie na ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 176c29c6..66ec7968 100644
+index ad6563b7..009e1fa0 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -4372,6 +4372,7 @@
@@ -1493,7 +1494,7 @@ index 176c29c6..66ec7968 100644
    "1d6c2422201ab3f4": "Envie novamente quando o chip carregar.",
    "62a79f2a27bb1017": ["Respondendo a ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index c901f935..38243be9 100644
+index bdf8cd8e..1a5f30f6 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -4787,6 +4787,7 @@
@@ -1505,7 +1506,7 @@ index c901f935..38243be9 100644
    "1d6c2422201ab3f4": "Отправьте снова, когда чип загрузится.",
    "62a79f2a27bb1017": ["Ответ на ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 7014ec9b..cd83d6fc 100644
+index 34cfd17d..e7fc5473 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -4166,6 +4166,7 @@
@@ -1517,7 +1518,7 @@ index 7014ec9b..cd83d6fc 100644
    "1d6c2422201ab3f4": "Skicka igen när dess etikett har lästs in.",
    "62a79f2a27bb1017": ["Svarar på ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 130e5170..92323669 100644
+index 839b37e2..1df35f54 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -3517,6 +3517,7 @@

@@ -93,10 +93,10 @@ index 06a088c3..f896c297 100644
          Exit.isFailure(yield* Effect.exit(executor.execute(effect, { willRetry: true }))),
        );
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 56153ab0..964f01a9 100644
+index 0fc6af29..6fc231fd 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -175,6 +175,7 @@ import {
+@@ -177,6 +177,7 @@ import {
    isCheckpointRestoreIsolated,
    SHARED_WORKSPACE_RESTORE_MESSAGE,
  } from "./CheckpointRestoreSafety.ts";
@@ -104,7 +104,7 @@ index 56153ab0..964f01a9 100644
  import { CheckpointServiceV2 } from "./CheckpointService.ts";
  import {
    CanRememberProjectApproval,
-@@ -2629,6 +2630,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2643,6 +2644,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        delayMs?: number,
        releaseHold = false,
      ): Effect.fn.Return<void, ProjectionStoreV2Error> {
@@ -113,7 +113,7 @@ index 56153ab0..964f01a9 100644
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -3244,6 +3247,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3258,6 +3261,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        },
      ) {
        if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
@@ -121,7 +121,7 @@ index 56153ab0..964f01a9 100644
        const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
          omitOlderCompletedRuns: true,
          keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
-@@ -4567,6 +4571,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4581,6 +4585,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      });
      const unread = turnItems.filter((item) => item.type === "notification" || isUnreadSteer(item));
      if (unread.length === 0) return;
@@ -129,7 +129,7 @@ index 56153ab0..964f01a9 100644
      // Notification items keep the message's derived item id but omit the message id.
      const projection = yield* projectionStore.getThreadRecords(
        threadId,
-@@ -4733,8 +4738,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4747,8 +4752,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
  
    const resumeQueuedRuns = Effect.gen(function* () {
      const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
@@ -199,10 +199,10 @@ index 53bead0b..47ba43a4 100644
      assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
        { kind: "subagent", label: "sleep 150 (subagent agent)", id: "agent" },
 diff --git a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
-index 128d58c4..a0de9a78 100644
+index 78ceede3..12e07967 100644
 --- a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
-@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
+@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
  import * as Schema from "effect/Schema";
  import * as SqlClient from "effect/sql/SqlClient";
  
@@ -210,7 +210,7 @@ index 128d58c4..a0de9a78 100644
  import * as DelegateLaunches from "./DelegateLaunches.ts";
  import * as EffectOutbox from "./EffectOutbox.ts";
  import * as EventSink from "./EventSink.ts";
-@@ -1258,6 +1259,7 @@ export const make = Effect.gen(function* () {
+@@ -1302,6 +1303,7 @@ export const make = Effect.gen(function* () {
        }
      }
      const continueAfterRestart = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -218,7 +218,7 @@ index 128d58c4..a0de9a78 100644
      const threadIds = yield* projections
        .getRecoveryThreadIds("runtime")
        .pipe(
-@@ -1290,6 +1292,7 @@ export const make = Effect.gen(function* () {
+@@ -1334,6 +1336,7 @@ export const make = Effect.gen(function* () {
            );
            const enabled =
              continueAfterRestart !== null &&
@@ -226,7 +226,7 @@ index 128d58c4..a0de9a78 100644
              resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
                .continueThreadsAfterServerUpdate;
            const result = yield* reconcileProjection(projection, trigger, enabled, stoppedThisPass);
-@@ -1351,6 +1354,7 @@ export const make = Effect.gen(function* () {
+@@ -1395,6 +1398,7 @@ export const make = Effect.gen(function* () {
    const prepareForShutdown = Effect.gen(function* () {
      const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
      if (!enabled) return;
@@ -234,7 +234,7 @@ index 128d58c4..a0de9a78 100644
      const enabledProjects = Object.entries(enabled.projectSettingsOverrides)
        .filter(([, overrides]) => overrides.continueThreadsAfterServerUpdate === true)
        .map(([id]) => id);
-@@ -1365,7 +1369,7 @@ export const make = Effect.gen(function* () {
+@@ -1409,7 +1413,7 @@ export const make = Effect.gen(function* () {
          : { include: enabledProjects },
      );
      yield* Effect.forEach(
@@ -244,10 +244,10 @@ index 128d58c4..a0de9a78 100644
          Effect.gen(function* () {
            const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
-index 957b3d54..f1ae9ca9 100644
+index a4cb0c18..b6fd0940 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
-@@ -31,6 +31,7 @@ import * as Orchestrator from "./Orchestrator.ts";
+@@ -39,6 +39,7 @@ import * as Orchestrator from "./Orchestrator.ts";
  import * as ProjectStore from "./ProjectStore.ts";
  import * as ProjectionStore from "./ProjectionStore.ts";
  import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -255,7 +255,7 @@ index 957b3d54..f1ae9ca9 100644
  import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
  import * as RuntimeLayer from "./runtimeLayer.ts";
  import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
-@@ -637,7 +638,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
+@@ -658,7 +659,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
  
        headSha = "bbbbbbbbbb";
        yield* TestClock.adjust("10 minutes");
@@ -271,18 +271,18 @@ index 957b3d54..f1ae9ca9 100644
        assert.deepEqual(yield* summaries, ["#12: checks passed"]);
  
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-index c1e7c273..54da7797 100644
+index 6ffea6fd..e393e7f2 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-@@ -49,6 +49,7 @@ import {
- import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+@@ -50,6 +50,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
  import { forkParked } from "../serverActivation.ts";
  import * as VcsProcess from "../vcs/VcsProcess.ts";
+ import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 +import { readBootFence } from "./BootFence.ts";
  import * as Orchestrator from "./Orchestrator.ts";
  import * as ProjectionStore from "./ProjectionStore.ts";
  import { isTerminalRunStatus } from "./ThreadManagementService.ts";
-@@ -990,7 +991,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+@@ -985,7 +986,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
      }
      const byPullRequest = new Map<string, Array<WatchTarget>>();
      const ending: Array<readonly [WatchTarget, WatchEndReason]> = [];
@@ -335,7 +335,7 @@ index 90842906..621e4340 100644
          if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
            yield* orchestrator.autoArmLimitRecovery({
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 9d436da9..2a2ba31d 100644
+index 3c32c379..c78d7939 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -78,6 +78,8 @@ import { createAttachmentId } from "../attachmentStore.ts";
@@ -347,7 +347,7 @@ index 9d436da9..2a2ba31d 100644
  import * as SqlitePersistence from "../persistence/Sqlite.ts";
  import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
  import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-@@ -7355,6 +7357,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
+@@ -7480,6 +7482,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
      return { orchestrator, sink, now, threadId, runId, children, offer, complete, deliver };
    });
  
@@ -543,7 +543,7 @@ index fc108dd4..601ecee0 100644
  );
  
 diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.ts
-index 1547b4ca..eb607559 100644
+index e0ff93e7..6e613e0f 100644
 --- a/apps/server/src/scheduledTasks/ScheduledTaskService.ts
 +++ b/apps/server/src/scheduledTasks/ScheduledTaskService.ts
 @@ -64,6 +64,7 @@ import * as Semaphore from "effect/Semaphore";
@@ -554,7 +554,7 @@ index 1547b4ca..eb607559 100644
  import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
  import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
  import * as Metrics from "../observability/Metrics.ts";
-@@ -1541,6 +1542,7 @@ export const layer = Layer.effect(
+@@ -1542,6 +1543,7 @@ export const layer = Layer.effect(
          if (
            trigger === "scheduled" &&
            (!active.enabled ||
@@ -562,7 +562,7 @@ index 1547b4ca..eb607559 100644
              Option.isNone(parsedNextRunAt) ||
              DateTime.toEpochMillis(parsedNextRunAt.value) > DateTime.toEpochMillis(startedAt) ||
              // The clock can step back after the poll picked a later slot for a missed one.
-@@ -3553,6 +3555,7 @@ export const layer = Layer.effect(
+@@ -3582,6 +3584,7 @@ export const layer = Layer.effect(
                  continue;
                }
                const { task, taskJson, rendered } = prepared.value;
