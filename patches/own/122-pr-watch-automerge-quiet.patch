@@ -1,3 +1,30 @@
+diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
+index 59287e0c..a299b2c0 100644
+--- a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
++++ b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
+@@ -2463,10 +2463,11 @@ it.effect("a pull request watch started by the current run counts as a pending w
+ 
+       assert.isFalse(yield* hasPendingWakeWith({}));
+       assert.isFalse(yield* hasPendingWakeWith({ endedWatch: watch }));
+-      assert.isTrue(yield* hasPendingWakeWith({ watch }));
+-      // These can all stop waiting without news, which would leave a paused goal stuck.
++      // These can all stop waiting without news, such as a pass with auto-merge on, which would
++      // leave a paused goal stuck.
+       const { checksPending: _unread, ...unreadWatch } = watch;
+       for (const silent of [
++        watch,
+         { ...watch, checksPending: false },
+         unreadWatch,
+         { ...watch, checksAwaitedSince: later },
+@@ -2488,7 +2489,7 @@ it.effect("a pull request watch started by the current run counts as a pending w
+       byThread.delete(threadId);
+ 
+       const earlier = DateTime.formatIso(DateTime.subtract(now, { minutes: 1 }));
+-      const olderWatch = { ...watch, startedAt: earlier };
++      const olderWatch = { ...watch, startedAt: earlier, until: "merged" as const };
+       assert.isFalse(yield* hasPendingWakeWith({ watch: olderWatch }));
+       assert.isTrue(yield* hasPendingWakeWith({ watch: { ...olderWatch, requestedAt: later } }));
+ 
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
 index b6fd0940..8f885134 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
@@ -524,7 +551,7 @@ index 4cb9f566..c8b4fef3 100644
  
  describe("pullRequestWatchMessage", () => {
 diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.ts b/apps/server/src/orchestration-v2/pullRequestWatch.ts
-index c7c5d756..5a58cb35 100644
+index c7c5d756..43544a8f 100644
 --- a/apps/server/src/orchestration-v2/pullRequestWatch.ts
 +++ b/apps/server/src/orchestration-v2/pullRequestWatch.ts
 @@ -48,6 +48,8 @@ export interface PullRequestWatchReport {
@@ -604,7 +631,7 @@ index c7c5d756..5a58cb35 100644
    }
    const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
    if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
-@@ -440,6 +454,7 @@ export function evaluatePullRequestWatch(
+@@ -440,13 +454,14 @@ export function evaluatePullRequestWatch(
        ...(watch.until !== undefined && { until: watch.until }),
      },
      exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -612,3 +639,29 @@ index c7c5d756..5a58cb35 100644
    };
  }
  
+ /**
+- * Whether the watch is sure to wake its thread: running checks whose end is news, or a merge the
+- * agent waits for. Stricter than holding the thread, since a watch can stop holding silently, as
+- * when no check ever shows up or a rerun passes again.
++ * Whether the watch is sure to wake its thread: only a merge the agent waits for. Stricter than
++ * holding the thread, since a watch of the checks can stop holding silently, as when they pass
++ * with auto-merge on.
+  */
+ export function pullRequestWatchWillWake(
+   link: Pick<ThreadPullRequestLink, "source" | "snapshot" | "watch">,
+@@ -456,13 +471,8 @@ export function pullRequestWatchWillWake(
+   // The agent gets no wake for a merge or close it made itself. Until a read shows it here,
+   // AgentPullRequestEnds has it.
+   if (snapshot !== null && snapshot.state !== "open") return false;
+-  if (watch.until === "merged") return true;
+-  if (!pullRequestWatchChecksRunning(watch) || (watch.awaitingApproval ?? []).length > 0) {
+-    return false;
+-  }
+-  const owed = (watch.owedChecks ?? []).length > 0;
+-  const failed = watch.failedChecks.length > 0;
+-  return watch.passed || watch.passedChecks.length > 0 ? owed && !failed : owed || !failed;
++  // A pass tells nobody while auto-merge is on, and it can go on after a goal has paused.
++  return watch.until === "merged";
+ }
+ 
+ // GitHub renders these, so in a remark's prose they are presentation, not what the reviewer said.
