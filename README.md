@@ -139,8 +139,9 @@ and replay of saved webhooks. Normal API safeguards still apply.
 A workflow step that continues a fenced thread fails at once with a reason that
 names the fence, and its run stays paused until a person resumes it. A later
 automatic try could start the thread on 2 machines. A step that had sent its
-message before the fence keeps that turn. A step that starts a new thread still runs. A step sent to a linked
-server is not checked against the fence of either server.
+message before the fence keeps that turn. A step that starts a new thread still
+runs. A step sent to a linked server is not checked against the fence of either
+server.
 Resolve any pending human input or queued user messages
 before settlement. Keep the affected IDs fenced if a command fails.
 Settle and archive the claimed threads through T3, verify the results, then
