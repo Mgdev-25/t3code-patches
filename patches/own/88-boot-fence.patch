@@ -335,7 +335,7 @@ index 90842906..621e4340 100644
          if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
            yield* orchestrator.autoArmLimitRecovery({
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 9d436da9..d36f2ab0 100644
+index 9d436da9..cb62f79b 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -78,6 +78,8 @@ import { createAttachmentId } from "../attachmentStore.ts";
@@ -347,11 +347,11 @@ index 9d436da9..d36f2ab0 100644
  import * as SqlitePersistence from "../persistence/Sqlite.ts";
  import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
  import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-@@ -4879,6 +4881,74 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
+@@ -4879,6 +4881,84 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
  );
  
  it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
-+  it.effect("the boot fence blocks only workflow steps continuing fenced threads", () =>
++  it.effect("the boot fence blocks only new sends of workflow steps to fenced threads", () =>
 +    Effect.gen(function* () {
 +      const file = yield* makeTestBootFence;
 +      const projects = yield* ProjectService.ProjectService;
@@ -412,6 +412,16 @@ index 9d436da9..d36f2ab0 100644
 +      assert.equal(continued.threadId, open);
 +      assert.equal((yield* orchestrator.getThreadProjection(open)).runs[0]?.id, continued.turnId);
 +
++      // The step crashed before it recorded its turn, and the thread was fenced before the restart.
++      yield* file.write(JSON.stringify([held, open]));
++      assert.deepEqual(yield* start("open", open), continued);
++      const replayed = yield* orchestrator.getThreadProjection(open);
++      assert.lengthOf(replayed.runs, 1);
++      assert.lengthOf(
++        replayed.messages.filter((message) => message.role === "user"),
++        1,
++      );
++
 +      yield* file.write('["*"]');
 +      const created = yield* start("new");
 +      const fresh = yield* orchestrator.getThreadProjection(ThreadId.make(created.threadId));
@@ -422,7 +432,7 @@ index 9d436da9..d36f2ab0 100644
    it.effect.each([
      { name: "new", outcome: "starting", cancelled: false, recorded: true },
      { name: "continued", outcome: "starting", cancelled: false, recorded: true },
-@@ -7355,6 +7425,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
+@@ -7355,6 +7435,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
      return { orchestrator, sink, now, threadId, runId, children, offer, complete, deliver };
    });
  
@@ -682,7 +692,7 @@ index 312469ef..8bf175ae 100644
          );
        }),
 diff --git a/apps/server/src/workflows/WorkflowAgentThreads.ts b/apps/server/src/workflows/WorkflowAgentThreads.ts
-index 6d79e3b1..4f2ddcfd 100644
+index 6d79e3b1..94b1ffff 100644
 --- a/apps/server/src/workflows/WorkflowAgentThreads.ts
 +++ b/apps/server/src/workflows/WorkflowAgentThreads.ts
 @@ -24,6 +24,7 @@ import * as Option from "effect/Option";
@@ -693,18 +703,172 @@ index 6d79e3b1..4f2ddcfd 100644
  import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
  import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
  import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
-@@ -180,6 +181,11 @@ const make = Effect.gen(function* () {
+@@ -180,6 +181,13 @@ const make = Effect.gen(function* () {
              reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
            });
          }
-+        if (yield* isBootFenced(threadId)) {
++        // A step asked for again after a crash still finds the turn it started before the fence.
++        if (!(yield* threads.hasAcceptedReceipt(commandId)) && (yield* isBootFenced(threadId))) {
 +          return yield* new WorkflowAgentError({
 +            reason: `Thread ${threadId} is held by the boot fence (T3CODE_BOOT_FENCE_FILE), so the step was not sent.`,
++            manualResume: true,
 +          });
 +        }
          const sent = yield* threads
            .sendToThread({
              projectId: shell.projectId,
+diff --git a/apps/server/src/workflows/WorkflowAgents.ts b/apps/server/src/workflows/WorkflowAgents.ts
+index 17933cf6..807b7d80 100644
+--- a/apps/server/src/workflows/WorkflowAgents.ts
++++ b/apps/server/src/workflows/WorkflowAgents.ts
+@@ -14,7 +14,12 @@ import type { IssueAddress } from "./WorkflowForge.ts";
+ 
+ export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()(
+   "WorkflowAgentError",
+-  { reason: Schema.String, final: Schema.optional(Schema.Boolean) },
++  {
++    reason: Schema.String,
++    final: Schema.optional(Schema.Boolean),
++    /** Pause the run until a person resumes it, not for `resumeAfter`. */
++    manualResume: Schema.optional(Schema.Boolean),
++  },
+ ) {
+   override get message(): string {
+     return this.reason;
+diff --git a/apps/server/src/workflows/Workflows.test.ts b/apps/server/src/workflows/Workflows.test.ts
+index cdb8f92d..bbcdfeca 100644
+--- a/apps/server/src/workflows/Workflows.test.ts
++++ b/apps/server/src/workflows/Workflows.test.ts
+@@ -649,6 +649,7 @@ const fakeAgents = () => {
+   }> = [];
+   let threads = 0;
+   let refusals = 0;
++  let fenced = false;
+   const unreadable = new Set<string>();
+   const unanswered = new Set<string>();
+   const unstartable = new Set<string>();
+@@ -673,6 +674,9 @@ const fakeAgents = () => {
+           if (input.project === "nowhere" || unstartable.delete(input.key)) {
+             return yield* new WorkflowAgentError({ reason: "No project is registered there." });
+           }
++          if (fenced) {
++            return yield* new WorkflowAgentError({ reason: "boot fence", manualResume: true });
++          }
+           yield* Deferred.succeed(turn(input.key).started, input);
+           // As the threads do: the issue a thread is linked to is what its step touched.
+           if (input.issue !== undefined && "url" in input.issue) {
+@@ -725,6 +729,10 @@ const fakeAgents = () => {
+     unstartable: (runId: string, key: string) => {
+       unstartable.add(`${runId}/${key}`);
+     },
++    /** While on, every start is refused as one that continues a fenced thread. */
++    fence: (on: boolean) => {
++      fenced = on;
++    },
+     /** Turns down the next `count` stops. */
+     refuseStops: (count: number) => {
+       refusals = count;
+@@ -3760,6 +3768,39 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
+   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+ );
+ 
++it.effect("a step refused by the boot fence is not sent after the fence clears until resumed", () =>
++  Effect.gen(function* () {
++    const { boot, agents } = yield* harness();
++    yield* boot(
++      Effect.gen(function* () {
++        const workflows = yield* Workflows.Workflows;
++        agents.fence(true);
++        const { runId } = yield* workflows.start(
++          "fix",
++          { project: "p1" },
++          { idempotencyKey: "fence" },
++        );
++        const paused = yield* workflows.waitFor(runId, status("paused"));
++        assert.include(paused.detail ?? "", "boot fence");
++        assert.isNull(paused.resumesAt);
++
++        agents.fence(false);
++        // Past the last of the default automatic resumes.
++        yield* TestClock.adjust("2 hours");
++        yield* workflows.sweep;
++        const { run, steps } = yield* workflows.get(runId);
++        assert.deepStrictEqual(
++          [run.status, run.pauses, steps.map((step) => step.attempts)],
++          ["paused", 1, [1]],
++        );
++
++        yield* workflows.resume(runId);
++        yield* agents.started(runId, "write/0");
++      }),
++    );
++  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
++);
++
+ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
+   Effect.gen(function* () {
+     const { boot, agents } = yield* harness();
+diff --git a/apps/server/src/workflows/workflow.ts b/apps/server/src/workflows/workflow.ts
+index 93b878c8..24db279c 100644
+--- a/apps/server/src/workflows/workflow.ts
++++ b/apps/server/src/workflows/workflow.ts
+@@ -34,7 +34,7 @@ import {
+   type Trigger,
+   type WebhookTrigger,
+ } from "./triggers.ts";
+-import type { WorkflowAgents } from "./WorkflowAgents.ts";
++import { WorkflowAgentError, type WorkflowAgents } from "./WorkflowAgents.ts";
+ import {
+   type SubjectInput,
+   subjectReference,
+@@ -50,6 +50,7 @@ import { withoutRoutineSpans } from "@t3tools/shared/observability";
+ export class StepFailed extends Schema.TaggedError<StepFailed>()("StepFailed", {
+   step: Schema.String,
+   reason: Schema.String,
++  manualResume: Schema.optional(Schema.Boolean),
+ }) {
+   override get message(): string {
+     return `${this.step}: ${this.reason}`;
+@@ -148,6 +149,8 @@ export const text = (error: unknown): string => {
+   );
+ };
+ 
++const isAgentError = Schema.is(WorkflowAgentError);
++
+ // What a workflow without `returns` returns: any JSON value, or nothing.
+ const ANY_JSON = Schema.UndefinedOr(Schema.Json);
+ 
+@@ -225,15 +228,24 @@ export const journaled = <A, I, E>(
+       // The engine reads its own 64-bit ids as BigInt. What a step calls must not inherit that.
+       Effect.provideService(SqlClient.SafeIntegers, false),
+       // Also a step that dies: left as a defect the engine would park the run without a word.
+-      Effect.catchCause((cause) =>
+-        Cause.hasInterruptsOnly(cause)
+-          ? Effect.failCause(cause as Cause.Cause<never>)
+-          : Effect.fail(new StepFailed({ step: name, reason: text(Cause.squash(cause)) })),
+-      ),
++      Effect.catchCause((cause) => {
++        if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause as Cause.Cause<never>);
++        const error = Cause.squash(cause);
++        return Effect.fail(
++          new StepFailed({
++            step: name,
++            reason: text(error),
++            ...(isAgentError(error) && error.manualResume ? { manualResume: true } : {}),
++          }),
++        );
++      }),
+       Effect.tapError((error) =>
+         Effect.andThen(
+           run.store.stepEnded(run.runId, name, "failed", error.reason),
+-          Effect.andThen(run.store.runPaused(run.runId, error.message, held), run.placesFreed),
++          Effect.andThen(
++            run.store.runPaused(run.runId, error.message, held || error.manualResume === true),
++            run.placesFreed,
++          ),
+         ),
+       ),
+       (attempt) => Effect.andThen(unlessPaused, attempt),
 diff --git a/apps/server/testkit/BootFence.ts b/apps/server/testkit/BootFence.ts
 new file mode 100644
 index 00000000..074908ea
