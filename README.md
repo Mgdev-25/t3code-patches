@@ -136,6 +136,15 @@ The server still reconciles interrupted runs and records child results so the
 parent can archive. It holds restart continuations, retries, automatic queue
 starts, child completion and linked question wakes, PR watch wakes, timed tasks
 and replay of saved webhooks. Normal API safeguards still apply.
+A workflow step that continues a fenced thread fails at once with a reason that
+names the fence, and its run stays paused until a person resumes it. A later
+automatic try could start the thread on 2 machines. There are 2 exceptions. A
+step that takes failure as an answer (`agent.try`) returns the failure and its
+run goes on. When a parallel step of the same run failed first, the run keeps the
+automatic resume of that failure, and the resume sends the step if the fence has
+cleared by then. A step that had sent its message before the fence keeps that
+turn. A step that starts a new thread still runs. A step sent to a linked server
+is not checked against the fence of either server.
 Resolve any pending human input or queued user messages
 before settlement. Keep the affected IDs fenced if a command fails.
 Settle and archive the claimed threads through T3, verify the results, then
