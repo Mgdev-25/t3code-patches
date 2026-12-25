@@ -1,5 +1,5 @@
 diff --git a/apps/mobile-nitro/src/features/thread/RequestCards.tsx b/apps/mobile-nitro/src/features/thread/RequestCards.tsx
-index 95709718..07ddf660 100644
+index fea6425c..600a0e3a 100644
 --- a/apps/mobile-nitro/src/features/thread/RequestCards.tsx
 +++ b/apps/mobile-nitro/src/features/thread/RequestCards.tsx
 @@ -1,5 +1,8 @@
@@ -12,10 +12,10 @@ index 95709718..07ddf660 100644
  import {
    approvalTextParts,
    FULL_ACCESS_OVERRIDE_QUESTION,
-@@ -14,9 +17,10 @@ import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pend
- import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+@@ -15,9 +18,10 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
  import type { ScopedThreadRef } from "@t3tools/contracts/environment";
  import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
+ import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
  import { msg, plural, part as gtPart } from "gt-i18n";
  import { isLiquidGlassSupported } from "nitro-ui-glass";
@@ -24,7 +24,7 @@ index 95709718..07ddf660 100644
  import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
  
  import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-@@ -42,6 +46,12 @@ import { useSafeArea } from "../../ui/safeArea.ts";
+@@ -43,6 +47,12 @@ import { useSafeArea } from "../../ui/safeArea.ts";
  import { useTheme } from "../../ui/theme.ts";
  import { useScreenSize } from "./embedWidth.ts";
  import { MessageMarkdown } from "./MessageMarkdown.tsx";
@@ -37,7 +37,7 @@ index 95709718..07ddf660 100644
  
  const NOOP_SELECT = () => {};
  
-@@ -335,11 +345,69 @@ export function PendingUserInputCard(props: {
+@@ -345,11 +355,69 @@ export function PendingUserInputCard(props: {
    const m = useMessages();
    const { request } = props;
    const [collapsed, setCollapsed] = useState(false);
@@ -107,7 +107,7 @@ index 95709718..07ddf660 100644
    const stop = props.onStop ? (
      <View
        layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-@@ -402,6 +470,77 @@ export function PendingUserInputCard(props: {
+@@ -412,6 +480,77 @@ export function PendingUserInputCard(props: {
  
    return (
      <ScreenBoundCard>
@@ -185,7 +185,7 @@ index 95709718..07ddf660 100644
        {canRespond ? null : (
          <Text fontSize={14} lineHeight={20} color={theme.muted}>
            {m(NO_LONGER_AVAILABLE)}
-@@ -496,6 +635,10 @@ export function PendingUserInputCard(props: {
+@@ -506,6 +645,10 @@ export function PendingUserInputCard(props: {
                  </GroupedSection>
                  {question.allowCustomAnswer !== false ? (
                    <TextInput
@@ -196,7 +196,7 @@ index 95709718..07ddf660 100644
                      multiline
                      defaultValue={draft?.customAnswer ?? ""}
                      placeholder={
-@@ -503,9 +646,13 @@ export function PendingUserInputCard(props: {
+@@ -513,9 +656,13 @@ export function PendingUserInputCard(props: {
                          ? m(msg("Type your answer"))
                          : m(msg("Or type a custom answer"))
                      }
@@ -970,10 +970,10 @@ index e8d68cea..9a37e978 100644
                              respondingUserInputId={props.respondingUserInputId}
                              onSelectOption={props.onSelectUserInputOption}
 diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
-index eadf70dd..eff5e517 100644
+index aa1911d8..0c875734 100644
 --- a/apps/mobile/src/i18n/translations/de.json
 +++ b/apps/mobile/src/i18n/translations/de.json
-@@ -7944,6 +7944,13 @@
+@@ -7952,6 +7952,13 @@
    "c2ab471c74abf17c": "Lade T3 Code auf diesem Gerät neu oder starte es neu.",
    "9e2a4250338e7b0b": "Wenn sie dann immer noch nicht lädt, melde dich in den Einstellungen erneut bei T3 Connect an.",
    "69b9a667f6add019": ["Referenz in ", ["source"]],
@@ -988,10 +988,10 @@ index eadf70dd..eff5e517 100644
    "455cb08bf8dff9c6": "Wert",
    "67c0540378a9f93a": "Referenz",
 diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
-index 342e4f15..8e32ce81 100644
+index e73a75dc..bbc420c6 100644
 --- a/apps/mobile/src/i18n/translations/en.json
 +++ b/apps/mobile/src/i18n/translations/en.json
-@@ -7292,6 +7292,13 @@
+@@ -7300,6 +7300,13 @@
    "c2ab471c74abf17c": "Reload or restart T3 Code on this device.",
    "9e2a4250338e7b0b": "If it still does not load, sign in to T3 Connect again in Settings.",
    "69b9a667f6add019": ["Reference in ", ["source"]],
@@ -1006,10 +1006,10 @@ index 342e4f15..8e32ce81 100644
    "455cb08bf8dff9c6": "Value",
    "67c0540378a9f93a": "Reference",
 diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
-index d0203a78..376ed3a2 100644
+index 3032ff53..306207ba 100644
 --- a/apps/mobile/src/i18n/translations/es.json
 +++ b/apps/mobile/src/i18n/translations/es.json
-@@ -7784,6 +7784,13 @@
+@@ -7792,6 +7792,13 @@
    "c2ab471c74abf17c": "Recarga o reinicia T3 Code en este dispositivo.",
    "9e2a4250338e7b0b": "Si sigue sin cargarse, vuelve a iniciar sesión en T3 Connect en Ajustes.",
    "69b9a667f6add019": ["Referencia en ", ["source"]],
@@ -1024,10 +1024,10 @@ index d0203a78..376ed3a2 100644
    "455cb08bf8dff9c6": "Valor",
    "67c0540378a9f93a": "Referencia",
 diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
-index 0c664b95..e3ca1366 100644
+index a6320214..6c37a68f 100644
 --- a/apps/mobile/src/i18n/translations/fr.json
 +++ b/apps/mobile/src/i18n/translations/fr.json
-@@ -7804,6 +7804,13 @@
+@@ -7812,6 +7812,13 @@
    "c2ab471c74abf17c": "Rechargez ou redémarrez T3 Code sur cet appareil.",
    "9e2a4250338e7b0b": "Si elle ne se charge toujours pas, reconnectez-vous à T3 Connect dans les Paramètres.",
    "69b9a667f6add019": ["Référence dans ", ["source"]],
@@ -1042,10 +1042,10 @@ index 0c664b95..e3ca1366 100644
    "455cb08bf8dff9c6": "Valeur",
    "67c0540378a9f93a": "Référence",
 diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
-index b30a185f..2f2c6517 100644
+index 202dc9b3..c80aa832 100644
 --- a/apps/mobile/src/i18n/translations/ja.json
 +++ b/apps/mobile/src/i18n/translations/ja.json
-@@ -7800,6 +7800,13 @@
+@@ -7808,6 +7808,13 @@
    "c2ab471c74abf17c": "このデバイスで T3 Code を再読み込みまたは再起動してください。",
    "9e2a4250338e7b0b": "それでも読み込めない場合は、設定で T3 Connect にもう一度サインインしてください。",
    "69b9a667f6add019": [["source"], "内の参照"],
@@ -1060,10 +1060,10 @@ index b30a185f..2f2c6517 100644
    "455cb08bf8dff9c6": "値",
    "67c0540378a9f93a": "参照",
 diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
-index 1e020f60..d36803aa 100644
+index f1edd4bf..b2bee4f5 100644
 --- a/apps/mobile/src/i18n/translations/ko.json
 +++ b/apps/mobile/src/i18n/translations/ko.json
-@@ -7064,6 +7064,13 @@
+@@ -7072,6 +7072,13 @@
    "c2ab471c74abf17c": "이 기기에서 T3 Code를 새로 고치거나 다시 시작하세요.",
    "9e2a4250338e7b0b": "그래도 불러오지 못하면 설정에서 T3 Connect에 다시 로그인하세요.",
    "69b9a667f6add019": [["source"], "의 참조"],
@@ -1078,10 +1078,10 @@ index 1e020f60..d36803aa 100644
    "455cb08bf8dff9c6": "값",
    "67c0540378a9f93a": "참조",
 diff --git a/apps/mobile/src/i18n/translations/pl.json b/apps/mobile/src/i18n/translations/pl.json
-index f4e39a11..d0b72ed3 100644
+index 02355c0e..5bd5a439 100644
 --- a/apps/mobile/src/i18n/translations/pl.json
 +++ b/apps/mobile/src/i18n/translations/pl.json
-@@ -8391,6 +8391,13 @@
+@@ -8399,6 +8399,13 @@
    "c2ab471c74abf17c": "Odśwież lub uruchom ponownie T3 Code na tym urządzeniu.",
    "9e2a4250338e7b0b": "Jeśli nadal się nie ładuje, zaloguj się ponownie do T3 Connect w Ustawieniach.",
    "69b9a667f6add019": ["Odwołanie w ", ["source"]],
@@ -1096,10 +1096,10 @@ index f4e39a11..d0b72ed3 100644
    "455cb08bf8dff9c6": "Wartość",
    "67c0540378a9f93a": "Odwołanie",
 diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
-index 480ab9db..7cb77956 100644
+index cd708fda..ca8e6415 100644
 --- a/apps/mobile/src/i18n/translations/pt-BR.json
 +++ b/apps/mobile/src/i18n/translations/pt-BR.json
-@@ -7748,6 +7748,13 @@
+@@ -7756,6 +7756,13 @@
    "c2ab471c74abf17c": "Recarregue ou reinicie o T3 Code neste dispositivo.",
    "9e2a4250338e7b0b": "Se ainda não carregar, entre no T3 Connect novamente em Configurações.",
    "69b9a667f6add019": ["Referência em ", ["source"]],
@@ -1114,10 +1114,10 @@ index 480ab9db..7cb77956 100644
    "455cb08bf8dff9c6": "Valor",
    "67c0540378a9f93a": "Referência",
 diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
-index f123a60a..7bca1e89 100644
+index 164b2609..b67a140c 100644
 --- a/apps/mobile/src/i18n/translations/ru.json
 +++ b/apps/mobile/src/i18n/translations/ru.json
-@@ -8208,6 +8208,13 @@
+@@ -8216,6 +8216,13 @@
    "c2ab471c74abf17c": "Перезагрузите или перезапустите T3 Code на этом устройстве.",
    "9e2a4250338e7b0b": "Если он всё ещё не загружается, снова войдите в T3 Connect в настройках.",
    "69b9a667f6add019": ["Ссылка в ", ["source"]],
@@ -1132,10 +1132,10 @@ index f123a60a..7bca1e89 100644
    "455cb08bf8dff9c6": "Значение",
    "67c0540378a9f93a": "Ссылка",
 diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
-index 9eefbab5..6b9d6b7a 100644
+index 41c7688a..d644e52b 100644
 --- a/apps/mobile/src/i18n/translations/sv.json
 +++ b/apps/mobile/src/i18n/translations/sv.json
-@@ -7544,6 +7544,13 @@
+@@ -7552,6 +7552,13 @@
    "c2ab471c74abf17c": "Läs in igen eller starta om T3 Code på den här enheten.",
    "9e2a4250338e7b0b": "Om den fortfarande inte läses in loggar du in på T3 Connect igen under Inställningar.",
    "69b9a667f6add019": ["Referens i ", ["source"]],
@@ -1150,10 +1150,10 @@ index 9eefbab5..6b9d6b7a 100644
    "455cb08bf8dff9c6": "Värde",
    "67c0540378a9f93a": "Referens",
 diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
-index d8368617..d7d4fedf 100644
+index 10c7c6e0..f502ed86 100644
 --- a/apps/mobile/src/i18n/translations/zh.json
 +++ b/apps/mobile/src/i18n/translations/zh.json
-@@ -6843,6 +6843,13 @@
+@@ -6851,6 +6851,13 @@
    "c2ab471c74abf17c": "请在此设备上重新加载或重启 T3 Code。",
    "9e2a4250338e7b0b": "如果仍未加载，请在设置中重新登录 T3 Connect。",
    "69b9a667f6add019": [["source"], "中的引用"],
@@ -1797,10 +1797,10 @@ index 80374194..e7091bf9 100644
      onAdvanceActivePendingUserInputStable,
      onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 4fca5578..765cdd80 100644
+index e81415b4..b52faf5f 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -13131,6 +13131,10 @@
+@@ -13135,6 +13135,10 @@
    "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
    "01a419e11bbdf6df": "Maschine hinzufügen",
    "db97f5806fa2df30": "Gemeldeter Name",
@@ -1812,10 +1812,10 @@ index 4fca5578..765cdd80 100644
    "39c008a0b477ef12": "Dieser Anbieter hat bereits eine Variable mit diesem Namen.",
    "9f9e7a9a88cb93e1": "Diese Variable hat unter Einrichtung ein eigenes Feld. Lege sie dort fest.",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 4218568c..080f5455 100644
+index c5e99ef1..bbd49d17 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -12343,6 +12343,10 @@
+@@ -12347,6 +12347,10 @@
    "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
    "01a419e11bbdf6df": "Add machine",
    "db97f5806fa2df30": "Reported name",
@@ -1827,10 +1827,10 @@ index 4218568c..080f5455 100644
    "39c008a0b477ef12": "This provider already has a variable with that name.",
    "9f9e7a9a88cb93e1": "This variable has its own field under Setup. Set it there.",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index ed27254a..4543a595 100644
+index 84a6f6e4..f336d19b 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -12877,6 +12877,10 @@
+@@ -12881,6 +12881,10 @@
    "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
    "01a419e11bbdf6df": "Añadir máquina",
    "db97f5806fa2df30": "Nombre declarado",
@@ -1842,10 +1842,10 @@ index ed27254a..4543a595 100644
    "39c008a0b477ef12": "Este proveedor ya tiene una variable con ese nombre.",
    "9f9e7a9a88cb93e1": "Esta variable tiene su propio campo en Configuración. Defínela ahí.",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index ead3569d..9ef12804 100644
+index dc5b54dc..f9cc69ec 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -12936,6 +12936,10 @@
+@@ -12940,6 +12940,10 @@
    "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
    "01a419e11bbdf6df": "Ajouter une machine",
    "db97f5806fa2df30": "Nom déclaré",
@@ -1857,10 +1857,10 @@ index ead3569d..9ef12804 100644
    "39c008a0b477ef12": "Ce fournisseur a déjà une variable portant ce nom.",
    "9f9e7a9a88cb93e1": "Cette variable a son propre champ dans Configuration. Définissez-la à cet endroit.",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index fc77ffb2..ee2d2b11 100644
+index 87b297ff..3666a6d1 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -12959,6 +12959,10 @@
+@@ -12963,6 +12963,10 @@
    "af82430ae1f4707a": "マシンから参加リクエストが届いたときに通知します。通知を閉じるかリクエストを拒否すると、24 時間は新しい通知が表示されません。",
    "01a419e11bbdf6df": "マシンを追加",
    "db97f5806fa2df30": "自己申告の名前",
@@ -1872,10 +1872,10 @@ index fc77ffb2..ee2d2b11 100644
    "39c008a0b477ef12": "このプロバイダーには同じ名前の変数がすでにあります。",
    "9f9e7a9a88cb93e1": "この変数にはセットアップに専用の欄があります。そちらで設定してください。",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 52af9b7b..15e6a94c 100644
+index 0f1bb049..83af7031 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -12117,6 +12117,10 @@
+@@ -12121,6 +12121,10 @@
    "af82430ae1f4707a": "기기가 참여를 요청하면 알림을 표시합니다. 알림을 닫거나 요청을 거부하면 24시간 동안 새 알림이 표시되지 않습니다.",
    "01a419e11bbdf6df": "기기 추가",
    "db97f5806fa2df30": "기기에서 알린 이름",
@@ -1887,10 +1887,10 @@ index 52af9b7b..15e6a94c 100644
    "39c008a0b477ef12": "이 제공자에 같은 이름의 변수가 이미 있습니다.",
    "9f9e7a9a88cb93e1": "이 변수는 설정 섹션에 전용 필드가 있습니다. 그곳에서 설정하세요.",
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 2df744e5..13117030 100644
+index 52dbb17a..f3ac7f35 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -13675,6 +13675,10 @@
+@@ -13679,6 +13679,10 @@
    "af82430ae1f4707a": "Wyświetl powiadomienie, gdy maszyna poprosi o dołączenie. Zamknięcie powiadomienia lub odrzucenie prośby wycisza nowe powiadomienia na 24 godziny.",
    "01a419e11bbdf6df": "Dodaj maszynę",
    "db97f5806fa2df30": "Zgłoszona nazwa",
@@ -1902,10 +1902,10 @@ index 2df744e5..13117030 100644
    "39c008a0b477ef12": "Ten dostawca ma już zmienną o tej nazwie.",
    "9f9e7a9a88cb93e1": "Ta zmienna ma własne pole w sekcji Konfiguracja. Ustaw ją tam.",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index a5fb5805..bea78cd8 100644
+index d58ba395..ee9f4f23 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -12837,6 +12837,10 @@
+@@ -12841,6 +12841,10 @@
    "af82430ae1f4707a": "Mostrar uma notificação quando uma máquina solicitar acesso. Dispensar a notificação ou rejeitar a solicitação silencia novas notificações por 24 horas.",
    "01a419e11bbdf6df": "Adicionar máquina",
    "db97f5806fa2df30": "Nome informado",
@@ -1917,10 +1917,10 @@ index a5fb5805..bea78cd8 100644
    "39c008a0b477ef12": "Este provedor já tem uma variável com esse nome.",
    "9f9e7a9a88cb93e1": "Esta variável tem um campo próprio em Configuração. Defina-a lá.",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 9260e46e..09172e97 100644
+index 20a13cb8..b670918a 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -13605,6 +13605,10 @@
+@@ -13609,6 +13609,10 @@
    "af82430ae1f4707a": "Показывать уведомление, когда машина запрашивает подключение. Если закрыть уведомление или отклонить запрос, новые уведомления не будут появляться в течение 24 часов.",
    "01a419e11bbdf6df": "Добавить машину",
    "db97f5806fa2df30": "Заявленное имя",
@@ -1932,10 +1932,10 @@ index 9260e46e..09172e97 100644
    "39c008a0b477ef12": "У этого провайдера уже есть переменная с таким именем.",
    "9f9e7a9a88cb93e1": "У этой переменной есть отдельное поле в разделе «Настройка». Задайте её там.",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 8d3b30d2..52fc0aa0 100644
+index 58e7b6a9..0a981973 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -12617,6 +12617,10 @@
+@@ -12621,6 +12621,10 @@
    "af82430ae1f4707a": "Visa en avisering när en maskin vill ansluta. Om du stänger aviseringen eller avslår förfrågan tystas nya aviseringar i 24 timmar.",
    "01a419e11bbdf6df": "Lägg till maskin",
    "db97f5806fa2df30": "Rapporterat namn",
@@ -1947,10 +1947,10 @@ index 8d3b30d2..52fc0aa0 100644
    "39c008a0b477ef12": "Den här leverantören har redan en variabel med det namnet.",
    "9f9e7a9a88cb93e1": "Den här variabeln har ett eget fält under Konfiguration. Ange den där.",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 4fb166de..4ba61aff 100644
+index 235d8d26..2139652b 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -11904,6 +11904,10 @@
+@@ -11908,6 +11908,10 @@
    "af82430ae1f4707a": "当计算机请求加入时显示通知。关闭通知或拒绝请求后，24 小时内不再显示新通知。",
    "01a419e11bbdf6df": "添加计算机",
    "db97f5806fa2df30": "设备自报名称",
