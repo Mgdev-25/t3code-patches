@@ -335,7 +335,7 @@ index 90842906..621e4340 100644
          if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
            yield* orchestrator.autoArmLimitRecovery({
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 9d436da9..cb62f79b 100644
+index 9d436da9..25c6ca0d 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -78,6 +78,8 @@ import { createAttachmentId } from "../attachmentStore.ts";
@@ -347,7 +347,7 @@ index 9d436da9..cb62f79b 100644
  import * as SqlitePersistence from "../persistence/Sqlite.ts";
  import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
  import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-@@ -4879,6 +4881,84 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
+@@ -4879,6 +4881,85 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
  );
  
  it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
@@ -404,6 +404,7 @@ index 9d436da9..cb62f79b 100644
 +        error.reason,
 +        `Thread ${held} is held by the boot fence (T3CODE_BOOT_FENCE_FILE), so the step was not sent.`,
 +      );
++      assert.isTrue(error.manualResume);
 +      const projection = yield* orchestrator.getThreadProjection(held);
 +      assert.isEmpty(projection.runs);
 +      assert.isEmpty(projection.messages);
@@ -432,7 +433,7 @@ index 9d436da9..cb62f79b 100644
    it.effect.each([
      { name: "new", outcome: "starting", cancelled: false, recorded: true },
      { name: "continued", outcome: "starting", cancelled: false, recorded: true },
-@@ -7355,6 +7435,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
+@@ -7355,6 +7436,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
      return { orchestrator, sink, now, threadId, runId, children, offer, complete, deliver };
    });
  
