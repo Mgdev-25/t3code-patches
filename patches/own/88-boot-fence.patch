@@ -335,7 +335,7 @@ index 90842906..621e4340 100644
          if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
            yield* orchestrator.autoArmLimitRecovery({
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 9d436da9..2a2ba31d 100644
+index 9d436da9..d36f2ab0 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -78,6 +78,8 @@ import { createAttachmentId } from "../attachmentStore.ts";
@@ -347,7 +347,82 @@ index 9d436da9..2a2ba31d 100644
  import * as SqlitePersistence from "../persistence/Sqlite.ts";
  import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
  import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-@@ -7355,6 +7357,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
+@@ -4879,6 +4881,74 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
+ );
+ 
+ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
++  it.effect("the boot fence blocks only workflow steps continuing fenced threads", () =>
++    Effect.gen(function* () {
++      const file = yield* makeTestBootFence;
++      const projects = yield* ProjectService.ProjectService;
++      const orchestrator = yield* Orchestrator.OrchestratorV2;
++      const agents = yield* WorkflowAgents;
++      const projectId = ProjectId.make("workflow-fence");
++      const held = ThreadId.make("workflow-fence-held");
++      const open = ThreadId.make("workflow-fence-open");
++      yield* projects.create({
++        commandId: CommandId.make(`${projectId}:project`),
++        projectId,
++        title: "Workflow fence",
++        workspaceRoot: `/tmp/${projectId}`,
++      });
++      for (const threadId of [held, open]) {
++        yield* orchestrator.dispatch({
++          type: "thread.create",
++          createdBy: "user",
++          creationSource: "web",
++          commandId: CommandId.make(`${threadId}:thread`),
++          threadId,
++          projectId,
++          title: "Workflow fence",
++          modelSelection,
++          runtimeMode: "full-access",
++          interactionMode: "default",
++          branch: null,
++          worktreePath: null,
++        });
++      }
++      const start = (step: string, thread?: ThreadId) =>
++        agents
++          .start({
++            key: `workflow-fence/${step}/0`,
++            origin: { runId: "workflow-fence", workflow: "fence", step },
++            title: "Step",
++            prompt: "Do the step.",
++            outputSchema: undefined,
++            model: modelSelection,
++            project: thread === undefined ? projectId : undefined,
++            environment: undefined,
++            thread,
++          })
++          .pipe(file.provide);
++
++      yield* file.write(JSON.stringify([held]));
++      const error = yield* start("held", held).pipe(Effect.flip);
++      assert.equal(error._tag, "WorkflowAgentError");
++      assert.equal(
++        error.reason,
++        `Thread ${held} is held by the boot fence (T3CODE_BOOT_FENCE_FILE), so the step was not sent.`,
++      );
++      const projection = yield* orchestrator.getThreadProjection(held);
++      assert.isEmpty(projection.runs);
++      assert.isEmpty(projection.messages);
++
++      const continued = yield* start("open", open);
++      assert.equal(continued.threadId, open);
++      assert.equal((yield* orchestrator.getThreadProjection(open)).runs[0]?.id, continued.turnId);
++
++      yield* file.write('["*"]');
++      const created = yield* start("new");
++      const fresh = yield* orchestrator.getThreadProjection(ThreadId.make(created.threadId));
++      assert.equal(fresh.runs[0]?.id, created.turnId);
++    }).pipe(Effect.provide(layerWorkflowAgentThreads)),
++  );
++
+   it.effect.each([
+     { name: "new", outcome: "starting", cancelled: false, recorded: true },
+     { name: "continued", outcome: "starting", cancelled: false, recorded: true },
+@@ -7355,6 +7425,71 @@ const seedNoticeHold = (key: string, childCount: number) =>
      return { orchestrator, sink, now, threadId, runId, children, offer, complete, deliver };
    });
  
@@ -606,6 +681,30 @@ index 312469ef..8bf175ae 100644
            { sql, workers: restartedWorkers },
          );
        }),
+diff --git a/apps/server/src/workflows/WorkflowAgentThreads.ts b/apps/server/src/workflows/WorkflowAgentThreads.ts
+index 6d79e3b1..4f2ddcfd 100644
+--- a/apps/server/src/workflows/WorkflowAgentThreads.ts
++++ b/apps/server/src/workflows/WorkflowAgentThreads.ts
+@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
+ import * as Result from "effect/Result";
+ import * as Schema from "effect/Schema";
+ 
++import { isBootFenced } from "../orchestration-v2/BootFence.ts";
+ import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
+ import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
+ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+@@ -180,6 +181,11 @@ const make = Effect.gen(function* () {
+             reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
+           });
+         }
++        if (yield* isBootFenced(threadId)) {
++          return yield* new WorkflowAgentError({
++            reason: `Thread ${threadId} is held by the boot fence (T3CODE_BOOT_FENCE_FILE), so the step was not sent.`,
++          });
++        }
+         const sent = yield* threads
+           .sendToThread({
+             projectId: shell.projectId,
 diff --git a/apps/server/testkit/BootFence.ts b/apps/server/testkit/BootFence.ts
 new file mode 100644
 index 00000000..074908ea
