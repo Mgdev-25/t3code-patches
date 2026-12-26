@@ -771,7 +771,8 @@ index 9c958d4a..bd8e404e 100644
      async pressLink(label: string) {
        const link = [...container.querySelectorAll("button")].find(
          (button) => button.textContent === label,
-@@ -216,3 +270,64 @@ it("disables scroll-to-focus on multi-question forms while a question answer is
+@@ -215,4 +269,65 @@ it("disables scroll-to-focus on multi-question forms while a question answer is
+     expect(harness.scrollsChildToFocus).toEqual([true]);
    }
    harness.voice = { isBusy: false, ownerKey: null };
  });
@@ -913,7 +914,10 @@ index 15e24007..f34c31cb 100644
            onChangeText={(text) => changes.push(text)}
            onInputFocusChange={(focused) => focus.push(focused)}
          />,
-@@ -754,3 +755,22 @@ it("syncs a recovered voice retry transcript into a remounted input even after t
+@@ -751,6 +752,25 @@ it("syncs a recovered voice retry transcript into a remounted input even after t
+     expect(document.querySelector("input")?.value).toBe("typed recovered");
+   } finally {
+     harness.phase = "idle";
      screen.unmount();
    }
  });

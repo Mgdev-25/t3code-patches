@@ -29,7 +29,8 @@ index a0a4bd24..33fd7e24 100644
        }),
    };
  
-@@ -4142,3 +4153,654 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
+@@ -4141,4 +4152,655 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
+         assert.deepEqual(rootReadStatuses, ["running", "completed"]);
        }).pipe(Effect.provide(layerSession)),
    );
  });

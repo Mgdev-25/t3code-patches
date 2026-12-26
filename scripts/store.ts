@@ -16,7 +16,7 @@
 //
 // Each command prints one JSON line. The pure functions below have tests in store.test.ts.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -176,6 +176,101 @@ export function patchPaths(patch: string): ReadonlyArray<string> {
     paths.add(match[2]!);
   }
   return [...paths];
+}
+
+interface MovedHunk {
+  file: string;
+  from: number;
+  at: number;
+  before: string;
+}
+
+/** Pair Git's diagnostics by section order (printed paths may be quoted). */
+export function movedHunks(patch: string, verbose: string): MovedHunk[] {
+  type Hunk = { from: number; at: number; delta: number; before: string };
+  const sections: { file: string; hunks: Hunk[] }[] = [];
+  const seen = new Set<string>();
+  const lines = patch.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.startsWith("diff --git ")) {
+      const paths = /^diff --git a\/(.+) b\/(.+)$/.exec(Buffer.from(line, "latin1").toString("utf8"));
+      if (!paths) throw new Error("cannot identify patch paths: " + line);
+      const file = paths[1]!;
+      for (const path of new Set([file, paths[2]!])) {
+        if (seen.has(path)) throw new Error(`multiple patch sections for ${path}`);
+        seen.add(path);
+      }
+      sections.push({ file, hunks: [] });
+    }
+    if (!line.startsWith("@@")) continue;
+    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    const section = sections.at(-1);
+    if (!header || !section) throw new Error("cannot parse patch hunk: " + line);
+    let old = Number(header[2] ?? 1);
+    let remaining = Number(header[4] ?? 1);
+    const hunk = { from: Number(header[1]), at: Number(header[3]), delta: remaining - old, before: "" };
+    while (old > 0 || remaining > 0) {
+      const body = lines[++i];
+      if (body === undefined || !/^(?:[ +-]|$)/.test(body)) throw new Error("invalid hunk in " + section.file);
+      const noNewline = lines[i + 1] === "\\ No newline at end of file";
+      if (!body.startsWith("+")) {
+        hunk.before += body.slice(1) + (noNewline ? "" : "\n");
+        old--;
+      }
+      if (!body.startsWith("-")) remaining--;
+      if (noNewline) i++;
+    }
+    section.hunks.push(hunk);
+  }
+
+  const moves: MovedHunk[] = [];
+  let index = -1;
+  let lastHunk = 0;
+  const mismatch = new Error("cannot match git apply diagnostics to patch hunks");
+  for (const line of verbose.trimEnd().split("\n")) {
+    // For example a changed file mode. Git applies the patch all the same.
+    if (line.startsWith("warning: ")) continue;
+    if (line.startsWith("Checking patch ")) {
+      index++;
+      lastHunk = 0;
+      continue;
+    }
+    const move = /^Hunk #(\d+) succeeded at (\d+) \(offset -?\d+ lines?\)\.$/.exec(line);
+    const section = sections[index];
+    if (!move || !section || Number(move[1]) <= lastHunk) throw mismatch;
+    lastHunk = Number(move[1]);
+    const hunk = section.hunks[lastHunk - 1];
+    if (!hunk) throw mismatch;
+    hunk.at = Number(move[2]);
+    // Git reports the line after it applied the earlier hunks, and it can put a hunk above one of
+    // them. Take these hunks back, the last one first, to get the line before the patch.
+    let at = hunk.at;
+    for (const earlier of section.hunks.slice(0, lastHunk - 1).reverse()) {
+      if (at > earlier.at) at -= earlier.delta;
+    }
+    moves.push({ file: section.file, from: hunk.from, before: hunk.before, at });
+  }
+  if (index + 1 !== sections.length) throw mismatch;
+  return moves;
+}
+
+/** The reason to refuse a moved hunk whose old text is at more than one line of `original`, or undefined. */
+export function ambiguousHunk({ file, from, at, before }: MovedHunk, original: string): string | undefined {
+  const matches: number[] = [];
+  let line = 1;
+  for (let start = 0; start < original.length; line++) {
+    if (original.startsWith(before, start) && (before.endsWith("\n") || start + before.length === original.length)) {
+      matches.push(line);
+    }
+    const end = original.indexOf("\n", start);
+    if (end < 0) break;
+    start = end + 1;
+  }
+  if (!matches.includes(at)) throw new Error(`cannot match moved hunk in ${file} at line ${at}`);
+  if (matches.length < 2) return undefined;
+  const other = matches.filter((n) => n !== at).join(", ");
+  return `ambiguous hunk in ${file}: patch line ${from} moved to ${at}, also matches ${other}`;
 }
 
 /** Which build a patch needs. Docs change no build; `apps/mobile` is the phone; the rest is the server. */
@@ -819,14 +914,38 @@ export function releaseNotes(
 const run = (command: string, args: ReadonlyArray<string>, cwd?: string): string =>
   execFileSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-const tryRun = (command: string, args: ReadonlyArray<string>, cwd?: string) => {
+function applyPatch(src: string, patchFile: string, patch: string): string | undefined {
+  const git = (...flags: string[]) => spawnSync("git", ["apply", ...flags, "--whitespace=nowarn", patchFile], {
+    cwd: src,
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C" },
+  });
+  const failure = (result: ReturnType<typeof git>) => {
+    const lines = (result.stderr || String(result.error)).trim().split("\n");
+    const errors = lines.filter((line) => !/^(Checking patch |Hunk #\d+ succeeded )/.test(line));
+    return `does not apply: ${errors.slice(-3).join(" ")}`;
+  };
+  const check = git("--check", "--verbose");
+  if (check.status !== 0) return failure(check);
   try {
-    return { ok: true as const, out: run(command, args, cwd) };
+    const reasons: string[] = [];
+    let file: string | undefined;
+    let original = "";
+    for (const hunk of movedHunks(patch, check.stderr)) {
+      if (file !== hunk.file) {
+        file = hunk.file;
+        original = readFileSync(join(src, file), "latin1");
+      }
+      const reason = ambiguousHunk(hunk, original);
+      if (reason) reasons.push(reason);
+    }
+    if (reasons.length) return reasons.join("; ");
   } catch (error) {
-    const stderr = (error as { stderr?: string }).stderr ?? String(error);
-    return { ok: false as const, out: stderr.trim().split("\n").slice(-3).join(" ") };
+    return error instanceof Error ? error.message : String(error);
   }
-};
+  const result = git();
+  return result.status === 0 ? undefined : failure(result);
+}
 
 const readJson = <T>(file: string): T => JSON.parse(readFileSync(file, "utf8")) as T;
 const writeJson = (file: string, value: unknown) =>
@@ -944,20 +1063,21 @@ function applyList(src: string, skip: ReadonlySet<string>): ApplyResult {
       failed.push({ id, reason: `patch file is missing: ${entry.file}`, ...meta });
       continue;
     }
-    const content = readFileSync(patchFile, "utf8");
-    const paths = patchPaths(content);
+    const content = readFileSync(patchFile);
+    const paths = patchPaths(content.toString("utf8"));
     const parts = partsOf(paths);
     const refusal = refusalOf(paths);
     if (refusal !== undefined) {
       failed.push({ id, reason: refusal, parts, ...meta });
       continue;
     }
-    const result = tryRun("git", ["apply", "--whitespace=nowarn", patchFile], src);
-    if (result.ok) {
+    // Latin-1 maps each byte to one character, preserving exact hunk text.
+    const reason = applyPatch(src, patchFile, content.toString("latin1"));
+    if (!reason) {
       const sha256 = createHash("sha256").update(content).digest("hex").slice(0, 12);
       applied.push({ id, parts, sha256, ...meta });
     } else {
-      failed.push({ id, reason: `does not apply: ${result.out}`, parts, ...meta });
+      failed.push({ id, reason, parts, ...meta });
     }
   }
   return {
