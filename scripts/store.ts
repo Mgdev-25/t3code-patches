@@ -185,7 +185,7 @@ interface MovedHunk {
   before: string;
 }
 
-/** Pair Git's diagnostics by section order (printed paths may be quoted). */
+/** The hunks that Git moved. Pairs its diagnostics by section order (printed paths may be quoted). */
 export function movedHunks(patch: string, verbose: string): MovedHunk[] {
   type Hunk = { from: number; at: number; delta: number; before: string };
   const sections: { file: string; hunks: Hunk[] }[] = [];
@@ -209,7 +209,7 @@ export function movedHunks(patch: string, verbose: string): MovedHunk[] {
     if (!header || !section) throw new Error("cannot parse patch hunk: " + line);
     let old = Number(header[2] ?? 1);
     let remaining = Number(header[4] ?? 1);
-    const hunk = { from: Number(header[1]), at: Number(header[3]), delta: remaining - old, before: "" };
+    const hunk = { from: Number(header[1]), at: Number(header[3]) || 1, delta: remaining - old, before: "" };
     while (old > 0 || remaining > 0) {
       const body = lines[++i];
       if (body === undefined || !/^(?:[ +-]|$)/.test(body)) throw new Error("invalid hunk in " + section.file);
@@ -224,35 +224,33 @@ export function movedHunks(patch: string, verbose: string): MovedHunk[] {
     section.hunks.push(hunk);
   }
 
-  const moves: MovedHunk[] = [];
   let index = -1;
-  let lastHunk = 0;
   const mismatch = new Error("cannot match git apply diagnostics to patch hunks");
   for (const line of verbose.trimEnd().split("\n")) {
     // For example a changed file mode. Git applies the patch all the same.
     if (line.startsWith("warning: ")) continue;
     if (line.startsWith("Checking patch ")) {
       index++;
-      lastHunk = 0;
       continue;
     }
     const move = /^Hunk #(\d+) succeeded at (\d+) \(offset -?\d+ lines?\)\.$/.exec(line);
-    const section = sections[index];
-    if (!move || !section || Number(move[1]) <= lastHunk) throw mismatch;
-    lastHunk = Number(move[1]);
-    const hunk = section.hunks[lastHunk - 1];
+    const hunk = move && sections[index]?.hunks[Number(move[1]) - 1];
     if (!hunk) throw mismatch;
     hunk.at = Number(move[2]);
-    // Git reports the line after it applied the earlier hunks, and it can put a hunk above one of
-    // them. Take these hunks back, the last one first, to get the line before the patch.
-    let at = hunk.at;
-    for (const earlier of section.hunks.slice(0, lastHunk - 1).reverse()) {
-      if (at > earlier.at) at -= earlier.delta;
-    }
-    moves.push({ file: section.file, from: hunk.from, before: hunk.before, at });
   }
   if (index + 1 !== sections.length) throw mismatch;
-  return moves;
+
+  // Git reports the line after it applied the earlier hunks, and it can put a hunk above one of
+  // them. Take these hunks back, the last one first, to get the line before the patch. Only that
+  // line tells if a hunk moved: Git's own offset is wrong after an earlier hunk lands below.
+  return sections.flatMap(({ file, hunks }) =>
+    hunks.flatMap(({ from, at, before }, number) => {
+      for (const earlier of hunks.slice(0, number).reverse()) {
+        if (at > earlier.at) at -= earlier.delta;
+      }
+      return from === 0 || at === from ? [] : [{ file, from, at, before }];
+    }),
+  );
 }
 
 /** The reason to refuse a moved hunk whose old text is at more than one line of `original`, or undefined. */

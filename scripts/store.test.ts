@@ -828,7 +828,7 @@ test("moved hunks follow Git section order and preserve exact old lines", () => 
 const block = "left\nold\nright\n";
 const replaceBlock = " left\n-old\n+new\n right\n";
 const repeated = `first\n${block}gap\n${block}end\n`;
-for (const { name, original, hunks, reason } of [
+for (const { name, original, hunks, reason, expected } of [
   {
     name: "refuses a moved hunk with two matches",
     original: repeated,
@@ -858,6 +858,18 @@ for (const { name, original, hunks, reason } of [
     reason: "patch line 12 moved to 6, also matches 2",
   },
   {
+    name: "refuses a moved hunk with no Git offset after an earlier hunk landed below it",
+    original: `first\nx\n${block}gap\n${block}own\nlast\n`,
+    hunks: "@@ -2,2 +2,3 @@\n own\n+extra\n last\n@@ -6,3 +7,3 @@\n" + replaceBlock,
+    reason: "patch line 6 moved to 7, also matches 3",
+  },
+  {
+    name: "accepts an exact hunk with a Git offset after an earlier hunk landed below it",
+    original: `first\nx\n${block}gap\n${block}own\nlast\n`,
+    hunks: "@@ -2,2 +2,3 @@\n own\n+extra\n last\n@@ -7,3 +8,3 @@\n" + replaceBlock,
+    expected: `first\nx\n${block}gap\n${block.replace("old", "new")}own\nextra\nlast\n`,
+  },
+  {
     name: "refuses a moved EOF insertion with an earlier identical tail",
     original: repeated.slice(0, -4),
     hunks: "@@ -4,3 +4,4 @@\n left\n old\n right\n+extra\n",
@@ -884,7 +896,7 @@ for (const { name, original, hunks, reason } of [
       } else {
         assert.deepEqual(result.failed, []);
       }
-      assert.equal(readFileSync(file, "utf8"), reason ? original : original.replace("old", "new"));
+      assert.equal(readFileSync(file, "utf8"), reason ? original : (expected ?? original.replace("old", "new")));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
