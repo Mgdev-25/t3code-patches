@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import {
+  ambiguousHunk,
   buildReport,
   checkAppUpdateYml,
   checkDesktopManifest,
@@ -15,6 +16,7 @@ import {
   formatApplyFailureSummary,
   isPublishedServerBaseline,
   lastDesktopRelease,
+  movedHunks,
   parseSkipInput,
   parseUpdateManifest,
   patchChangeLines,
@@ -799,6 +801,119 @@ test("apply exits 0 when every active patch applies cleanly", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("moved hunks follow Git section order and preserve exact old lines", () => {
+  const patch = [
+    MIGRATION_DIFF,
+    "diff --git a/old name b/new name",
+    "rename from old name",
+    "rename to new name",
+    "--- a/old name",
+    "+++ b/new name",
+    "@@ -5,2 +5 @@",
+    "--- old",
+    "-@@ tail",
+    "\\ No newline at end of file",
+    "+replacement",
+    "",
+  ].join("\n");
+  const log = 'Checking patch new...\nwarning: old name has type 100755, expected 100644\nChecking patch "old name" => "new name"...\nHunk #1 succeeded at 4 (offset -1 line).\n';
+  const [move] = movedHunks(patch, log);
+  assert.deepEqual(move, { file: "old name", from: 5, at: 4, before: "-- old\n@@ tail" });
+  assert.equal(ambiguousHunk(move, "-- old\n@@ tail\nother\n-- old\n@@ tail"), undefined);
+  assert.throws(() => movedHunks(patch + patch, log), /multiple patch sections/);
+  assert.throws(() => movedHunks(patch, log.replace("#1", "#2")), /cannot match/);
+});
+
+const block = "left\nold\nright\n";
+const replaceBlock = " left\n-old\n+new\n right\n";
+const repeated = `first\n${block}gap\n${block}end\n`;
+for (const { name, original, hunks, reason, expected } of [
+  {
+    name: "refuses a moved hunk with two matches",
+    original: repeated,
+    hunks: "@@ -3,3 +3,3 @@\n" + replaceBlock,
+    reason: "patch line 3 moved to 2, also matches 6",
+  },
+  {
+    name: "accepts a moved hunk with one match",
+    original: `first\n${block}end\n`,
+    hunks: "@@ -3,3 +3,3 @@\n" + replaceBlock,
+  },
+  {
+    name: "accepts an exact hunk with two matches",
+    original: repeated,
+    hunks: "@@ -2,3 +2,3 @@\n" + replaceBlock,
+  },
+  {
+    name: "reports pre-patch lines including a match used by an earlier growing hunk",
+    original: repeated,
+    hunks: "@@ -2,3 +2,4 @@\n left\n-old\n+new\n+extra\n right\n@@ -7,3 +8,3 @@\n" + replaceBlock,
+    reason: "patch line 7 moved to 6, also matches 2",
+  },
+  {
+    name: "reports pre-patch lines when Git puts a hunk above an earlier one",
+    original: `first\n${block}gap\n${block}own\nlast\n`,
+    hunks: "@@ -9,2 +9,3 @@\n own\n+extra\n last\n@@ -12,3 +13,3 @@\n" + replaceBlock,
+    reason: "patch line 12 moved to 6, also matches 2",
+  },
+  {
+    name: "refuses a moved hunk with no Git offset after an earlier hunk landed below it",
+    original: `first\nx\n${block}gap\n${block}own\nlast\n`,
+    hunks: "@@ -2,2 +2,3 @@\n own\n+extra\n last\n@@ -6,3 +7,3 @@\n" + replaceBlock,
+    reason: "patch line 6 moved to 7, also matches 3",
+  },
+  {
+    name: "accepts an exact hunk with a Git offset after an earlier hunk landed below it",
+    original: `first\nx\n${block}gap\n${block}own\nlast\n`,
+    hunks: "@@ -2,2 +2,3 @@\n own\n+extra\n last\n@@ -7,3 +8,3 @@\n" + replaceBlock,
+    expected: `first\nx\n${block}gap\n${block.replace("old", "new")}own\nextra\nlast\n`,
+  },
+  {
+    name: "accepts an exact EOF insertion with no context",
+    original: block,
+    hunks: "@@ -3,0 +4 @@\n+extra\n",
+    expected: `${block}extra\n`,
+  },
+  {
+    name: "refuses a deletion with no context that moved up one line",
+    original: "old\nmiddle\nold\n",
+    hunks: "@@ -4 +3,0 @@\n-old\n",
+    reason: "patch line 4 moved to 3, also matches 1",
+  },
+  {
+    name: "refuses a moved EOF insertion with an earlier identical tail",
+    original: repeated.slice(0, -4),
+    hunks: "@@ -4,3 +4,4 @@\n left\n old\n right\n+extra\n",
+    reason: "patch line 4 moved to 6, also matches 2",
+  },
+]) {
+  test("apply " + name, () => {
+    const diff = CLEAN_SERVER_DIFF.split("@@")[0] + hunks;
+    const { root, src, store } = createApplyFixture([{ id: "1-offset", file: "patches/own/1-offset.patch", diff }]);
+    try {
+      const file = join(src, "apps/server/src/app.ts");
+      writeFileSync(file, original);
+      const out = join(root, "apply.json");
+      const run = spawnSync(process.execPath, [STORE_SCRIPT, "apply", "--src", src, "--out", out], {
+        cwd: store,
+        encoding: "utf8",
+        env: cleanEnv(),
+      });
+      assert.equal(run.status, reason ? 1 : 0, run.stderr);
+      const result = JSON.parse(readFileSync(out, "utf8")) as ApplyResult;
+      if (reason) {
+        assert.equal(result.failed?.[0]?.reason, "ambiguous hunk in apps/server/src/app.ts: " + reason);
+        assert.match(run.stderr, /Patch 1-offset failed to apply/);
+      } else {
+        assert.deepEqual(result.failed, []);
+      }
+      assert.equal(readFileSync(file, "utf8"), reason ? original : (expected ?? original.replace("old", "new")));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test("apply fails closed on any unrequested patch apply failure, refusal, or missing file and blocks report/publish", () => {
   const { root, src, store } = createApplyFixture([

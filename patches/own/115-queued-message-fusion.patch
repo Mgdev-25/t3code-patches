@@ -38,7 +38,7 @@ index 35129d0d..efcddbb4 100644
            const storedEvents = yield* eventStore.append({
              commandId: input.commandId,
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 314059d7..4e8519fd 100644
+index abf85486..400fb958 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
 @@ -285,6 +285,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
@@ -49,7 +49,7 @@ index 314059d7..4e8519fd 100644
  import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
  import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
  import {
-@@ -3348,6 +3349,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3376,6 +3377,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        : { ...thread, lastResultAt: previous.completedAt };
    });
  
@@ -71,7 +71,7 @@ index 314059d7..4e8519fd 100644
    const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
      function* (
        threadId: ThreadId,
-@@ -3431,6 +3447,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3459,6 +3475,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          projection = yield* readCommandProjection(threadId, recentRuns);
          storedQueuedRun = projection.runs.find((run) => run.id === runId);
        }
@@ -85,7 +85,7 @@ index 314059d7..4e8519fd 100644
        if (storedQueuedRun === undefined) {
          return;
        }
-@@ -3965,6 +3988,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3993,6 +4016,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                )
            : null;
        const activeHandoff = handoff ?? legacyImportRecoveryHandoff;
@@ -114,7 +114,7 @@ index 314059d7..4e8519fd 100644
        const mapQueuedStartError = Effect.mapError(
          (cause: unknown) =>
            new OrchestratorDispatchError({
-@@ -4068,48 +4113,88 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4096,48 +4141,88 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            queueDelivery,
          ),
        };
@@ -236,7 +236,7 @@ index 314059d7..4e8519fd 100644
        const handoffTurnItem: OrchestrationV2TurnItem | null =
          activeHandoff === null
            ? null
-@@ -4344,6 +4429,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4372,6 +4457,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                yield* notificationTasks(threadId, queuedMessage, projection.subagents),
              ),
            },
@@ -244,7 +244,7 @@ index 314059d7..4e8519fd 100644
            {
              type: "run.updated",
              threadId,
-@@ -20467,6 +20553,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -20575,6 +20661,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        ),
      );
      if (command.type === "queue.resume" || command.type === "queued-run.start") {
@@ -252,7 +252,7 @@ index 314059d7..4e8519fd 100644
        yield* mapDispatchError(command)(
          startNextQueuedRun(command.threadId, {
            userStarted: true,
-@@ -20834,6 +20921,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -20942,6 +21029,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          );
        }
      }
@@ -261,7 +261,7 @@ index 314059d7..4e8519fd 100644
        (command.type === "thread.user-input.dismiss" ||
          (command.type === "runtime-request.respond" &&
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index 92758569..f426a146 100644
+index 6bee6bac..6f805a87 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
 @@ -187,6 +187,7 @@ import {
@@ -272,7 +272,7 @@ index 92758569..f426a146 100644
  import { routineSpan } from "@t3tools/shared/observability";
  
  export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
-@@ -8570,18 +8571,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -8571,18 +8572,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
              const { runs, attempts, providerTurns, omittedCompletedRuns } = needsHistory
                ? yield* turnStartRecords(threadId, runId, undefined, contextHandoffs)
                : recent;
@@ -328,7 +328,7 @@ index 92758569..f426a146 100644
                      (left, right) =>
                        left.ordinal - right.ordinal ||
                        (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
-@@ -8593,15 +8628,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -8594,15 +8629,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                WHERE bindings.thread_id = ${threadId}
                ORDER BY sessions.updated_at ASC, sessions.provider_session_id ASC
              `.pipe(Effect.flatMap(decodeRows(decodeProviderSessionPayload, threadId)));
@@ -520,7 +520,7 @@ index c65f47a4..e674c26f 100644
            .pipe(
              Effect.mapError(
 diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
-index 28a4be97..080ff83e 100644
+index 85cec2fa..c6c17f62 100644
 --- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 @@ -130,6 +130,11 @@ import {
@@ -749,7 +749,7 @@ index 28a4be97..080ff83e 100644
            const missedItems = missedHistory.filter(
              (item) => !isCovered(item) && ("unread" in item || historicalMessage(item) !== null),
            );
-@@ -3866,6 +3909,7 @@ export const layer: Layer.Layer<
+@@ -3868,6 +3911,7 @@ export const layer: Layer.Layer<
                providerMessage,
                promptText: userText,
                attachments: promptAttachments,
@@ -1990,10 +1990,10 @@ index 923a1d22..1c4477d1 100644
        promptText,
        promptAttachments,
 diff --git a/apps/server/stories/ProviderSwitch.story.ts b/apps/server/stories/ProviderSwitch.story.ts
-index b88abdfc..230c3f6d 100644
+index 9b3a4821..c9d5963d 100644
 --- a/apps/server/stories/ProviderSwitch.story.ts
 +++ b/apps/server/stories/ProviderSwitch.story.ts
-@@ -652,7 +652,14 @@ describe("Spec: Provider Switch & Context Handoff", () => {
+@@ -679,7 +679,14 @@ describe("Spec: Provider Switch & Context Handoff", () => {
            }),
          ),
          Story.when(Thread.queue(t, "queued reply", { modelSelection: claudeModel })),
@@ -2009,7 +2009,7 @@ index b88abdfc..230c3f6d 100644
          Story.emit(Provider.assistantMessage(t, "CODEX_PLAN")),
          Story.emit(Provider.turnCompleted(t)),
          Story.call(codex.unloadThread, { threadId: t }),
-@@ -661,7 +668,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
+@@ -688,7 +695,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
          Story.emit(Provider.turnCompleted(t)),
          Story.turnStarts(t, /CODEX_PLAN[\s\S]*queued reply/, { provider: claude }),
          Story.emit(Provider.turnCompleted(t)),
@@ -2018,7 +2018,7 @@ index b88abdfc..230c3f6d 100644
          Story.projection(t, (p) => {
            const runs = p.runs.toSorted((a, b) => a.ordinal - b.ordinal);
            assert.notEqual(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
-@@ -902,7 +909,14 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
+@@ -929,7 +936,14 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
              status: "completed",
            }),
          ),
@@ -2034,7 +2034,7 @@ index b88abdfc..230c3f6d 100644
          Story.emit(Provider.assistantMessage(t1, "CLAUDE_AFTER_COMPACTION")),
          Story.emit(Provider.turnCompleted(t1)),
  
-@@ -916,7 +930,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
+@@ -943,7 +957,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
            },
          ),
          Story.emit(Provider.turnCompleted(t1)),
@@ -2085,7 +2085,7 @@ index 6b5791a5..00e5a5c0 100644
      );
    });
 diff --git a/apps/server/stories/SteeringAndStop.story.ts b/apps/server/stories/SteeringAndStop.story.ts
-index f4a19936..447c5e22 100644
+index 6d5b0c47..5113da33 100644
 --- a/apps/server/stories/SteeringAndStop.story.ts
 +++ b/apps/server/stories/SteeringAndStop.story.ts
 @@ -269,30 +269,40 @@ describe("Spec: Steering & Completion Races", () => {
@@ -2163,7 +2163,9 @@ index f4a19936..447c5e22 100644
      );
    });
  
-@@ -953,7 +963,8 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -964,9 +974,10 @@ describe("Regressions: Steering & Stop Safety", () => {
+       const t1 = Thread.ref("unread-steer-order");
+       const codex = ProviderInstanceId.make("codex");
        const altModel = { instanceId: codex, model: "alt-model" };
        return story(
          Story.runningTurn(t1, "first"),
@@ -2173,7 +2175,7 @@ index f4a19936..447c5e22 100644
          Story.when(Thread.steer(t1, "steer")),
          Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
          Story.succeed(Provider.steerTurn),
-@@ -962,7 +973,7 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -975,7 +986,7 @@ describe("Regressions: Steering & Stop Safety", () => {
  
          // Turn 1 ends without consuming the steer: "before" runs first, "steer" waits behind it on its own model.
          Story.emit(Provider.turnCompleted(t1)),
