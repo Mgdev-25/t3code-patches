@@ -1210,10 +1210,10 @@ index 00000000..a707269e
 +});
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
 new file mode 100644
-index 00000000..a0693546
+index 00000000..0adb20c8
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
-@@ -0,0 +1,529 @@
+@@ -0,0 +1,535 @@
 +import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 +import { assert, it } from "@effect/vitest";
 +import { ChatAttachmentId, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
@@ -1553,7 +1553,10 @@ index 00000000..a0693546
 +  );
 +});
 +
-+it.effect("keeps a steer queued when missed images leave a fused turn no room for it", () => {
++it.effect.each([
++  { steer: "a new image", image: 8, joins: false },
++  { steer: "the missed image again", image: 0, joins: true },
++])("counts missed images once when $steer is steered into a fused turn", ({ image: id, joins }) => {
 +  const modelSelection = {
 +    instanceId: ProviderInstanceId.make("claude"),
 +    model: "claude-sonnet-4-6",
@@ -1565,7 +1568,7 @@ index 00000000..a0693546
 +    providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
 +  })(
 +    Story.when(Thread.create(t)),
-+    Story.when(Thread.send(t, "missed", { attachments: [image(0)] })),
++    Story.when(Thread.send(t, "missed", { attachments: images(0, 1) })),
 +    Story.call(Provider.startTurn, { text: "missed" }),
 +    Story.when(
 +      Thread.queue(t, "first", { modelSelection, attachments: images(1, 4) }),
@@ -1573,15 +1576,18 @@ index 00000000..a0693546
 +    ),
 +    Story.fail(Provider.startTurn, Provider.startError("refused", { refusedBeforePrompt: true })),
 +    Story.call(Provider.unloadThread),
-+    Story.when(Thread.steer(t, "late", { attachments: images(8, 1) })),
++    Story.when(Thread.steer(t, "late", { attachments: images(id, 1) })),
 +    Story.succeed(Provider.unloadThread),
 +    Story.call(Provider.startTurn, {
-+      text: /first[\s\S]*second$/,
-+      attachments: Array.from({ length: 8 }, (_, i) => `${i}.png`),
++      text: joins ? /first[\s\S]*second\n\nlate$/ : /first[\s\S]*second$/,
++      attachments: joins
++        ? [1, 2, 3, 4, 5, 6, 7, 0].map((n) => `${n}.png`)
++        : [0, 1, 2, 3, 4, 5, 6, 7].map((n) => `${n}.png`),
 +    }),
 +    accept,
-+    Story.call(Provider.steerTurn, { text: "late" }),
-+    Story.succeed(Provider.steerTurn),
++    ...(joins
++      ? []
++      : [Story.call(Provider.steerTurn, { text: "late" }), Story.succeed(Provider.steerTurn)]),
 +    Story.emit(Provider.turnCompleted(t)),
 +  );
 +});
@@ -1914,7 +1920,7 @@ index d591159e..bfde7376 100644
 +    }).pipe(Effect.provide(layerDatabase)),
 +);
 diff --git a/apps/server/src/orchestration-v2/restartSteerPrompt.ts b/apps/server/src/orchestration-v2/restartSteerPrompt.ts
-index 923a1d22..51974056 100644
+index 923a1d22..1c4477d1 100644
 --- a/apps/server/src/orchestration-v2/restartSteerPrompt.ts
 +++ b/apps/server/src/orchestration-v2/restartSteerPrompt.ts
 @@ -20,6 +20,7 @@ import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
@@ -1934,16 +1940,21 @@ index 923a1d22..51974056 100644
      readonly session: ProviderAdapterSessionRuntime;
    }) {
      const { run, session } = input;
-@@ -98,7 +101,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
+@@ -96,9 +99,12 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
+       );
+       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
        const files = [...attachments, ...message.attachments];
++      const missed = input.missedAttachments.filter(
++        (file) => !files.some((current) => current.id === file.id),
++      );
        if (
          joined.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ||
 -        getProviderAttachmentLimitError(files) !== undefined
-+        getProviderAttachmentLimitError([...input.missedAttachments, ...files]) !== undefined
++        getProviderAttachmentLimitError([...missed, ...files]) !== undefined
        )
          break;
        promptText = joined;
-@@ -114,11 +117,12 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
+@@ -114,11 +120,12 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
    function* (input: {
      readonly attempt: OrchestrationV2RunAttempt;
      readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
@@ -1958,7 +1969,7 @@ index 923a1d22..51974056 100644
      const store = yield* ProjectionStore.ProjectionStoreV2;
      // Read after the interrupt settles so late receipts from the previous turn are visible.
      const carriedSteers =
-@@ -151,11 +155,14 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
+@@ -151,11 +158,14 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
              )
              .toSorted((a, b) => a.ordinal - b.ordinal)
          : [];
