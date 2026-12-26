@@ -1200,7 +1200,7 @@ index f8fb232c..53d1d1aa 100644
 +    "./state/composer-draft-sync": "./src/state/composerDraftSyncController.ts",
      "./state/outdatedServerUpdate": "./src/state/outdatedServerUpdate.ts",
      "./state/session": "./src/state/session.ts",
-     "./state/usage-access": "./src/state/usageAccess.ts",
+     "./state/wrapped": "./src/state/wrapped.ts",
 diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
 index 1330b8fe..aad9038a 100644
 --- a/packages/client-runtime/src/rpc/client.ts
