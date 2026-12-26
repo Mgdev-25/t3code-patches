@@ -209,9 +209,9 @@ export function movedHunks(patch: string, verbose: string): MovedHunk[] {
     if (!header || !section) throw new Error("cannot parse patch hunk: " + line);
     let old = Number(header[2] ?? 1);
     let remaining = Number(header[4] ?? 1);
-    // An empty range names the line before it.
+    // An empty old range names the line before it. Git looks for a hunk at the plain new line.
     const from = Number(header[1]) + (old === 0 ? 1 : 0);
-    const at = Number(header[3]) + (remaining === 0 ? 1 : 0);
+    const at = Number(header[3]) || 1;
     const hunk = { from, at, delta: remaining - old, before: "" };
     while (old > 0 || remaining > 0) {
       const body = lines[++i];

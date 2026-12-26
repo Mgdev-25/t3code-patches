@@ -876,6 +876,12 @@ for (const { name, original, hunks, reason, expected } of [
     expected: `${block}extra\n`,
   },
   {
+    name: "refuses a deletion with no context that moved up one line",
+    original: "old\nmiddle\nold\n",
+    hunks: "@@ -4 +3,0 @@\n-old\n",
+    reason: "patch line 4 moved to 3, also matches 1",
+  },
+  {
     name: "refuses a moved EOF insertion with an earlier identical tail",
     original: repeated.slice(0, -4),
     hunks: "@@ -4,3 +4,4 @@\n left\n old\n right\n+extra\n",
