@@ -38,10 +38,10 @@ index 35129d0d..efcddbb4 100644
            const storedEvents = yield* eventStore.append({
              commandId: input.commandId,
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index edb1ce02..81d783f0 100644
+index 314059d7..4e8519fd 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -280,6 +280,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
+@@ -285,6 +285,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
  import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
  import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
  import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
@@ -49,9 +49,9 @@ index edb1ce02..81d783f0 100644
  import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
  import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
  import {
-@@ -3252,6 +3253,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
-   // notifications until the rewind waiter has reacquired the thread lock.
-   const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
+@@ -3348,6 +3349,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       : { ...thread, lastResultAt: previous.completedAt };
+   });
  
 +  // A checkpoint capture can defer Send now until an automatic wake drains the queue.
 +  const deferredSingleQueuedRunStarts = new Map<ThreadId, RunId>();
@@ -71,7 +71,7 @@ index edb1ce02..81d783f0 100644
    const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
      function* (
        threadId: ThreadId,
-@@ -3335,6 +3351,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3431,6 +3447,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          projection = yield* readCommandProjection(threadId, recentRuns);
          storedQueuedRun = projection.runs.find((run) => run.id === runId);
        }
@@ -85,7 +85,7 @@ index edb1ce02..81d783f0 100644
        if (storedQueuedRun === undefined) {
          return;
        }
-@@ -3869,6 +3892,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3965,6 +3988,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                )
            : null;
        const activeHandoff = handoff ?? legacyImportRecoveryHandoff;
@@ -114,7 +114,7 @@ index edb1ce02..81d783f0 100644
        const mapQueuedStartError = Effect.mapError(
          (cause: unknown) =>
            new OrchestratorDispatchError({
-@@ -3972,48 +4017,88 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4068,48 +4113,88 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            queueDelivery,
          ),
        };
@@ -236,7 +236,7 @@ index edb1ce02..81d783f0 100644
        const handoffTurnItem: OrchestrationV2TurnItem | null =
          activeHandoff === null
            ? null
-@@ -4236,6 +4321,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4344,6 +4429,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                yield* notificationTasks(threadId, queuedMessage, projection.subagents),
              ),
            },
@@ -244,7 +244,7 @@ index edb1ce02..81d783f0 100644
            {
              type: "run.updated",
              threadId,
-@@ -20287,6 +20373,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -20467,6 +20553,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        ),
      );
      if (command.type === "queue.resume" || command.type === "queued-run.start") {
@@ -252,7 +252,7 @@ index edb1ce02..81d783f0 100644
        yield* mapDispatchError(command)(
          startNextQueuedRun(command.threadId, {
            userStarted: true,
-@@ -20654,6 +20741,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -20834,6 +20921,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          );
        }
      }
@@ -261,18 +261,18 @@ index edb1ce02..81d783f0 100644
        (command.type === "thread.user-input.dismiss" ||
          (command.type === "runtime-request.respond" &&
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index f1a487ac..2ee70f7a 100644
+index 92758569..f426a146 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -185,6 +185,7 @@ import {
-   type ThreadHistoryPrefix,
+@@ -187,6 +187,7 @@ import {
    type TurnFoldCandidateRun,
  } from "./threadHistoryPaging.ts";
+ import { resumingMessageCondition } from "./resumingMessage.ts";
 +import { fusedQueuedItems, hasSteeringRestart } from "./QueuedMessageFusion.ts";
  import { routineSpan } from "@t3tools/shared/observability";
  
  export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
-@@ -8457,18 +8458,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -8570,18 +8571,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
              const { runs, attempts, providerTurns, omittedCompletedRuns } = needsHistory
                ? yield* turnStartRecords(threadId, runId, undefined, contextHandoffs)
                : recent;
@@ -328,7 +328,7 @@ index f1a487ac..2ee70f7a 100644
                      (left, right) =>
                        left.ordinal - right.ordinal ||
                        (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
-@@ -8480,15 +8515,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -8593,15 +8628,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                WHERE bindings.thread_id = ${threadId}
                ORDER BY sessions.updated_at ASC, sessions.provider_session_id ASC
              `.pipe(Effect.flatMap(decodeRows(decodeProviderSessionPayload, threadId)));
@@ -345,7 +345,7 @@ index f1a487ac..2ee70f7a 100644
                SELECT payload_json FROM orchestration_v2_projection_messages
                WHERE +thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
 diff --git a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
-index 6be3b8bc..ad82c44e 100644
+index c65f47a4..e674c26f 100644
 --- a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
 @@ -13,6 +13,7 @@ import {
@@ -356,7 +356,7 @@ index 6be3b8bc..ad82c44e 100644
    type OrchestrationV2ThreadProjection,
  } from "@t3tools/contracts/orchestrationV2";
  import * as Cause from "effect/Cause";
-@@ -38,6 +39,7 @@ import {
+@@ -39,6 +40,7 @@ import {
    restartStopRequested,
  } from "./RestartContinuation.ts";
  import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
@@ -364,7 +364,7 @@ index 6be3b8bc..ad82c44e 100644
  import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
  import {
    endOrphanedNativeSubagent,
-@@ -648,34 +650,110 @@ export const make = Effect.gen(function* () {
+@@ -658,34 +660,110 @@ export const make = Effect.gen(function* () {
            },
          });
        }
@@ -489,7 +489,7 @@ index 6be3b8bc..ad82c44e 100644
              inputIntent: "queued_turn",
              status: "pending",
              startedAt: null,
-@@ -686,7 +764,12 @@ export const make = Effect.gen(function* () {
+@@ -696,7 +774,12 @@ export const make = Effect.gen(function* () {
        }
        runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
        const heldRuns = [
@@ -503,7 +503,7 @@ index 6be3b8bc..ad82c44e 100644
          ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
        ];
        for (const [index, run] of heldRuns.entries()) {
-@@ -705,6 +788,7 @@ export const make = Effect.gen(function* () {
+@@ -715,6 +798,7 @@ export const make = Effect.gen(function* () {
            payload: {
              ...run,
              status: "queued",
@@ -511,7 +511,7 @@ index 6be3b8bc..ad82c44e 100644
              queueHeld: true,
              ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
            },
-@@ -1258,6 +1342,7 @@ export const make = Effect.gen(function* () {
+@@ -1268,6 +1352,7 @@ export const make = Effect.gen(function* () {
                effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
                reason: detail,
              },
@@ -520,10 +520,10 @@ index 6be3b8bc..ad82c44e 100644
            .pipe(
              Effect.mapError(
 diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
-index c3b14491..322d79e1 100644
+index 28a4be97..080ff83e 100644
 --- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
-@@ -129,6 +129,11 @@ import {
+@@ -130,6 +130,11 @@ import {
    stoppedDelegatedTasksNote,
    stoppedPullRequestWatchesNote,
  } from "./RestartBackgroundNote.ts";
@@ -535,7 +535,7 @@ index c3b14491..322d79e1 100644
  
  export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
    "ProviderTurnStartError",
-@@ -219,7 +224,7 @@ function nextProviderTurnOrdinal(
+@@ -220,7 +225,7 @@ function nextProviderTurnOrdinal(
  
  /**
   * The run whose ready end checkpoint is still the baseline before `run`: the last run, when every
@@ -544,7 +544,7 @@ index c3b14491..322d79e1 100644
   */
  export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(function* (
    runs: ReadonlyArray<OrchestrationV2Run>,
-@@ -238,7 +243,11 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
+@@ -239,7 +244,11 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
        previous.status === "cancelled" && previous.checkpointId === null
          ? yield* readPrompt(previous.userMessageId)
          : null;
@@ -557,7 +557,7 @@ index c3b14491..322d79e1 100644
        owners.push(prompt.runId);
        continue;
      }
-@@ -1249,6 +1258,17 @@ export const layer: Layer.Layer<
+@@ -1338,6 +1347,17 @@ export const layer: Layer.Layer<
            ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
            : undefined;
        const providerMessage = unsentResumeMessage ?? message;
@@ -575,7 +575,7 @@ index c3b14491..322d79e1 100644
        const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
          function* (failed: {
            readonly signal: string;
-@@ -1281,8 +1301,9 @@ export const layer: Layer.Layer<
+@@ -1370,8 +1390,9 @@ export const layer: Layer.Layer<
          },
        );
        if (
@@ -587,7 +587,7 @@ index c3b14491..322d79e1 100644
        ) {
          yield* writeBeforeStart({
            run,
-@@ -1306,6 +1327,7 @@ export const layer: Layer.Layer<
+@@ -1395,6 +1416,7 @@ export const layer: Layer.Layer<
          return;
        }
        if (
@@ -595,7 +595,7 @@ index c3b14491..322d79e1 100644
          providerMessage.attachments.length === 0 &&
          providerMessage.text.trimStart().startsWith("/")
        ) {
-@@ -1410,6 +1432,7 @@ export const layer: Layer.Layer<
+@@ -1499,6 +1521,7 @@ export const layer: Layer.Layer<
        // removed; the next message recreates it. Automatic compactions restore it as before, so
        // a finished thread never gets this error without anyone asking to compact.
        if (
@@ -603,15 +603,15 @@ index c3b14491..322d79e1 100644
          isCompactionCommandMessage(providerMessage) &&
          idleCompactionOf(providerMessage) === undefined &&
          Option.isSome(yield* findRemovedWorktree(projection.thread))
-@@ -1714,6 +1737,7 @@ export const layer: Layer.Layer<
+@@ -1840,6 +1863,7 @@ export const layer: Layer.Layer<
        // session holds none of the conversation: compacting it would summarize nothing.
        if (
          session.injectHistory === undefined &&
 +        single &&
          providerMessage.attachments.length === 0 &&
          providerMessage.text.trim().toLowerCase() === "/compact" &&
-         handoffs.some(
-@@ -1878,11 +1902,12 @@ export const layer: Layer.Layer<
+         (handoffs.some(
+@@ -2004,11 +2028,12 @@ export const layer: Layer.Layer<
              session.compactionThreshold?.(preparedCompaction.sourceNativeThreadId) ??
              Effect.undefined
            ),
@@ -629,7 +629,7 @@ index c3b14491..322d79e1 100644
            run,
            rootNode,
            attempt,
-@@ -1913,36 +1938,33 @@ export const layer: Layer.Layer<
+@@ -2039,36 +2064,33 @@ export const layer: Layer.Layer<
        });
        let effectiveHandoffs = handoffs;
        let resumeFellBack = false;
@@ -682,7 +682,7 @@ index c3b14491..322d79e1 100644
          manualResume,
          session,
        }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
-@@ -1953,8 +1975,8 @@ export const layer: Layer.Layer<
+@@ -2079,8 +2101,8 @@ export const layer: Layer.Layer<
            : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
        // A scheduled side session can leave the last visible answer outside the conversation we resume.
        // An undelivered send stays in the retry handoff until a prompt reaches the provider.
@@ -693,7 +693,7 @@ index c3b14491..322d79e1 100644
        let previous = earlierRuns.pop();
        while (
          previous !== undefined &&
-@@ -1995,9 +2017,9 @@ export const layer: Layer.Layer<
+@@ -2121,9 +2143,9 @@ export const layer: Layer.Layer<
          previous.completedAt !== null &&
          DateTime.isGreaterThanOrEqualTo(firstSend.requestedAt, previous.completedAt) &&
          !run.freshContext &&
@@ -705,7 +705,7 @@ index c3b14491..322d79e1 100644
          attempt.reason !== "steering_restart" &&
          eligibleReply(providerMessage) &&
          (previous.freshContext === true ||
-@@ -2009,7 +2031,7 @@ export const layer: Layer.Layer<
+@@ -2135,7 +2157,7 @@ export const layer: Layer.Layer<
            turnItemTypes: ["user_message", "assistant_message"],
          });
          const original =
@@ -714,7 +714,7 @@ index c3b14491..322d79e1 100644
              ? providerMessage
              : yield* projectionStore.getRunMessage(threadId, firstSend.id);
          if (
-@@ -2280,12 +2302,33 @@ export const layer: Layer.Layer<
+@@ -2410,12 +2432,33 @@ export const layer: Layer.Layer<
        const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
          function* (context: ReturnType<typeof handoffContextForThread>) {
            const { missedRunIds, isCovered, missedRuns, acceptedAttempts } = context;
@@ -749,6 +749,14 @@ index c3b14491..322d79e1 100644
            const missedItems = missedHistory.filter(
              (item) => !isCovered(item) && ("unread" in item || historicalMessage(item) !== null),
            );
+@@ -3866,6 +3909,7 @@ export const layer: Layer.Layer<
+               providerMessage,
+               promptText: userText,
+               attachments: promptAttachments,
++              missedAttachments: pendingAttachments(retryHandoff),
+               session,
+             }).pipe(
+               Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts
 new file mode 100644
 index 00000000..f9c806a1
@@ -1202,10 +1210,10 @@ index 00000000..a707269e
 +});
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
 new file mode 100644
-index 00000000..f096f5b0
+index 00000000..0adb20c8
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
-@@ -0,0 +1,452 @@
+@@ -0,0 +1,535 @@
 +import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 +import { assert, it } from "@effect/vitest";
 +import { ChatAttachmentId, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
@@ -1501,6 +1509,89 @@ index 00000000..f096f5b0
 +  },
 +);
 +
++it.effect("adds a steer sent while a fused turn starts to that turn's prompt", () => {
++  const modelSelection = {
++    instanceId: ProviderInstanceId.make("claude"),
++    model: "claude-sonnet-4-6",
++  };
++  return Story.make({
++    name: "fusion-steer",
++    providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
++  })(
++    Story.runningTurn(t, "busy"),
++    Story.when(
++      Thread.queue(t, "alpha", { modelSelection, attachments: [image(1)] }),
++      Thread.queue(t, "beta", { modelSelection, attachments: [image(2)] }),
++    ),
++    Story.emit(Provider.turnCompleted(t)),
++    // The provider switch holds the fused turn in startup.
++    Story.call(Provider.unloadThread),
++    Story.when(Thread.steer(t, "late", { attachments: [image(3)] })),
++    Story.runs(t, ["completed", "starting", "cancelled", "queued"]),
++    Story.succeed(Provider.unloadThread),
++    Story.call(Provider.startTurn, {
++      text: /2 queued messages[\s\S]*alpha[\s\S]*beta\n\nlate$/,
++      attachments: ["1.png", "2.png", "3.png"],
++    }),
++    accept,
++    Story.runs(t, ["completed", "running", "cancelled", "cancelled"]),
++    Story.projection(t, ({ runs, turnItems }) => {
++      assert.deepEqual(
++        turnItems.flatMap((item) =>
++          item.type === "user_message" && item.runId === runs[1]!.id
++            ? [[item.text, item.inputIntent]]
++            : [],
++        ),
++        [
++          ["alpha", "queued_turn"],
++          ["beta", "queued_turn"],
++          ["late", "promoted_queued_to_steer"],
++        ],
++      );
++    }),
++    Story.emit(Provider.turnCompleted(t)),
++  );
++});
++
++it.effect.each([
++  { steer: "a new image", image: 8, joins: false },
++  { steer: "the missed image again", image: 0, joins: true },
++])("counts missed images once when $steer is steered into a fused turn", ({ image: id, joins }) => {
++  const modelSelection = {
++    instanceId: ProviderInstanceId.make("claude"),
++    model: "claude-sonnet-4-6",
++  };
++  const images = (start: number, count: number) =>
++    Array.from({ length: count }, (_, i) => image(start + i, 10));
++  return Story.make({
++    name: "fusion-steer-capacity",
++    providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
++  })(
++    Story.when(Thread.create(t)),
++    Story.when(Thread.send(t, "missed", { attachments: images(0, 1) })),
++    Story.call(Provider.startTurn, { text: "missed" }),
++    Story.when(
++      Thread.queue(t, "first", { modelSelection, attachments: images(1, 4) }),
++      Thread.queue(t, "second", { modelSelection, attachments: images(5, 3) }),
++    ),
++    Story.fail(Provider.startTurn, Provider.startError("refused", { refusedBeforePrompt: true })),
++    Story.call(Provider.unloadThread),
++    Story.when(Thread.steer(t, "late", { attachments: images(id, 1) })),
++    Story.succeed(Provider.unloadThread),
++    Story.call(Provider.startTurn, {
++      text: joins ? /first[\s\S]*second\n\nlate$/ : /first[\s\S]*second$/,
++      attachments: joins
++        ? [1, 2, 3, 4, 5, 6, 7, 0].map((n) => `${n}.png`)
++        : [0, 1, 2, 3, 4, 5, 6, 7].map((n) => `${n}.png`),
++    }),
++    accept,
++    ...(joins
++      ? []
++      : [Story.call(Provider.steerTurn, { text: "late" }), Story.succeed(Provider.steerTurn)]),
++    Story.emit(Provider.turnCompleted(t)),
++  );
++});
++
 +it.effect("stops at the first adapter-owned turn", () =>
 +  Story.make({
 +    name: "own-turn",
@@ -1692,29 +1783,31 @@ index d7256832..2752b4c1 100644
            ...(runOrdinal === undefined ? {} : { runOrdinal }),
            // A request that belongs to no run, its reply, and a failed delivery of that reply are
 diff --git a/apps/server/src/orchestration-v2/TurnStartReads.test.ts b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
-index d773eb28..147f3b4a 100644
+index d591159e..bfde7376 100644
 --- a/apps/server/src/orchestration-v2/TurnStartReads.test.ts
 +++ b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
-@@ -21,6 +21,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+@@ -25,10 +25,20 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
  import * as Layer from "effect/Layer";
  import * as SqlClient from "effect/sql/SqlClient";
  import { limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
 +import * as Statement from "effect/sql/Statement";
-+import {
+ import {
+   makeProviderThread,
 +  makeThread,
 +  makeRun,
 +  makeMessage,
 +  threadCreatedEvent,
 +  runEvent,
 +  messageUpdatedEvent,
+   providerThreadUpdatedEvent,
 +  turnItemUpdatedEvent,
-+} from "../../testkit/PersistenceFixtures.ts";
+ } from "../../testkit/PersistenceFixtures.ts";
 +import { makeCheckpoint, checkpointCapturedEvent } from "../../testkit/CheckpointFixtures.ts";
 +import { findBaselineSourceOrdinal } from "./ProviderTurnStartService.ts";
  import * as SqlitePersistence from "../persistence/Sqlite.ts";
  import * as ProjectionStore from "./ProjectionStore.ts";
  
-@@ -687,3 +699,111 @@ it.effect(
+@@ -859,3 +869,111 @@ it.effect(
        assert.strictEqual(again.runs[0], first.runs[0]);
      }).pipe(Effect.provide(layerDatabase)),
  );
@@ -1827,29 +1920,41 @@ index d773eb28..147f3b4a 100644
 +    }).pipe(Effect.provide(layerDatabase)),
 +);
 diff --git a/apps/server/src/orchestration-v2/restartSteerPrompt.ts b/apps/server/src/orchestration-v2/restartSteerPrompt.ts
-index d06012e1..54b06011 100644
+index 923a1d22..1c4477d1 100644
 --- a/apps/server/src/orchestration-v2/restartSteerPrompt.ts
 +++ b/apps/server/src/orchestration-v2/restartSteerPrompt.ts
-@@ -1,26 +1,26 @@
--import {
--  type OrchestrationV2ConversationMessage,
--  type OrchestrationV2RunAttempt,
--  withMessageSenderNote,
-+import type {
-+  OrchestrationV2ConversationMessage,
-+  OrchestrationV2RunAttempt,
- } from "@t3tools/contracts/orchestrationV2";
- import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
--import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
- import * as Effect from "effect/Effect";
- 
- import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+@@ -20,6 +20,7 @@ import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
  import { withMessageReferences } from "./NotificationMailbox.ts";
  import * as ProjectionStore from "./ProjectionStore.ts";
  import { isProviderCommand } from "./runOutput.ts";
-+import { formatFusedQueuedMessages, formatPromptPart } from "./QueuedMessageFusion.ts";
++import { formatFusedQueuedMessages } from "./QueuedMessageFusion.ts";
  
- export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSteerPrompt")(
+ type PromptPart = Parameters<typeof withMessageSenderNote>[0] &
+   Pick<OrchestrationV2ConversationMessage, "text" | "context" | "createdBy">;
+@@ -53,6 +54,8 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
+     readonly providerMessage: OrchestrationV2ConversationMessage;
+     readonly promptText: string;
+     readonly attachments: ReadonlyArray<ChatAttachment>;
++    /** Files from earlier prompts that the start sends ahead of these. */
++    readonly missedAttachments: ReadonlyArray<ChatAttachment>;
+     readonly session: ProviderAdapterSessionRuntime;
+   }) {
+     const { run, session } = input;
+@@ -96,9 +99,12 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
+       );
+       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
+       const files = [...attachments, ...message.attachments];
++      const missed = input.missedAttachments.filter(
++        (file) => !files.some((current) => current.id === file.id),
++      );
+       if (
+         joined.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ||
+-        getProviderAttachmentLimitError(files) !== undefined
++        getProviderAttachmentLimitError([...missed, ...files]) !== undefined
+       )
+         break;
+       promptText = joined;
+@@ -114,11 +120,12 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
    function* (input: {
      readonly attempt: OrchestrationV2RunAttempt;
      readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
@@ -1864,24 +1969,13 @@ index d06012e1..54b06011 100644
      const store = yield* ProjectionStore.ProjectionStoreV2;
      // Read after the interrupt settles so late receipts from the previous turn are visible.
      const carriedSteers =
-@@ -53,22 +53,19 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
+@@ -151,11 +158,14 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
              )
              .toSorted((a, b) => a.ordinal - b.ordinal)
          : [];
 -    const promptMessages = [...carriedSteers, providerMessage];
 -    const promptText = promptMessages
--      .map((part, index) => {
--        const text = withMessageSenderNote(
--          part,
--          projectComposerContextForProvider({
--            text: part.text,
--            records: part.context?.records ?? [],
--          }),
--        );
--        return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
--          ? `User message:\n${text}`
--          : text;
--      })
+-      .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy))
 -      .join("\n\n");
 -    const promptAttachments = promptMessages.flatMap((part) => part.attachments);
 +    const parts = [...carriedSteers, ...promptMessages];
@@ -1889,12 +1983,7 @@ index d06012e1..54b06011 100644
 +      carriedSteers.length === 0
 +        ? formatFusedQueuedMessages(promptMessages)
 +        : parts
-+            .map((part, index) => {
-+              const text = formatPromptPart(part);
-+              return part.createdBy === "user" && parts[index - 1]?.createdBy === "agent"
-+                ? `User message:\n${text}`
-+                : text;
-+            })
++            .map((part, index) => promptPartText(part, parts[index - 1]?.createdBy))
 +            .join("\n\n");
 +    const promptAttachments = parts.flatMap((part) => part.attachments);
      return {
@@ -1996,7 +2085,7 @@ index 6b5791a5..00e5a5c0 100644
      );
    });
 diff --git a/apps/server/stories/SteeringAndStop.story.ts b/apps/server/stories/SteeringAndStop.story.ts
-index 6f6b25dd..31100c94 100644
+index f4a19936..447c5e22 100644
 --- a/apps/server/stories/SteeringAndStop.story.ts
 +++ b/apps/server/stories/SteeringAndStop.story.ts
 @@ -269,30 +269,40 @@ describe("Spec: Steering & Completion Races", () => {
@@ -2062,7 +2151,7 @@ index 6f6b25dd..31100c94 100644
  
    it.effect("starts a selected held message once and preserves the remaining queue order", () => {
      const t1 = Thread.ref("start-selected-held");
-@@ -785,9 +795,9 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -829,9 +839,9 @@ describe("Regressions: Steering & Stop Safety", () => {
        Story.runs(target, ["running", "queued", "queued"]),
  
        Story.emit(Provider.turnCompleted(target)),
@@ -2074,7 +2163,7 @@ index 6f6b25dd..31100c94 100644
      );
    });
  
-@@ -909,7 +919,8 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -953,7 +963,8 @@ describe("Regressions: Steering & Stop Safety", () => {
        const altModel = { instanceId: codex, model: "alt-model" };
        return story(
          Story.runningTurn(t1, "first"),
@@ -2084,7 +2173,7 @@ index 6f6b25dd..31100c94 100644
          Story.when(Thread.steer(t1, "steer")),
          Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
          Story.succeed(Provider.steerTurn),
-@@ -918,7 +929,7 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -962,7 +973,7 @@ describe("Regressions: Steering & Stop Safety", () => {
  
          // Turn 1 ends without consuming the steer: "before" runs first, "steer" waits behind it on its own model.
          Story.emit(Provider.turnCompleted(t1)),
