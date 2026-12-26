@@ -520,7 +520,7 @@ index c65f47a4..e674c26f 100644
            .pipe(
              Effect.mapError(
 diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
-index 28a4be97..7e0c8dfb 100644
+index 28a4be97..080ff83e 100644
 --- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 @@ -130,6 +130,11 @@ import {
@@ -749,6 +749,14 @@ index 28a4be97..7e0c8dfb 100644
            const missedItems = missedHistory.filter(
              (item) => !isCovered(item) && ("unread" in item || historicalMessage(item) !== null),
            );
+@@ -3866,6 +3909,7 @@ export const layer: Layer.Layer<
+               providerMessage,
+               promptText: userText,
+               attachments: promptAttachments,
++              missedAttachments: pendingAttachments(retryHandoff),
+               session,
+             }).pipe(
+               Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts
 new file mode 100644
 index 00000000..f9c806a1
@@ -1202,10 +1210,10 @@ index 00000000..a707269e
 +});
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
 new file mode 100644
-index 00000000..05616daf
+index 00000000..a0693546
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,529 @@
 +import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 +import { assert, it } from "@effect/vitest";
 +import { ChatAttachmentId, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
@@ -1545,6 +1553,39 @@ index 00000000..05616daf
 +  );
 +});
 +
++it.effect("keeps a steer queued when missed images leave a fused turn no room for it", () => {
++  const modelSelection = {
++    instanceId: ProviderInstanceId.make("claude"),
++    model: "claude-sonnet-4-6",
++  };
++  const images = (start: number, count: number) =>
++    Array.from({ length: count }, (_, i) => image(start + i, 10));
++  return Story.make({
++    name: "fusion-steer-capacity",
++    providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
++  })(
++    Story.when(Thread.create(t)),
++    Story.when(Thread.send(t, "missed", { attachments: [image(0)] })),
++    Story.call(Provider.startTurn, { text: "missed" }),
++    Story.when(
++      Thread.queue(t, "first", { modelSelection, attachments: images(1, 4) }),
++      Thread.queue(t, "second", { modelSelection, attachments: images(5, 3) }),
++    ),
++    Story.fail(Provider.startTurn, Provider.startError("refused", { refusedBeforePrompt: true })),
++    Story.call(Provider.unloadThread),
++    Story.when(Thread.steer(t, "late", { attachments: images(8, 1) })),
++    Story.succeed(Provider.unloadThread),
++    Story.call(Provider.startTurn, {
++      text: /first[\s\S]*second$/,
++      attachments: Array.from({ length: 8 }, (_, i) => `${i}.png`),
++    }),
++    accept,
++    Story.call(Provider.steerTurn, { text: "late" }),
++    Story.succeed(Provider.steerTurn),
++    Story.emit(Provider.turnCompleted(t)),
++  );
++});
++
 +it.effect("stops at the first adapter-owned turn", () =>
 +  Story.make({
 +    name: "own-turn",
@@ -1873,7 +1914,7 @@ index d591159e..bfde7376 100644
 +    }).pipe(Effect.provide(layerDatabase)),
 +);
 diff --git a/apps/server/src/orchestration-v2/restartSteerPrompt.ts b/apps/server/src/orchestration-v2/restartSteerPrompt.ts
-index 923a1d22..5456fea0 100644
+index 923a1d22..51974056 100644
 --- a/apps/server/src/orchestration-v2/restartSteerPrompt.ts
 +++ b/apps/server/src/orchestration-v2/restartSteerPrompt.ts
 @@ -20,6 +20,7 @@ import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
@@ -1884,7 +1925,25 @@ index 923a1d22..5456fea0 100644
  
  type PromptPart = Parameters<typeof withMessageSenderNote>[0] &
    Pick<OrchestrationV2ConversationMessage, "text" | "context" | "createdBy">;
-@@ -114,11 +115,12 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
+@@ -53,6 +54,8 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
+     readonly providerMessage: OrchestrationV2ConversationMessage;
+     readonly promptText: string;
+     readonly attachments: ReadonlyArray<ChatAttachment>;
++    /** Files from earlier prompts that the start sends ahead of these. */
++    readonly missedAttachments: ReadonlyArray<ChatAttachment>;
+     readonly session: ProviderAdapterSessionRuntime;
+   }) {
+     const { run, session } = input;
+@@ -98,7 +101,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
+       const files = [...attachments, ...message.attachments];
+       if (
+         joined.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ||
+-        getProviderAttachmentLimitError(files) !== undefined
++        getProviderAttachmentLimitError([...input.missedAttachments, ...files]) !== undefined
+       )
+         break;
+       promptText = joined;
+@@ -114,11 +117,12 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
    function* (input: {
      readonly attempt: OrchestrationV2RunAttempt;
      readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
@@ -1899,7 +1958,7 @@ index 923a1d22..5456fea0 100644
      const store = yield* ProjectionStore.ProjectionStoreV2;
      // Read after the interrupt settles so late receipts from the previous turn are visible.
      const carriedSteers =
-@@ -151,11 +153,14 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
+@@ -151,11 +155,14 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
              )
              .toSorted((a, b) => a.ordinal - b.ordinal)
          : [];
