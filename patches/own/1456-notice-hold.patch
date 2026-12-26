@@ -315,7 +315,7 @@ index 4e863c94..752b6b6f 100644
      // Settle unread steers first. Stop can discard one without another run update to notify the parent.
      yield* projectionStore.getRecoveryThreadIds("unread-steers").pipe(
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 3c736b99..c36f11c0 100644
+index 3c736b99..2517ccf7 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -55,6 +55,7 @@ import type {
@@ -501,7 +501,7 @@ index 3c736b99..c36f11c0 100644
 +
 +const reconcileCommandId = (name: string) => CommandId.make(`command:runtime-reconcile:${name}`);
 +
-+const runEvent = (input: {
++const runUpdatedEvent = (input: {
 +  readonly threadId: ThreadId;
 +  readonly runId: RunId;
 +  readonly ordinal: number;
@@ -626,7 +626,7 @@ index 3c736b99..c36f11c0 100644
 +        },
 +      ],
 +    });
-+    const childRun = runEvent({
++    const childRun = runUpdatedEvent({
 +      threadId: childThreadId,
 +      runId: childRunId,
 +      ordinal: 1,
@@ -677,7 +677,7 @@ index 3c736b99..c36f11c0 100644
 +    yield* test.sink.write({
 +      commandId: reconcileCommandId(`${test.runId}-second-parent`),
 +      events: [
-+        runEvent({
++        runUpdatedEvent({
 +          threadId: test.threadId,
 +          runId: secondRunId,
 +          ordinal: 2,
@@ -1286,7 +1286,7 @@ index 3c736b99..c36f11c0 100644
 +        yield* test.complete(0);
 +        assert.lengthOf(noticeOffers(test), 0);
 +        const offered = yield* nextNoticeOffer(test);
-+        const waiting = runEvent({
++        const waiting = runUpdatedEvent({
 +          threadId: childThreadId,
 +          runId: followUpRunId,
 +          ordinal: 2,
