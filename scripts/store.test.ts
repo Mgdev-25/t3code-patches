@@ -870,6 +870,12 @@ for (const { name, original, hunks, reason, expected } of [
     expected: `first\nx\n${block}gap\n${block.replace("old", "new")}own\nextra\nlast\n`,
   },
   {
+    name: "accepts an exact EOF insertion with no context",
+    original: block,
+    hunks: "@@ -3,0 +4 @@\n+extra\n",
+    expected: `${block}extra\n`,
+  },
+  {
     name: "refuses a moved EOF insertion with an earlier identical tail",
     original: repeated.slice(0, -4),
     hunks: "@@ -4,3 +4,4 @@\n left\n old\n right\n+extra\n",

@@ -209,7 +209,10 @@ export function movedHunks(patch: string, verbose: string): MovedHunk[] {
     if (!header || !section) throw new Error("cannot parse patch hunk: " + line);
     let old = Number(header[2] ?? 1);
     let remaining = Number(header[4] ?? 1);
-    const hunk = { from: Number(header[1]), at: Number(header[3]) || 1, delta: remaining - old, before: "" };
+    // An empty range names the line before it.
+    const from = Number(header[1]) + (old === 0 ? 1 : 0);
+    const at = Number(header[3]) + (remaining === 0 ? 1 : 0);
+    const hunk = { from, at, delta: remaining - old, before: "" };
     while (old > 0 || remaining > 0) {
       const body = lines[++i];
       if (body === undefined || !/^(?:[ +-]|$)/.test(body)) throw new Error("invalid hunk in " + section.file);
@@ -248,7 +251,7 @@ export function movedHunks(patch: string, verbose: string): MovedHunk[] {
       for (const earlier of hunks.slice(0, number).reverse()) {
         if (at > earlier.at) at -= earlier.delta;
       }
-      return from === 0 || at === from ? [] : [{ file, from, at, before }];
+      return at === from ? [] : [{ file, from, at, before }];
     }),
   );
 }
