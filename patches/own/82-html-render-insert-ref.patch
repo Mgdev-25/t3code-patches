@@ -1,0 +1,1036 @@
+diff --git a/apps/web/src/components/ChatView.browser.test.tsx b/apps/web/src/components/ChatView.browser.test.tsx
+index c33ce4a6..0dfc5e81 100644
+--- a/apps/web/src/components/ChatView.browser.test.tsx
++++ b/apps/web/src/components/ChatView.browser.test.tsx
+@@ -6,6 +6,9 @@ import {
+ } from "@t3tools/client-runtime/environment";
+ import {
+   MessageId,
++  NodeId,
++  RuntimeRequestId,
++  TurnItemId,
+   ORCHESTRATION_V2_WS_METHODS,
+   type OrchestrationV2ThreadLaunchInput,
+   RunId,
+@@ -25,6 +28,8 @@ import * as Stream from "effect/Stream";
+ import { expect, it, vi } from "vite-plus/test";
+ import { cdp, page, userEvent } from "vite-plus/test/browser";
+ 
++import { useComposerHandleContext } from "~/composerHandleContext";
++import { HtmlRenderFrame } from "./chat/HtmlRenderFrame";
+ import { AppRoot } from "~/AppRoot";
+ // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
+ // takes 6-11s; importing it here keeps that out of the test's timeout.
+@@ -60,6 +65,7 @@ import {
+   rejectPendingCommand,
+   threadWithHistory,
+   type FakeDriver,
++  type FakeThread,
+ } from "../../test/fakeEnvironment";
+ import { act, render, stubGlobal } from "../../test/render";
+ 
+@@ -137,6 +143,172 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
+   };
+ });
+ 
++// Capture the callback a mockup frame gets; BrowserDocumentFrame's tests cover the frame itself.
++vi.mock(import("./chat/HtmlRenderFrame"), () => ({ HtmlRenderFrame: vi.fn(() => <></>) }));
++
++// Observe the mounted composer's own handle without replacing the context or its implementation.
++vi.mock(import("~/composerHandleContext"), async (original) => {
++  const actual = await original();
++  return { ...actual, useComposerHandleContext: vi.fn(actual.useComposerHandleContext) };
++});
++
++it.each(["composer", "form", "set-aside answer", "choices", "required selections"] as const)(
++  "a picker appends only to the editable draft and never sends (%s)",
++  async (mode) => {
++    const history = threadWithHistory("picker-" + mode.replace(" ", "-"), 1);
++    const threadRef = scopeThreadRef(ENVIRONMENT_ID, history.id);
++    const requestId = RuntimeRequestId.make("picker-request");
++    const nodeId = NodeId.make("picker-node");
++    const item = history.items.find((entry) => entry.type === "assistant_message")!;
++    const thread: FakeThread =
++      mode === "composer"
++        ? history
++        : {
++            ...history,
++            runtimeRequests: [
++              {
++                id: requestId,
++                nodeId,
++                kind: "user_input",
++                status: "pending",
++                providerTurnId: null,
++                nativeRequestRef: null,
++                responseCapability: { type: "message" },
++                createdAt: item.updatedAt,
++                resolvedAt: null,
++              },
++            ],
++            items: [
++              ...history.items,
++              {
++                ...item,
++                id: TurnItemId.make("picker-item"),
++                nodeId,
++                ordinal: 2,
++                type: "user_input_request",
++                requestId,
++                responseMode: "message",
++                questions: [
++                  {
++                    id: "pick",
++                    header: "Picker",
++                    question: "Which button?",
++                    options: [{ label: "Cancel", description: "Stop the operation" }],
++                    allowCustomAnswer: mode !== "choices",
++                    ...(mode === "set-aside answer" ? { multiSelect: true } : {}),
++                    ...(mode === "required selections"
++                      ? { required: true, multiSelect: true, minSelections: 1 }
++                      : {}),
++                  },
++                ],
++              },
++            ],
++          };
++    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
++    __setClientSettingsForTests({
++      ...DEFAULT_CLIENT_SETTINGS,
++      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++    });
++    useComposerDraftStore.getState().setPrompt(threadRef, "Draft");
++    const router = getRouter(
++      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++    );
++    await router.load();
++    // AppRoot brings its own router.
++    await using _app = await render(<AppRoot router={router} />, { router: false });
++    const editor = page.getByTestId("composer-editor");
++    if (mode === "composer") {
++      await expect.element(editor).toHaveTextContent("Draft");
++    } else {
++      await expect.element(page.getByText("Which button?").last()).toBeVisible();
++      if (mode === "form") {
++        await editor.click();
++        await insertText("Answer");
++        await expect.element(editor).toHaveTextContent("Answer");
++      } else if (mode === "set-aside answer") {
++        await editor.click();
++        await insertText("B2 Retry button");
++        await expect.element(editor).toHaveTextContent("B2 Retry button");
++        // Choosing an option moves the typed answer into the message draft.
++        await page.getByRole("button", { name: /^Cancel/ }).click();
++        await vi.waitFor(() =>
++          expect(readComposerDraftPrompt(threadRef)).toContain("B2 Retry button"),
++        );
++      }
++    }
++
++    const handle = vi.mocked(useComposerHandleContext).mock.results.at(-1);
++    if (handle?.type !== "return" || !handle.value?.current) throw new Error("Composer missing");
++    const composer = handle.value.current;
++    const draftBefore = readComposerDraftPrompt(threadRef);
++    expect(
++      composer.insertReference(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("other")), "Other"),
++    ).toBeNull();
++    const result = await act(() => composer.insertReference(threadRef, "B2 Retry button"));
++    if (mode === "set-aside answer") {
++      expect(result).toBe("form");
++      await expect.element(editor).toHaveTextContent("B2 Retry button");
++    } else if (mode === "composer" || mode === "form") {
++      expect(result).toBe(mode);
++      await expect
++        .element(editor)
++        .toHaveTextContent(mode === "form" ? "Answer B2 Retry button" : "Draft B2 Retry button");
++    } else {
++      expect(result).toBeNull();
++    }
++    expect(readComposerDraftPrompt(threadRef)).toBe(
++      mode === "composer" ? "Draft B2 Retry button " : draftBefore,
++    );
++    expect(dispatchedCommands().map((command) => command.type)).not.toContain("message.dispatch");
++    expect(dispatchedCommands().map((command) => command.type)).not.toContain(
++      "runtime-request.respond",
++    );
++  },
++);
++
++it.each([false, true])(
++  "offers mockup insertion only where a composer is mounted (read-only subagent: %s)",
++  async (readOnly) => {
++    vi.mocked(HtmlRenderFrame).mockClear();
++    const parent = threadWithHistory("mockup-parent", 1);
++    const history = threadWithHistory(`mockup-${readOnly}`, 1);
++    const item = history.items.find((entry) => entry.type === "assistant_message")!;
++    const thread: FakeThread = {
++      ...history,
++      ...(readOnly ? { providerSubagentOf: parent.id } : {}),
++      items: [
++        ...history.items,
++        {
++          ...item,
++          id: TurnItemId.make(`mockup-item-${readOnly}`),
++          ordinal: 2,
++          type: "dynamic_tool",
++          toolName: "mcp__t3-code__html_render",
++          input: {},
++          output: { htmlRender: { attachmentId: "mockup.html", title: "Mockup", height: 300 } },
++        },
++      ],
++    };
++    using _environment = installFakeEnvironment([parent, thread], { acceptCommands: true });
++    __setClientSettingsForTests({
++      ...DEFAULT_CLIENT_SETTINGS,
++      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++    });
++    const router = getRouter(
++      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++    );
++    await router.load();
++    // AppRoot brings its own router.
++    await using _app = await render(<AppRoot router={router} />, { router: false });
++    await vi.waitFor(() =>
++      expect(vi.mocked(HtmlRenderFrame).mock.lastCall![0].onInsertReference).toEqual(
++        readOnly ? undefined : expect.any(Function),
++      ),
++    );
++    expect(vi.mocked(HtmlRenderFrame)).toHaveBeenCalled();
++  },
++);
++
+ it("a new draft does not load its reserved thread before the server lists it", async () => {
+   using _environment = installFakeEnvironment([]);
+   using fetchSpy = vi.spyOn(globalThis, "fetch");
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index 0fcac63d..033f690b 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -2358,6 +2358,10 @@ export default function ChatView(props: ChatViewProps) {
+     scheduleComposerFocusStable();
+   };
+   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
++  const insertReferenceStable = useStableCallback(
++    (threadRef: ScopedThreadRef, text: string) =>
++      composerRef.current?.insertReference(threadRef, text) ?? null,
++  );
+   const sendAppMessage = async (text: string) => {
+     if (!isServerThread || activeThreadId === null) {
+       throw new Error(gt`Messages from apps need a started thread.`);
+@@ -4382,6 +4386,9 @@ export default function ChatView(props: ChatViewProps) {
+                   availableRevertTurnCounts={availableRevertTurnCounts}
+                   onRevertToTurnCount={onRevertTimelineTurnStable}
+                   onUseArtifactTemplate={insertArtifactTemplateStable}
++                  onInsertReference={
++                    composerMounted && canOperateThread ? insertReferenceStable : undefined
++                  }
+                   onSendAppMessage={sendAppMessageStable}
+                   isRevertingCheckpoint={isRevertingCheckpoint}
+                   onImageExpand={onExpandTimelineImageStable}
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index 1ad0645e..bd0a7e9b 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -453,6 +453,7 @@ export interface ChatComposerHandle {
+   ) => Promise<boolean> | null;
+   addDroppedFolders: (folders: File[]) => void;
+   hasPendingAttachments: () => boolean;
++  insertReference: (threadRef: ScopedThreadRef, text: string) => "form" | "composer" | null;
+   insertTextAtEnd: (
+     text: string,
+     options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
+@@ -2260,6 +2261,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       expandedCursorAfterReplace?: number;
+       selectionAfterReplace?: { start: number; end: number };
+       focusEditorAfterReplace?: boolean;
++      /** Undo can bring a set-aside answer back; an insertion must not. */
++      restoreDisplaced?: boolean | undefined;
+       citationComment?: {
+         start: number;
+         sourceAnchor: AssistantCitationSourceAnchor;
+@@ -2309,7 +2312,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       expandedCursor: nextExpandedCursor,
+     };
+     const activePendingQuestion = activePendingProgress?.activeQuestion;
+-    if (activePendingQuestion && activePendingUserInput) {
++    if (activePendingQuestion && activePendingUserInput && options?.restoreDisplaced === false) {
++      onInsertActivePendingUserInputCustomAnswer(activePendingQuestion.id, next.text);
++    } else if (activePendingQuestion && activePendingUserInput) {
+       onChangeActivePendingUserInputCustomAnswer(
+         activePendingQuestion.id,
+         next.text,
+@@ -3639,6 +3644,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       reservedDraftKey?: string;
+       clipboardPaste?: PastedComposerClipboard;
+       focus?: boolean;
++      restoreDisplaced?: boolean;
+     },
+   ): boolean => {
+     if (
+@@ -3675,7 +3681,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+             focusEditorAfterReplace: false,
+           }
+         : options?.focus === false
+-          ? { focusEditorAfterReplace: false }
++          ? { focusEditorAfterReplace: false, restoreDisplaced: options.restoreDisplaced }
+           : undefined,
+     );
+   };
+@@ -4622,6 +4628,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       hasPendingAttachments: () =>
+         countPreparingComposerImages(attachmentTargetKey) > 0 ||
+         pendingDraftWork.has(attachmentTargetKey),
++      insertReference: (threadRef, text) => {
++        if (!composerBelongsToThread(threadRef) || requiresSelections) return null;
++        const inserted = insertComposerTextStable(`${text} `, "end", {
++          ensureLeadingBoundary: true,
++          focus: false,
++          restoreDisplaced: false,
++        });
++        if (!inserted) return null;
++        return pendingUserInputs.length > 0 ? "form" : "composer";
++      },
+       insertTextAtEnd: insertComposerTextAtEndStable,
+       pasteTextAtEnd: (clipboardData, options) => {
+         if (!canInsertComposerText) return false;
+@@ -4905,6 +4921,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       environmentId,
+       primaryEnvironmentId,
+       isLiteralPendingAnswer,
++      requiresSelections,
+       pendingUserInputs.length,
+       projectSelectionRequired,
+       speechInput.freezesEditor,
+diff --git a/apps/web/src/components/chat/HtmlRenderDialog.tsx b/apps/web/src/components/chat/HtmlRenderDialog.tsx
+index 25a7a28f..f42e11da 100644
+--- a/apps/web/src/components/chat/HtmlRenderDialog.tsx
++++ b/apps/web/src/components/chat/HtmlRenderDialog.tsx
+@@ -11,13 +11,14 @@ import { useRef, useState } from "react";
+ import { observeResize } from "~/lib/observeResize";
+ import { textDirection } from "~/textDirection";
+ 
+-import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
++import { HtmlRenderDocument, type InsertReference } from "../files/BrowserDocumentFrame";
+ import { Button } from "../ui/button";
+ import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+ 
+ export function HtmlRenderDialog(props: {
+   readonly src: string;
+   readonly htmlRender: HtmlRenderReference;
++  readonly onInsertReference?: InsertReference | undefined;
+   readonly threadRef?: ScopedThreadRef | undefined;
+   readonly onClose: () => void;
+ }) {
+@@ -68,6 +69,7 @@ export function HtmlRenderDialog(props: {
+                   src={props.src}
+                   title={title}
+                   threadRef={props.threadRef}
++                  onInsertReference={props.onInsertReference}
+                   className="block size-full outline-none"
+                   onContentHeight={setContentHeight}
+                   onUnhandledEscape={props.onClose}
+diff --git a/apps/web/src/components/chat/HtmlRenderFrame.tsx b/apps/web/src/components/chat/HtmlRenderFrame.tsx
+index be8e01c4..83aade50 100644
+--- a/apps/web/src/components/chat/HtmlRenderFrame.tsx
++++ b/apps/web/src/components/chat/HtmlRenderFrame.tsx
+@@ -13,7 +13,7 @@ import { useEffect, useState } from "react";
+ import { useAssetUrlRefresh } from "~/assets/assetUrls";
+ import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
+ 
+-import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
++import { HtmlRenderDocument, type InsertReference } from "../files/BrowserDocumentFrame";
+ import { Button } from "../ui/button";
+ import { toastManager } from "../ui/toast";
+ import { HtmlRenderDialog } from "./HtmlRenderDialog";
+@@ -38,6 +38,7 @@ function rememberContentHeight(attachmentId: string, height: number) {
+ export function HtmlRenderFrame(props: {
+   readonly environmentId: EnvironmentId;
+   readonly htmlRender: HtmlRenderReference;
++  readonly onInsertReference?: InsertReference | undefined;
+   readonly threadRef: ScopedThreadRef | undefined;
+   readonly onFullscreenChange?: (fullscreen: boolean) => void;
+ }) {
+@@ -92,6 +93,7 @@ export function HtmlRenderFrame(props: {
+             src={src}
+             title={title}
+             threadRef={props.threadRef}
++            onInsertReference={props.onInsertReference}
+             className="block size-full"
+             containScroll
+             onContentHeight={(height) => {
+@@ -140,6 +142,7 @@ export function HtmlRenderFrame(props: {
+               src={expandedSrc}
+               htmlRender={props.htmlRender}
+               threadRef={props.threadRef}
++              onInsertReference={props.onInsertReference}
+               onClose={() => setExpandedSrc(null)}
+             />
+           ) : null}
+diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
+index 54d6836c..b05f8a54 100644
+--- a/apps/web/src/components/chat/MessagesTimeline.tsx
++++ b/apps/web/src/components/chat/MessagesTimeline.tsx
+@@ -350,6 +350,7 @@ interface MessagesTimelineProps {
+   availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
+   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
+   onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
++  onInsertReference?: TimelineRowSharedState["onInsertReference"];
+   onSendAppMessage?: (text: string) => Promise<void>;
+   onRunShellCommand?: (command: string) => void;
+   isRevertingCheckpoint: boolean;
+@@ -473,6 +474,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+   availableRevertTurnCounts,
+   onRevertToTurnCount,
+   onUseArtifactTemplate = NOOP_USE_ARTIFACT_TEMPLATE,
++  onInsertReference,
+   onSendAppMessage,
+   onRunShellCommand,
+   isRevertingCheckpoint,
+@@ -1533,6 +1535,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+     onImageExpand,
+     onFileOpen,
+     onUseArtifactTemplate,
++    onInsertReference,
+     onSendAppMessage,
+     onAppFullscreenChange,
+     onFileDownload,
+diff --git a/apps/web/src/components/chat/TimelineAssistantRows.tsx b/apps/web/src/components/chat/TimelineAssistantRows.tsx
+index ad8201eb..550203d9 100644
+--- a/apps/web/src/components/chat/TimelineAssistantRows.tsx
++++ b/apps/web/src/components/chat/TimelineAssistantRows.tsx
+@@ -431,7 +431,7 @@ export function HtmlRenderTimelineRow({
+   row: Extract<TimelineRow, { kind: "html-render" }>;
+ }) {
+   const ctx = use(TimelineRowCtx);
+-  const { onAppFullscreenChange } = ctx;
++  const { onAppFullscreenChange, threadRef, onInsertReference } = ctx;
+   const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
+ 
+   if (ctx.renderHtmlRender) {
+@@ -443,7 +443,10 @@ export function HtmlRenderTimelineRow({
+         key={row.htmlRender.attachmentId}
+         environmentId={ctx.activeThreadEnvironmentId}
+         htmlRender={row.htmlRender}
+-        threadRef={ctx.threadRef ?? undefined}
++        threadRef={threadRef ?? undefined}
++        onInsertReference={
++          threadRef && onInsertReference ? (text) => onInsertReference(threadRef, text) : undefined
++        }
+         onFullscreenChange={onFullscreenChange}
+       />
+     </div>
+diff --git a/apps/web/src/components/chat/timelineRowContext.ts b/apps/web/src/components/chat/timelineRowContext.ts
+index 8d9e95c4..a04144d8 100644
+--- a/apps/web/src/components/chat/timelineRowContext.ts
++++ b/apps/web/src/components/chat/timelineRowContext.ts
+@@ -27,6 +27,7 @@ import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplat
+ import type { PendingApproval } from "../../session-logic";
+ import { type ChatFileAttachment } from "../../types";
+ import { type ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
++import type { ChatComposerHandle } from "./ChatComposer";
+ import { type AssistantCitationTarget } from "./AssistantCitationSource";
+ import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
+ import { type TimestampFormat } from "@t3tools/contracts/settings";
+@@ -73,6 +74,7 @@ export interface TimelineRowSharedState {
+   activeThreadEnvironmentId: EnvironmentId;
+   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
+   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
++  onInsertReference: ChatComposerHandle["insertReference"] | undefined;
+   onSendAppMessage: ((text: string) => Promise<void>) | undefined;
+   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;
+   onRunShellCommand: ((command: string) => void) | undefined;
+diff --git a/apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx b/apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx
+index 7ce03f40..f1a6b0ba 100644
+--- a/apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx
++++ b/apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx
+@@ -14,6 +14,7 @@ import "~/index.css";
+ import { OwnerWindowContext } from "~/lib/ownerWindow";
+ import { render } from "../../../test/render";
+ 
++import { toastManager } from "../ui/toast";
+ import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
+ import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
+ import { PreviewPositionKey } from "./previewPosition";
+@@ -46,7 +47,126 @@ const sizeChanged = (height: number) => ({
+   params: { height },
+ });
+ 
++function pickerPage() {
++  const html = `<!doctype html><button>Pick</button><button>Focus</button><script>
++    let maxLength;
++    addEventListener("message", ({source, data}) => {
++      if (source !== parent || data?.jsonrpc !== "2.0") return;
++      if (data.method === "t3/notifications/insert-reference-available") {
++        maxLength = data.params.maxLength;
++        document.querySelector("button").textContent = "Insert";
++      }
++      if (data.id !== undefined) parent.postMessage({ maxLength, reply: data }, "*");
++    });
++    document.querySelector("button").onclick = () => {
++      for (const id of ["pick", 2]) parent.postMessage({
++        jsonrpc: "2.0", id, method: "t3/insert-reference", params: { text: " B2\\r\\nRetry button " }
++      }, "*");
++    };
++  </script>`;
++  const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
++  const replies = vi.fn();
++  const listener = (event: MessageEvent) => {
++    if (event.data?.reply) replies(event.data);
++  };
++  window.addEventListener("message", listener);
++  return {
++    src,
++    replies,
++    [Symbol.dispose]() {
++      window.removeEventListener("message", listener);
++      URL.revokeObjectURL(src);
++    },
++  };
++}
++
+ describe("HtmlRenderDocument", () => {
++  it("acknowledges a focused picker once and ignores another window while the frame is active", async () => {
++    using picker = pickerPage();
++    const insert = vi.fn(() => "form" as const);
++    using toast = vi.spyOn(toastManager, "add");
++    await using screen = await render(
++      <HtmlRenderDocument src={picker.src} title="Picker" onInsertReference={insert} />,
++    );
++    const frame = page.frameLocator(screen.getByTitle("Picker"));
++    await frame.getByText("Focus").click();
++    window.postMessage(
++      { jsonrpc: "2.0", id: "other", method: "t3/insert-reference", params: { text: "Other" } },
++      "*",
++    );
++    await frame.getByText("Insert").click();
++    await vi.waitFor(() => expect(picker.replies).toHaveBeenCalledTimes(2));
++    expect(picker.replies).toHaveBeenCalledWith({
++      maxLength: 80,
++      reply: { jsonrpc: "2.0", id: "pick", result: { target: "form" } },
++    });
++    expect(picker.replies).toHaveBeenCalledWith({
++      maxLength: 80,
++      reply: { jsonrpc: "2.0", id: 2, error: expect.any(Object) },
++    });
++    expect(insert).toHaveBeenCalledExactlyOnceWith("B2 Retry button");
++    expect(toast).toHaveBeenCalledExactlyOnceWith({
++      type: "success",
++      title: "Added to your answer",
++      description: "B2 Retry button",
++    });
++    await expect.element(screen.getByTitle("Picker")).toHaveFocus();
++  });
++
++  it.each(["copy only", "no activation", "composer refusal"])(
++    "answers with an error for %s",
++    async (reason) => {
++      using picker = pickerPage();
++      const insert = vi.fn(() => null);
++      await using screen = await render(
++        <HtmlRenderDocument
++          src={picker.src}
++          title="Picker"
++          onInsertReference={reason === "copy only" ? undefined : insert}
++        />,
++      );
++      using _activation =
++        reason === "no activation"
++          ? vi.spyOn(navigator.userActivation, "isActive", "get").mockReturnValue(false)
++          : undefined;
++      const frame = page.frameLocator(screen.getByTitle("Picker"));
++      await frame.getByText(reason === "copy only" ? "Pick" : "Insert").click();
++      await vi.waitFor(() =>
++        expect(picker.replies).toHaveBeenCalledWith({
++          maxLength: reason === "copy only" ? undefined : 80,
++          reply: {
++            jsonrpc: "2.0",
++            id: "pick",
++            error: { code: expect.any(Number), message: expect.any(String) },
++          },
++        }),
++      );
++      expect(insert).toHaveBeenCalledTimes(reason === "composer refusal" ? 2 : 0);
++    },
++  );
++
++  it("inserts from the full-screen dialog", async () => {
++    using picker = pickerPage();
++    await using _screen = await render(
++      <HtmlRenderDialog
++        src={picker.src}
++        htmlRender={{ attachmentId: "picker", title: "Picker", height: 300 }}
++        onInsertReference={() => "composer"}
++        onClose={vi.fn()}
++      />,
++    );
++    await page
++      .frameLocator(page.getByRole("dialog").getByTitle("Picker"))
++      .getByText("Insert")
++      .click();
++    await vi.waitFor(() =>
++      expect(picker.replies).toHaveBeenCalledWith({
++        maxLength: 80,
++        reply: { jsonrpc: "2.0", id: "pick", result: { target: "composer" } },
++      }),
++    );
++  });
++
+   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
+     const reported = vi.fn();
+     const listener = new AbortController();
+@@ -165,11 +285,19 @@ describe("HtmlRenderDocument", () => {
+     await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("}"));
+   });
+ 
+-  it("forwards Ctrl+F from a focused HTML render inside a thread pop-out", async () => {
++  it("inserts a reference and forwards Ctrl+F from a focused HTML render inside a thread pop-out", async () => {
+     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><p>Ready</p><script>
+       addEventListener("message", (event) => {
++        if (event.source !== parent) return;
+         if (event.data?.params?.shortcuts) parent.postMessage("shortcuts-received", "*");
++        if (event.data?.method === "t3/notifications/insert-reference-available") {
++          document.onclick = () => parent.postMessage({
++            jsonrpc: "2.0", id: 1, method: "t3/insert-reference", params: {text: "A1"}
++          }, "*");
++          parent.postMessage("picker-ready", "*");
++        }
++        if (event.data?.result?.target === "composer") parent.postMessage("inserted", "*");
+       });
+     </script></body></html>`);
+     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+@@ -181,9 +309,13 @@ describe("HtmlRenderDocument", () => {
+     using _popout = { [Symbol.dispose]: () => popout.remove() };
+     const popoutWindow = popout.contentWindow;
+     if (popoutWindow === null) throw new Error("expected pop-out iframe window");
++    const pickerReady = vi.fn();
++    const inserted = vi.fn();
+     const receivedShortcuts = vi.fn();
+     const onPopoutMessage = (event: MessageEvent) => {
+       if (event.data === "shortcuts-received") receivedShortcuts();
++      if (event.data === "picker-ready") pickerReady();
++      if (event.data === "inserted") inserted();
+     };
+     popoutWindow.addEventListener("message", onPopoutMessage);
+     using _listener = {
+@@ -193,7 +325,7 @@ describe("HtmlRenderDocument", () => {
+     await using _screen = await render(
+       createPortal(
+         <OwnerWindowContext value={popoutWindow}>
+-          <HtmlRenderDocument src={src} title="Pop-out keys" />
++          <HtmlRenderDocument src={src} title="Pop-out keys" onInsertReference={() => "composer"} />
+         </OwnerWindowContext>,
+         popoutWindow.document.body,
+       ),
+@@ -205,6 +337,7 @@ describe("HtmlRenderDocument", () => {
+     renderFrame.addEventListener("keydown", (event) => forwarded(event.key));
+ 
+     await vi.waitFor(() => expect(receivedShortcuts).toHaveBeenCalled());
++    await vi.waitFor(() => expect(pickerReady).toHaveBeenCalled());
+     const outer = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+     const popoutBox = popout.getBoundingClientRect();
+     const renderBox = renderFrame.getBoundingClientRect();
+@@ -221,6 +354,7 @@ describe("HtmlRenderDocument", () => {
+       });
+     }
+     await vi.waitFor(() => expect(popoutWindow.document.activeElement).toBe(renderFrame));
++    await vi.waitFor(() => expect(inserted).toHaveBeenCalledOnce());
+     // Ctrl (2); as by default, mod+f is bound to both chat.find and preview.find.
+     for (const type of ["rawKeyDown", "keyUp"] as const) {
+       await cdp().send("Input.dispatchKeyEvent", {
+diff --git a/apps/web/src/components/files/BrowserDocumentFrame.tsx b/apps/web/src/components/files/BrowserDocumentFrame.tsx
+index 2f099757..c430130a 100644
+--- a/apps/web/src/components/files/BrowserDocumentFrame.tsx
++++ b/apps/web/src/components/files/BrowserDocumentFrame.tsx
+@@ -18,6 +18,8 @@ import {
+   htmlRenderThemeMessage,
+   htmlRenderHeightFollower,
+   htmlRenderResult,
++  htmlRenderInsertReferenceAvailable,
++  readHtmlRenderInsertReferenceRequest,
+   readHtmlRenderContentHeight,
+   readHtmlRenderImageRequest,
+   readHtmlRenderKeyDown,
+@@ -39,6 +41,8 @@ import {
+   useRef,
+   useState,
+ } from "react";
++import { useGT } from "gt-react";
++import { toastManager } from "../ui/toast";
+ import { isElectron } from "~/env";
+ import { FileSurfaceLoading } from "./fileSurfaceChrome";
+ import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
+@@ -345,8 +349,11 @@ function FileDocument(props: {
+   );
+ }
+ 
++export type InsertReference = (text: string) => "form" | "composer" | null;
++
+ /** Keep the initial URL while mounted; re-signing must not reload the page. */
+ export function HtmlRenderDocument(props: {
++  readonly onInsertReference?: InsertReference | undefined;
+   readonly src: string;
+   readonly title: string;
+   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
+@@ -359,6 +366,8 @@ export function HtmlRenderDocument(props: {
+   /** Reports fullscreen changes so virtualized rows can stay mounted. */
+   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+ }) {
++  const gt = useGT();
++  const nextInsertAt = useRef(0);
+   const theme = useHtmlRenderTheme();
+   const internalFrameRef = useRef<HTMLIFrameElement>(null);
+   const frameRef = props.frameRef ?? internalFrameRef;
+@@ -414,6 +423,18 @@ export function HtmlRenderDocument(props: {
+   };
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
+   useEffect(postShortcuts, [blocked, shortcuts]);
++  const canInsertReference = props.onInsertReference !== undefined;
++  const postInsertAvailable = () => {
++    const frame = frameRef.current;
++    if (!canInsertReference || !frame?.contentWindow) return;
++    postMessageFrom(
++      frame.ownerDocument.defaultView ?? window,
++      frame.contentWindow,
++      htmlRenderInsertReferenceAvailable,
++    );
++  };
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells a loaded sandboxed page when the thread becomes writable
++  useEffect(postInsertAvailable, [canInsertReference, frameRef]);
+   // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
+   // shortcut.
+   const isShortcut = useEffectEvent(
+@@ -461,7 +482,7 @@ export function HtmlRenderDocument(props: {
+     onFullscreenChange?.(true);
+     return () => onFullscreenChange?.(false);
+   }, [expandedImage, onFullscreenChange]);
+-  // Links, keys and images require frame focus and recent reader activity: a page can take
++  // Insertions, links, keys and images require frame focus and recent reader activity: a page can take
+   // focus by script, so this blocks opens on load, though not a page that waits for the
+   // reader's next input.
+   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
+@@ -470,14 +491,46 @@ export function HtmlRenderDocument(props: {
+       props.onContentHeight?.(followHeight(height, event.timeStamp));
+       return;
+     }
+-    if (frame.ownerDocument.activeElement !== frame) return;
++    const view = frame.ownerDocument.defaultView ?? window;
++    const focused = frame.ownerDocument.activeElement === frame;
++    const request = readHtmlRenderInsertReferenceRequest(event.data);
++    if (request) {
++      const page = frame.contentWindow;
++      if (!page) return;
++      const { id, text } = request;
++      const now = view.performance.now();
++      const target =
++        text !== null &&
++        focused &&
++        view.navigator.userActivation?.isActive &&
++        now >= nextInsertAt.current
++          ? props.onInsertReference?.(text)
++          : null;
++      if (!target || text === null) {
++        postMessageFrom(view, page, {
++          jsonrpc: "2.0",
++          id,
++          // oxlint-disable-next-line t3code/no-untranslated-copy -- JSON-RPC diagnostic for the page.
++          error: { code: -32000, message: "Reference not inserted" },
++        });
++        return;
++      }
++      nextInsertAt.current = now + 500;
++      postMessageFrom(view, page, { jsonrpc: "2.0", id, result: { target } });
++      toastManager.add({
++        type: "success",
++        title: target === "form" ? gt`Added to your answer` : gt`Added to your message`,
++        description: text,
++      });
++      return;
++    }
++    if (!focused) return;
+     const key = readHtmlRenderKeyDown(event.data);
+     // Escape does not grant transient user activation.
+     if (key?.key === "Escape") {
+       if (expandedImage === null) props.onUnhandledEscape?.();
+       return;
+     }
+-    const view = frame.ownerDocument.defaultView ?? window;
+     if (view.navigator.userActivation?.isActive === false) return;
+     const linkRequest = readHtmlRenderLinkRequest(event.data);
+     if (linkRequest !== undefined) {
+@@ -535,6 +588,7 @@ export function HtmlRenderDocument(props: {
+           // Covers a theme change that landed while the page was loading.
+           postTheme();
+           postShortcuts();
++          postInsertAvailable();
+         }}
+         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
+         className={cn("border-0 scheme-light", props.className)}
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index 99f390ea..e20e141e 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -12553,6 +12553,8 @@
+   "7b05d792ad825483": "Dieser Ordner ist leer.",
+   "0a698dff05246810": "Diese Tabelle ist leer.",
+   "a52678523d189f7b": "Diese Datenbank hat keine lesbaren Tabellen.",
++  "c004811baefbf49d": "Deiner Antwort hinzugefügt",
++  "85855994f4d418a1": "Deiner Nachricht hinzugefügt",
+   "848822d3afa775b2": "Lesegröße verringern",
+   "5d389cb6fccc8743": "Lesegröße erhöhen",
+   "2344a4d2b1304376": "Lesegröße zurücksetzen",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 91f4908f..b7e9211c 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -12229,6 +12229,8 @@
+   "7b05d792ad825483": "This folder is empty.",
+   "0a698dff05246810": "This table is empty.",
+   "a52678523d189f7b": "This database has no readable tables.",
++  "c004811baefbf49d": "Added to your answer",
++  "85855994f4d418a1": "Added to your message",
+   "848822d3afa775b2": "Decrease reading size",
+   "5d389cb6fccc8743": "Increase reading size",
+   "2344a4d2b1304376": "Reset reading size",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index ed2f34fb..f9071ac7 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -12422,6 +12422,8 @@
+   "7b05d792ad825483": "Esta carpeta está vacía.",
+   "0a698dff05246810": "Esta tabla está vacía.",
+   "a52678523d189f7b": "Esta base de datos no tiene tablas legibles.",
++  "c004811baefbf49d": "Se añadió a tu respuesta",
++  "85855994f4d418a1": "Se añadió a tu mensaje",
+   "848822d3afa775b2": "Reducir el tamaño de lectura",
+   "5d389cb6fccc8743": "Aumentar el tamaño de lectura",
+   "2344a4d2b1304376": "Restablecer el tamaño de lectura",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 9d973a44..5879d895 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -12502,6 +12502,8 @@
+   "7b05d792ad825483": "Ce dossier est vide.",
+   "0a698dff05246810": "Cette table est vide.",
+   "a52678523d189f7b": "Cette base de données n’a aucune table lisible.",
++  "c004811baefbf49d": "Ajouté à votre réponse",
++  "85855994f4d418a1": "Ajouté à votre message",
+   "848822d3afa775b2": "Réduire la taille de lecture",
+   "5d389cb6fccc8743": "Augmenter la taille de lecture",
+   "2344a4d2b1304376": "Réinitialiser la taille de lecture",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 54953674..077e7553 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -11883,6 +11883,8 @@
+   "7b05d792ad825483": "このフォルダーは空です。",
+   "0a698dff05246810": "このテーブルは空です。",
+   "a52678523d189f7b": "このデータベースには読み取り可能なテーブルがありません。",
++  "c004811baefbf49d": "回答に追加しました",
++  "85855994f4d418a1": "メッセージに追加しました",
+   "848822d3afa775b2": "表示サイズを小さくする",
+   "5d389cb6fccc8743": "表示サイズを大きくする",
+   "2344a4d2b1304376": "表示サイズをリセット",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 53431a5e..6636cb3d 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -11731,6 +11731,8 @@
+   "7b05d792ad825483": "이 폴더는 비어 있습니다.",
+   "0a698dff05246810": "이 테이블은 비어 있습니다.",
+   "a52678523d189f7b": "이 데이터베이스에는 읽을 수 있는 테이블이 없습니다.",
++  "c004811baefbf49d": "답변에 추가했습니다",
++  "85855994f4d418a1": "메시지에 추가했습니다",
+   "848822d3afa775b2": "글자 크기 줄이기",
+   "5d389cb6fccc8743": "글자 크기 키우기",
+   "2344a4d2b1304376": "글자 크기 초기화",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 930bc8e0..90a401b9 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -13503,6 +13503,8 @@
+   "7b05d792ad825483": "Ten folder jest pusty.",
+   "0a698dff05246810": "Ta tabela jest pusta.",
+   "a52678523d189f7b": "Ta baza danych nie ma czytelnych tabel.",
++  "c004811baefbf49d": "Dodano do Twojej odpowiedzi",
++  "85855994f4d418a1": "Dodano do Twojej wiadomości",
+   "848822d3afa775b2": "Zmniejsz rozmiar czytania",
+   "5d389cb6fccc8743": "Zwiększ rozmiar czytania",
+   "2344a4d2b1304376": "Resetuj rozmiar czytania",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 892ef4ab..7732fe6b 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -12456,6 +12456,8 @@
+   "7b05d792ad825483": "Esta pasta está vazia.",
+   "0a698dff05246810": "Esta tabela está vazia.",
+   "a52678523d189f7b": "Este banco de dados não tem tabelas legíveis.",
++  "c004811baefbf49d": "Adicionado à sua resposta",
++  "85855994f4d418a1": "Adicionado à sua mensagem",
+   "848822d3afa775b2": "Diminuir tamanho de leitura",
+   "5d389cb6fccc8743": "Aumentar tamanho de leitura",
+   "2344a4d2b1304376": "Redefinir tamanho de leitura",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index f32c404d..b08e7e31 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -13424,6 +13424,8 @@
+   "7b05d792ad825483": "Эта папка пуста.",
+   "0a698dff05246810": "Эта таблица пуста.",
+   "a52678523d189f7b": "В этой базе данных нет читаемых таблиц.",
++  "c004811baefbf49d": "Добавлено в ваш ответ",
++  "85855994f4d418a1": "Добавлено в ваше сообщение",
+   "848822d3afa775b2": "Уменьшить размер текста",
+   "5d389cb6fccc8743": "Увеличить размер текста",
+   "2344a4d2b1304376": "Сбросить размер текста",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index 0a95ad3d..74eb16ec 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -12368,6 +12368,8 @@
+   "7b05d792ad825483": "Den här mappen är tom.",
+   "0a698dff05246810": "Den här tabellen är tom.",
+   "a52678523d189f7b": "Den här databasen har inga läsbara tabeller.",
++  "c004811baefbf49d": "Tillagt i ditt svar",
++  "85855994f4d418a1": "Tillagt i ditt meddelande",
+   "848822d3afa775b2": "Minska textstorleken för läsning",
+   "5d389cb6fccc8743": "Öka textstorleken för läsning",
+   "2344a4d2b1304376": "Återställ textstorleken för läsning",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index d67c73fd..f95bea1d 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -11471,6 +11471,8 @@
+   "7b05d792ad825483": "此文件夹为空。",
+   "0a698dff05246810": "此表为空。",
+   "a52678523d189f7b": "此数据库没有可读取的表。",
++  "c004811baefbf49d": "已添加到你的回答",
++  "85855994f4d418a1": "已添加到你的消息",
+   "848822d3afa775b2": "减小阅读字号",
+   "5d389cb6fccc8743": "增大阅读字号",
+   "2344a4d2b1304376": "重置阅读字号",
+diff --git a/packages/shared/src/htmlRender.test.ts b/packages/shared/src/htmlRender.test.ts
+index 3b4758c0..e787c5cf 100644
+--- a/packages/shared/src/htmlRender.test.ts
++++ b/packages/shared/src/htmlRender.test.ts
+@@ -4,12 +4,57 @@ import {
+   htmlRenderFrameHeight,
+   injectHtmlRenderBootstrap,
+   readHtmlRenderImageRequest,
++  readHtmlRenderInsertReferenceRequest,
+   readHtmlRenderLinkRequest,
+ } from "./htmlRender.ts";
+ import { htmlRenderFromToolItem } from "./toolOutput.ts";
+ 
+ const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
+ 
++describe("readHtmlRenderInsertReferenceRequest", () => {
++  const request = { jsonrpc: "2.0", id: 0, method: "t3/insert-reference" };
++
++  it.each([
++    ["  B2\r\n\nRetry button  ", "B2 Retry button"],
++    ["2 – Réessayer (确认)", "2 – Réessayer (确认)"],
++    ["  " + "𐐀".repeat(80), "𐐀".repeat(80)],
++  ])("cleans a plain label %s", (text, expected) => {
++    expect(readHtmlRenderInsertReferenceRequest({ ...request, params: { text } })).toEqual({
++      id: 0,
++      text: expected,
++    });
++  });
++
++  it.each([
++    null,
++    "",
++    " \r\n ",
++    "A".repeat(81),
++    "B2\tRetry",
++    "\u2028Retry",
++    "A\u2029B",
++    "A\u202eB",
++    "A\u2066B",
++    "A\u0000B",
++    "/run",
++    "B2 /run",
++    "https://example.org",
++    ...Array.from("\x60[]<>@$#*\\", (char) => "B2 " + char + "button"),
++  ])("keeps the id for refused input %j", (text) => {
++    expect(readHtmlRenderInsertReferenceRequest({ ...request, params: { text } })).toEqual({
++      id: 0,
++      text: null,
++    });
++  });
++
++  it("ignores unrelated messages and invalid ids", () => {
++    expect(
++      readHtmlRenderInsertReferenceRequest({ ...request, method: "ui/open-link" }),
++    ).toBeUndefined();
++    expect(readHtmlRenderInsertReferenceRequest({ ...request, id: null })).toBeUndefined();
++  });
++});
++
+ describe("htmlRenderFrameHeight", () => {
+   const responsive = {
+     attachmentId: "a",
+diff --git a/packages/shared/src/htmlRender.ts b/packages/shared/src/htmlRender.ts
+index 44a6a40d..2029cb9d 100644
+--- a/packages/shared/src/htmlRender.ts
++++ b/packages/shared/src/htmlRender.ts
+@@ -8,6 +8,8 @@ import { GENERIC_MIME_TYPES } from "./image.ts";
+ import {
+   HOST_CONTEXT_CHANGED_METHOD,
+   OPEN_LINK_METHOD,
++  INSERT_REFERENCE_METHOD,
++  INSERT_REFERENCE_AVAILABLE_METHOD,
+   SIZE_CHANGED_METHOD,
+   SHORTCUTS_METHOD,
+   KEY_DOWN_METHOD,
+@@ -334,6 +336,38 @@ export function htmlRenderHeightFollower() {
+   };
+ }
+ 
++const MAX_REFERENCE_LENGTH = 80;
++
++export const htmlRenderInsertReferenceAvailable = {
++  jsonrpc: "2.0",
++  method: INSERT_REFERENCE_AVAILABLE_METHOD,
++  params: { maxLength: MAX_REFERENCE_LENGTH },
++} as const;
++
++function cleanReferenceText(value: unknown): string | null {
++  if (typeof value !== "string") return null;
++  const line = value.replace(/[\r\n]+/g, " ");
++  // Check before trimming so a control or line separator at either edge is still refused.
++  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(line)) return null;
++  const text = line.trim();
++  if (text.length > MAX_REFERENCE_LENGTH * 2 || Array.from(text).length > MAX_REFERENCE_LENGTH)
++    return null;
++  return /^[\p{L}\p{Nd}][\p{L}\p{M}\p{Nd} .,:;!?'"’“”()&+_%–—-]*$/u.test(text) ? text : null;
++}
++
++// Preserve a valid request id even when the page needs an error so it can offer Copy.
++export function readHtmlRenderInsertReferenceRequest(data: unknown) {
++  if (typeof data !== "object" || data === null) return undefined;
++  const { jsonrpc, id, method, params } = data as Record<string, unknown>;
++  if (jsonrpc !== "2.0" || method !== INSERT_REFERENCE_METHOD) return undefined;
++  if (typeof id !== "string" && !(typeof id === "number" && Number.isFinite(id))) return undefined;
++  const text =
++    typeof params === "object" && params !== null && "text" in params
++      ? cleanReferenceText(params.text)
++      : null;
++  return { id, text };
++}
++
+ export function readHtmlRenderLinkRequest(data: unknown):
+   | {
+       readonly id: string | number;
+diff --git a/packages/shared/src/htmlRender/protocol.ts b/packages/shared/src/htmlRender/protocol.ts
+index c81392e4..b5979ffc 100644
+--- a/packages/shared/src/htmlRender/protocol.ts
++++ b/packages/shared/src/htmlRender/protocol.ts
+@@ -1,4 +1,6 @@
+ export const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
++export const INSERT_REFERENCE_METHOD = "t3/insert-reference";
++export const INSERT_REFERENCE_AVAILABLE_METHOD = "t3/notifications/insert-reference-available";
+ export const OPEN_LINK_METHOD = "ui/open-link";
+ export const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
+ // Custom bridge forwards app shortcuts because focused frames otherwise capture them.

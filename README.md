@@ -65,6 +65,11 @@ decisions.
   - `122-pr-watch-automerge-quiet`, no checks-passed wake for a watched pull
     request while auto-merge is on, authorized by Morgan on 2026-12-22 in
     [t3code-patches#122](https://github.com/Mgdev-25/t3code-patches/issues/122).
+  - `82-html-render-insert-ref`, letting the element picker of an `html_render`
+    mockup put its reference into the open question form's text box, or into the
+    message box when no form is open, on web and desktop only and never sending
+    it, requested by Morgan on 2026-12-06 in
+    [t3code-patches issue 82](https://github.com/Mgdev-25/t3code-patches/issues/82).
 - `.github/workflows/nightly.yml` runs with no model. Its cron asks for a run
   every 30 minutes, but GitHub drops most of these runs. So the Shell timer
   `patch-store-gate` on Morgan's PC also starts it for each new nightly with no
