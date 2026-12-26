@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 587651dd..17a6b690 100644
+index 4e863c94..752b6b6f 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -155,6 +155,7 @@ import * as Deferred from "effect/Deferred";
+@@ -160,6 +160,7 @@ import * as Deferred from "effect/Deferred";
  import * as Duration from "effect/Duration";
  import * as Effect from "effect/Effect";
  import * as Exit from "effect/Exit";
@@ -10,7 +10,7 @@ index 587651dd..17a6b690 100644
  import * as FiberMap from "effect/FiberMap";
  import * as FiberSet from "effect/FiberSet";
  import * as FileSystem from "effect/FileSystem";
-@@ -254,6 +255,7 @@ import {
+@@ -259,6 +260,7 @@ import {
    threadShellFromProjection,
    ProjectionStoreV2,
    type ProjectionRecordField,
@@ -18,7 +18,7 @@ index 587651dd..17a6b690 100644
    type ProjectionTimelinePage,
    type ProjectionTimelinePageOptions,
    type ProjectionRecordFilter,
-@@ -1235,6 +1237,9 @@ function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]
+@@ -1271,6 +1273,9 @@ function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]
    );
  }
  
@@ -28,7 +28,7 @@ index 587651dd..17a6b690 100644
  function delegatedTaskTerminalStatus(
    status: OrchestrationV2Run["status"],
  ): OrchestrationV2Subagent["status"] | null {
-@@ -2061,6 +2066,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2148,6 +2153,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    >();
    const messageIntake = yield* KeyedLock.make<ThreadId>();
    const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
@@ -45,7 +45,7 @@ index 587651dd..17a6b690 100644
    // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
    const { managedPolicy } = serverSettings;
    const runtimeModeCeiling: RuntimeModeCeiling | undefined =
-@@ -2591,7 +2606,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2689,7 +2704,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
  
    const offerDelegatedCompletionDelivery =
      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -59,7 +59,7 @@ index 587651dd..17a6b690 100644
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -2623,9 +2643,109 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2724,9 +2744,109 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
            return;
        }
@@ -163,13 +163,13 @@ index 587651dd..17a6b690 100644
          providerThreadIds: parentRun.providerThreadId === null ? [] : [parentRun.providerThreadId],
        });
 +      // After the last read that can fail, so a failed release keeps its timer.
-+      const held = heldCompletionDeliveries.get(delivery.messageId);
++      const heldDelivery = heldCompletionDeliveries.get(delivery.messageId);
 +      heldCompletionDeliveries.delete(delivery.messageId);
-+      if (held !== undefined) yield* Fiber.interrupt(held.fiber);
++      if (heldDelivery !== undefined) yield* Fiber.interrupt(heldDelivery.fiber);
        const providerThread =
          parentRun.providerThreadId === null
            ? undefined
-@@ -2650,6 +2770,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2751,6 +2871,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        });
      });
  
@@ -193,7 +193,7 @@ index 587651dd..17a6b690 100644
    const offerDelegatedCompletionDeliveries =
      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
      Effect.fnUntraced(function* (threadId: ThreadId) {
-@@ -18400,6 +18537,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -18732,6 +18869,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                  },
                ]),
          ]);
@@ -201,7 +201,7 @@ index 587651dd..17a6b690 100644
          return;
        }
        // A follow-up ends with the work it awaits, as the original task does. A cancelled task
-@@ -18648,8 +18786,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -18980,8 +19118,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
        yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
  
@@ -221,7 +221,7 @@ index 587651dd..17a6b690 100644
        }
      },
    );
-@@ -20301,13 +20448,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -20687,13 +20834,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      ) {
        yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.threadId));
      }
@@ -264,7 +264,7 @@ index 587651dd..17a6b690 100644
        isUnobservedAcknowledgement(command)
      ) {
        yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
-@@ -20976,6 +21148,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -21424,6 +21596,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      Effect.forkScoped,
    );
  
@@ -315,18 +315,18 @@ index 587651dd..17a6b690 100644
      // Settle unread steers first. Stop can discard one without another run update to notify the parent.
      yield* projectionStore.getRecoveryThreadIds("unread-steers").pipe(
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index a64ec7d3..d144eb07 100644
+index 3c736b99..c36f11c0 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-@@ -53,6 +53,7 @@ import type {
+@@ -55,6 +55,7 @@ import type {
    OrchestrationV2Run,
    OrchestrationV2ShellSnapshot,
    OrchestrationV2RuntimeRequest,
 +  OrchestrationV2DomainEvent,
  } from "@t3tools/contracts/orchestrationV2";
  import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
- import * as Effect from "effect/Effect";
-@@ -121,6 +122,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+ import type { ServerProvider } from "@t3tools/contracts/server";
+@@ -132,6 +133,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
  import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
  import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
  import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -335,7 +335,7 @@ index a64ec7d3..d144eb07 100644
  import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
  
  const layerProjectSetupScriptRunnerNoScript = Layer.succeed(
-@@ -6687,3 +6690,1053 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
+@@ -7159,3 +7162,1053 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
      );
    },
  );

@@ -319,7 +319,7 @@ index 047a3222..1f4ce973 100644
    const previous = getClientSettings();
    using cleanup = new DisposableStack();
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-index 62c2aa88..e92c49a9 100644
+index ff19ac87..dcf05958 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 @@ -42,6 +42,7 @@ import {
@@ -343,8 +343,8 @@ index 62c2aa88..e92c49a9 100644
 +function CleanupModelRow({ fallback = false }: { readonly fallback?: boolean }) {
    const setting = useSearchableSetting();
    const gt = useGT();
-   const { environment, connectedEnvironments, configPending } = useSettingsScope();
-@@ -586,20 +590,30 @@ function CleanupModelRow() {
+   const {
+@@ -592,20 +596,30 @@ function CleanupModelRow() {
      projectId: null,
      selections: [
        settings.speechPostProcessingModelSelection,
@@ -380,7 +380,7 @@ index 62c2aa88..e92c49a9 100644
      },
      textGenerationProviders,
    );
-@@ -620,20 +634,26 @@ function CleanupModelRow() {
+@@ -626,20 +640,26 @@ function CleanupModelRow() {
      if (reason) {
        toastManager.add({
          type: "error",
@@ -413,7 +413,7 @@ index 62c2aa88..e92c49a9 100644
        control={
          connectedEnvironments.length === 0 ? (
            <span className="text-sm text-muted-foreground">
-@@ -678,17 +698,19 @@ function CleanupModelRow() {
+@@ -684,10 +704,10 @@ function CleanupModelRow() {
                checked={dedicated}
                disabled={!dedicated && !hasProvider}
                onCheckedChange={(checked) =>
@@ -421,11 +421,15 @@ index 62c2aa88..e92c49a9 100644
 -                  speechPostProcessingModelSelection: checked
 +                save(
 +                  checked
-                     ? createModelSelection(
-                         settings.textGenerationModelSelection.instanceId,
-                         settings.textGenerationModelSelection.model,
-                         settings.textGenerationModelSelection.options,
-                       )
+                     ? separateModelSeed({
+-                        key: "speechPostProcessingModelSelection",
++                        key,
+                         targets: scopeTargets,
+                         source: target,
+                         settings,
+@@ -696,9 +716,11 @@ function CleanupModelRow() {
+                         preferred: selection,
+                       })
                      : null,
 -                })
 +                )
@@ -437,7 +441,7 @@ index 62c2aa88..e92c49a9 100644
              />
            </div>
          )
-@@ -1571,6 +1593,8 @@ export function VoiceSettingsPanel() {
+@@ -1586,6 +1608,8 @@ export function VoiceSettingsPanel() {
              : undefined,
          "speech-post-processing-model":
            cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
@@ -446,7 +450,7 @@ index 62c2aa88..e92c49a9 100644
          "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
        }}
      >
-@@ -2078,6 +2102,7 @@ export function VoiceSettingsPanel() {
+@@ -2094,6 +2118,7 @@ export function VoiceSettingsPanel() {
                  ) : null}
                </SettingsRow>
                {settingsScope !== null ? <CleanupModelRow /> : null}
@@ -455,10 +459,10 @@ index 62c2aa88..e92c49a9 100644
                  {...setting("speech-correction-word")}
                  title={gt`Correction cue`}
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index fa325684..750e14b0 100644
+index a00f440c..4835219f 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -746,6 +746,13 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -762,6 +762,13 @@ const SETTINGS_SEARCH_ITEMS = [
      scope: "environment",
      searchTerms: [msg("speech voice transcript cleanup provider model post-processing")],
    },
@@ -473,10 +477,10 @@ index fa325684..750e14b0 100644
      id: "speech-correction-word",
      title: msg("Correction cue"),
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index f09eafb1..ef061cdd 100644
+index cda91626..e8e6babd 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -11591,9 +11591,13 @@
+@@ -11609,9 +11609,13 @@
    "7fe127faedc0decb": "Wird von allen verwendet, die in dieser Umgebung diktieren.",
    "f7f02a74c7e47854": "Projektwörterbuch",
    "d2ab60edcbe5bf62": "gemeinsames Wörterbuch",
@@ -490,7 +494,7 @@ index f09eafb1..ef061cdd 100644
    "cb68cc443bde7c35": "Separates Bereinigungsmodell verwenden",
    "75449ad90d0c0de2": "Transkriptionsmodelle konnten nicht geladen werden",
    "64b7380f4187297c": "Die Spracherkennung ist gerade beschäftigt.",
-@@ -11895,6 +11899,7 @@
+@@ -11908,6 +11912,7 @@
    "81770023a27be38a": "sprache spracheingabe transkription vokabular namen glossar alias",
    "85ee6e84044167f7": "sprache spracheingabe transkription vokabular gemeinsames wörterbuch team umgebung glossar",
    "a50d607b7b8b5313": "sprache spracheingabe transkript bereinigung anbieter modell nachbearbeitung",
@@ -499,10 +503,10 @@ index f09eafb1..ef061cdd 100644
    "dcbb63960222cddf": "spracheingabe sprache vad silero pausen rauschen",
    "69b0b58c2f98cecc": "spracheingabe sprache transkription zögern äh ähm bereinigung",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 784b1f38..cc816b20 100644
+index 706279ef..1c107e39 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -10807,9 +10807,13 @@
+@@ -10825,9 +10825,13 @@
    "7fe127faedc0decb": "Used by everyone who dictates on this environment.",
    "f7f02a74c7e47854": "project dictionary",
    "d2ab60edcbe5bf62": "shared dictionary",
@@ -516,7 +520,7 @@ index 784b1f38..cc816b20 100644
    "cb68cc443bde7c35": "Use a separate cleanup model",
    "75449ad90d0c0de2": "Could not load transcription models",
    "64b7380f4187297c": "The speech engine is busy.",
-@@ -11111,6 +11115,7 @@
+@@ -11124,6 +11128,7 @@
    "81770023a27be38a": "speech voice transcription vocabulary names glossary alias",
    "85ee6e84044167f7": "speech voice transcription vocabulary shared dictionary team environment glossary",
    "a50d607b7b8b5313": "speech voice transcript cleanup provider model post-processing",
@@ -525,10 +529,10 @@ index 784b1f38..cc816b20 100644
    "dcbb63960222cddf": "voice speech vad silero pauses noise",
    "69b0b58c2f98cecc": "voice speech transcription hesitation um uh cleanup",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 2a982043..54937a66 100644
+index 415ce884..02eeaac1 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -11337,9 +11337,13 @@
+@@ -11355,9 +11355,13 @@
    "7fe127faedc0decb": "Lo usan todos los que dictan en este entorno.",
    "f7f02a74c7e47854": "diccionario del proyecto",
    "d2ab60edcbe5bf62": "diccionario compartido",
@@ -542,7 +546,7 @@ index 2a982043..54937a66 100644
    "cb68cc443bde7c35": "Usar un modelo de limpieza distinto",
    "75449ad90d0c0de2": "No se pudieron cargar los modelos de transcripción",
    "64b7380f4187297c": "El motor de reconocimiento de voz está ocupado.",
-@@ -11641,6 +11645,7 @@
+@@ -11654,6 +11658,7 @@
    "81770023a27be38a": "voz habla transcripción vocabulario nombres glosario alias",
    "85ee6e84044167f7": "voz habla transcripción vocabulario diccionario compartido equipo entorno glosario",
    "a50d607b7b8b5313": "voz habla transcripción limpieza proveedor modelo posprocesamiento",
@@ -551,10 +555,10 @@ index 2a982043..54937a66 100644
    "dcbb63960222cddf": "voz habla vad silero pausas ruido",
    "69b0b58c2f98cecc": "voz habla transcripción vacilación eh em limpieza",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 2faff100..feecd5e3 100644
+index a0e47dfa..a47794ba 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -11400,9 +11400,13 @@
+@@ -11418,9 +11418,13 @@
    "7fe127faedc0decb": "Utilisé par tous ceux qui dictent dans cet environnement.",
    "f7f02a74c7e47854": "dictionnaire du projet",
    "d2ab60edcbe5bf62": "dictionnaire partagé",
@@ -568,7 +572,7 @@ index 2faff100..feecd5e3 100644
    "cb68cc443bde7c35": "Utiliser un modèle de nettoyage distinct",
    "75449ad90d0c0de2": "Impossible de charger les modèles de transcription",
    "64b7380f4187297c": "Le moteur de reconnaissance vocale est occupé.",
-@@ -11704,6 +11708,7 @@
+@@ -11717,6 +11721,7 @@
    "81770023a27be38a": "parole voix transcription vocabulaire noms glossaire alias",
    "85ee6e84044167f7": "parole voix transcription vocabulaire dictionnaire partagé équipe environnement glossaire",
    "a50d607b7b8b5313": "parole voix nettoyage de transcription fournisseur modèle post-traitement",
@@ -577,10 +581,10 @@ index 2faff100..feecd5e3 100644
    "dcbb63960222cddf": "voix parole vad silero pauses bruit",
    "69b0b58c2f98cecc": "voix parole transcription hésitation euh heu nettoyage",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index c0af1bea..d0246796 100644
+index e51002d1..5993e2f2 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -11417,9 +11417,13 @@
+@@ -11435,9 +11435,13 @@
    "7fe127faedc0decb": "この環境で音声入力するすべての人が使用します。",
    "f7f02a74c7e47854": "プロジェクトの辞書",
    "d2ab60edcbe5bf62": "共有辞書",
@@ -594,7 +598,7 @@ index c0af1bea..d0246796 100644
    "cb68cc443bde7c35": "整形に別のモデルを使用",
    "75449ad90d0c0de2": "文字起こしモデルを読み込めませんでした",
    "64b7380f4187297c": "音声認識エンジンは使用中です。",
-@@ -11721,6 +11725,7 @@
+@@ -11734,6 +11738,7 @@
    "81770023a27be38a": "音声 文字起こし 語彙 名前 用語集 エイリアス vocabulary",
    "85ee6e84044167f7": "音声 文字起こし 語彙 共有 辞書 チーム 環境 用語集 vocabulary",
    "a50d607b7b8b5313": "音声 文字起こし クリーンアップ プロバイダー モデル 後処理 cleanup",
@@ -603,10 +607,10 @@ index c0af1bea..d0246796 100644
    "dcbb63960222cddf": "音声 VAD Silero ポーズ ノイズ vad",
    "69b0b58c2f98cecc": "音声 文字起こし 言いよどみ えー あの クリーンアップ filler",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index cfcd7026..2d2f9f7f 100644
+index c7805a37..1060d0e4 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -10581,9 +10581,13 @@
+@@ -10599,9 +10599,13 @@
    "7fe127faedc0decb": "이 환경에서 받아쓰는 모든 사람이 사용합니다.",
    "f7f02a74c7e47854": "프로젝트 사전",
    "d2ab60edcbe5bf62": "공유 사전",
@@ -620,7 +624,7 @@ index cfcd7026..2d2f9f7f 100644
    "cb68cc443bde7c35": "별도의 정리 모델 사용",
    "75449ad90d0c0de2": "받아쓰기 모델을 불러올 수 없습니다",
    "64b7380f4187297c": "음성 인식 엔진이 사용 중입니다.",
-@@ -10885,6 +10889,7 @@
+@@ -10898,6 +10902,7 @@
    "81770023a27be38a": "음성 받아쓰기 어휘 이름 용어집 별칭",
    "85ee6e84044167f7": "음성 받아쓰기 어휘 공유 사전 팀 환경 용어집",
    "a50d607b7b8b5313": "음성 받아쓰기 다듬기 제공자 모델 후처리",
@@ -629,10 +633,10 @@ index cfcd7026..2d2f9f7f 100644
    "dcbb63960222cddf": "음성 vad silero 일시 정지 소음",
    "69b0b58c2f98cecc": "음성 받아쓰기 머뭇거림 음 어 다듬기",
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index a5e9e459..0a30f8a3 100644
+index ee9780b6..1c0a4c01 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -12020,9 +12020,13 @@
+@@ -12038,9 +12038,13 @@
    "7fe127faedc0decb": "Używany przez wszystkich, którzy dyktują w tym środowisku.",
    "f7f02a74c7e47854": "słownik projektu",
    "d2ab60edcbe5bf62": "słownik współdzielony",
@@ -646,7 +650,7 @@ index a5e9e459..0a30f8a3 100644
    "cb68cc443bde7c35": "Użyj osobnego modelu czyszczenia",
    "75449ad90d0c0de2": "Nie udało się wczytać modeli transkrypcji",
    "64b7380f4187297c": "Silnik rozpoznawania mowy jest zajęty.",
-@@ -12324,6 +12328,7 @@
+@@ -12337,6 +12341,7 @@
    "81770023a27be38a": "mowa głos transkrypcja słownik nazwy glosariusz alias",
    "85ee6e84044167f7": "mowa głos transkrypcja słownik współdzielony słownik zespół środowisko glosariusz",
    "a50d607b7b8b5313": "mowa głos transkrypt czyszczenie dostawca model przetwarzanie końcowe",
@@ -655,10 +659,10 @@ index a5e9e459..0a30f8a3 100644
    "dcbb63960222cddf": "głos mowa vad silero pauzy szum",
    "69b0b58c2f98cecc": "głos mowa transkrypcja wahanie yyy eee czyszczenie",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 009e1fa0..cb8c868f 100644
+index 3050d94f..13177c15 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -11299,9 +11299,13 @@
+@@ -11317,9 +11317,13 @@
    "7fe127faedc0decb": "Usado por todos que ditam neste ambiente.",
    "f7f02a74c7e47854": "dicionário do projeto",
    "d2ab60edcbe5bf62": "dicionário compartilhado",
@@ -672,7 +676,7 @@ index 009e1fa0..cb8c868f 100644
    "cb68cc443bde7c35": "Usar um modelo de limpeza separado",
    "75449ad90d0c0de2": "Não foi possível carregar os modelos de transcrição",
    "64b7380f4187297c": "O mecanismo de reconhecimento de fala está ocupado.",
-@@ -11603,6 +11607,7 @@
+@@ -11616,6 +11620,7 @@
    "81770023a27be38a": "fala voz transcrição vocabulário nomes glossário alias",
    "85ee6e84044167f7": "fala voz transcrição vocabulário dicionário compartilhado equipe ambiente glossário",
    "a50d607b7b8b5313": "fala voz transcrição limpeza provedor modelo pós-processamento",
@@ -681,10 +685,10 @@ index 009e1fa0..cb8c868f 100644
    "dcbb63960222cddf": "voz fala vad silero pausas ruído",
    "69b0b58c2f98cecc": "voz fala transcrição hesitação hum ãh limpeza",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 1a5f30f6..fc39e125 100644
+index 4d9f027f..174358a7 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -11978,9 +11978,13 @@
+@@ -11996,9 +11996,13 @@
    "7fe127faedc0decb": "Используется всеми, кто диктует в этом окружении.",
    "f7f02a74c7e47854": "словарь проекта",
    "d2ab60edcbe5bf62": "общий словарь",
@@ -698,7 +702,7 @@ index 1a5f30f6..fc39e125 100644
    "cb68cc443bde7c35": "Использовать отдельную модель очистки",
    "75449ad90d0c0de2": "Не удалось загрузить модели расшифровки",
    "64b7380f4187297c": "Движок распознавания речи занят.",
-@@ -12282,6 +12286,7 @@
+@@ -12295,6 +12299,7 @@
    "81770023a27be38a": "речь голос расшифровка словарь имена глоссарий псевдоним",
    "85ee6e84044167f7": "речь голос расшифровка словарь общий словарь команда окружение глоссарий",
    "a50d607b7b8b5313": "речь голос расшифровка очистка провайдер модель постобработка",
@@ -707,10 +711,10 @@ index 1a5f30f6..fc39e125 100644
    "dcbb63960222cddf": "голос речь vad silero паузы шум",
    "69b0b58c2f98cecc": "голос речь расшифровка запинки эм э очистка",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index e7fc5473..c4cd5f0f 100644
+index 07d3860e..f95c35fc 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -11081,9 +11081,13 @@
+@@ -11099,9 +11099,13 @@
    "7fe127faedc0decb": "Används av alla som dikterar i den här miljön.",
    "f7f02a74c7e47854": "projektordlistan",
    "d2ab60edcbe5bf62": "den gemensamma ordlistan",
@@ -724,7 +728,7 @@ index e7fc5473..c4cd5f0f 100644
    "cb68cc443bde7c35": "Använd en separat rensningsmodell",
    "75449ad90d0c0de2": "Kunde inte läsa in transkriberingsmodeller",
    "64b7380f4187297c": "Taligenkänningen är upptagen.",
-@@ -11385,6 +11389,7 @@
+@@ -11398,6 +11402,7 @@
    "81770023a27be38a": "tal röst transkribering ordförråd namn ordlista alias",
    "85ee6e84044167f7": "tal röst transkribering ordförråd delad ordbok team miljö ordlista",
    "a50d607b7b8b5313": "tal röst transkription rensning leverantör modell efterbearbetning",
@@ -733,10 +737,10 @@ index e7fc5473..c4cd5f0f 100644
    "dcbb63960222cddf": "röst tal vad silero pauser brus",
    "69b0b58c2f98cecc": "röst tal transkribering tvekan öh eh rensning",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 1df35f54..c56dcb13 100644
+index c3b73850..35271222 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -10365,9 +10365,13 @@
+@@ -10383,9 +10383,13 @@
    "7fe127faedc0decb": "供在此环境中使用语音输入的所有人使用。",
    "f7f02a74c7e47854": "项目词典",
    "d2ab60edcbe5bf62": "共享词典",
@@ -750,7 +754,7 @@ index 1df35f54..c56dcb13 100644
    "cb68cc443bde7c35": "使用单独的文本整理模型",
    "75449ad90d0c0de2": "无法加载转写模型",
    "64b7380f4187297c": "语音识别引擎正忙。",
-@@ -10669,6 +10673,7 @@
+@@ -10682,6 +10686,7 @@
    "81770023a27be38a": "语音 转写 词汇 名称 术语表 别名",
    "85ee6e84044167f7": "语音 转写 词汇 共享 词典 团队 环境 术语表",
    "a50d607b7b8b5313": "语音 转写 清理 提供方 模型 后处理",
@@ -759,10 +763,10 @@ index 1df35f54..c56dcb13 100644
    "dcbb63960222cddf": "语音 vad silero 停顿 噪音",
    "69b0b58c2f98cecc": "语音 转写 犹豫 嗯 呃 清理",
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index 5558b124..836d184b 100644
+index b71087de..fab21b13 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
-@@ -1598,6 +1598,10 @@ export const ServerSettings = Schema.Struct({
+@@ -1604,6 +1604,10 @@ export const ServerSettings = Schema.Struct({
    speechPostProcessingModelSelection: Schema.NullOr(ModelSelection).pipe(
      Schema.withDecodingDefault(Effect.succeed(null)),
    ),
@@ -773,7 +777,7 @@ index 5558b124..836d184b 100644
    projectAgentBrowserAccessOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
      Schema.withDecodingDefault(Effect.succeed({})),
    ),
-@@ -2405,6 +2409,7 @@ export const ServerSettingsPatch = Schema.Struct({
+@@ -2411,6 +2415,7 @@ export const ServerSettingsPatch = Schema.Struct({
    speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
    speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
    speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
