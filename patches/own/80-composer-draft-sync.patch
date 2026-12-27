@@ -1447,10 +1447,10 @@ index 1330b8fe..aad9038a 100644
    | typeof WS_METHODS.workflowsSubscribe
 diff --git a/packages/client-runtime/src/state/composerDraftSyncController.test.ts b/packages/client-runtime/src/state/composerDraftSyncController.test.ts
 new file mode 100644
-index 00000000..7cfdd2fa
+index 00000000..70ce8898
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerDraftSyncController.test.ts
-@@ -0,0 +1,707 @@
+@@ -0,0 +1,781 @@
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 +import type {
 +  ComposerDraftSyncEvent,
@@ -1696,6 +1696,80 @@ index 00000000..7cfdd2fa
 +      }
 +    },
 +  );
++
++  it.each([false, true])("saves a changed snapshot once and skips replay (cleared=%s)", async (deleted) => {
++    const server = new InMemoryDraftServer();
++    const clock = () => "2026-12-06T08:00:01.000Z";
++    const writes = Array.from({ length: 100 }, (_, i) => ({
++      key: `thread:batch-${i}`,
++      prompt: deleted ? "" : "a".repeat(1024),
++      baseRevision: 0,
++      updatedAt: clock(),
++      deleted,
++    }));
++    for (let i = 0; i < writes.length; i += 25) server.put(writes.slice(i, i + 25));
++    const saves: string[] = [];
++    const persisted = {
++      get value() {
++        return saves.at(-1) ?? null;
++      },
++      set value(raw: string | null) {
++        if (raw !== null) saves.push(raw);
++      },
++    };
++    const first = makeClient({ server, envId, clock, persisted });
++    first.connect();
++    await first.controller.flush(envId);
++    expect(saves).toHaveLength(1);
++    expect(Object.keys(JSON.parse(saves[0]!).stamps)).toHaveLength(100);
++
++    server.put([{ key, prompt: "new", baseRevision: 0, updatedAt: clock(), deleted: false }]);
++    await first.controller.flush(envId);
++    expect(saves).toHaveLength(2);
++    first.disconnect();
++    first.controller.dispose();
++
++    const next = makeClient({ server, envId, clock, persisted });
++    next.connect();
++    await next.controller.flush(envId);
++    expect(saves).toHaveLength(2);
++    const stamps = JSON.parse(saves[1]!).stamps;
++    for (const write of writes) {
++      expect(stamps[`${envId}\n${write.key}`]).toMatchObject({ baseRevision: 1, deleted });
++    }
++    if (deleted) {
++      const stale = { ...writes[0]!, deleted: false, prompt: "stale" };
++      expect(server.put([stale]).conflicts).toHaveLength(1);
++      expect(next.local.has(stale.key)).toBe(false);
++    }
++    next.controller.dispose();
++  });
++
++  it("persists remote stamps and pending edits before yielding to a batch upload", async () => {
++    const saves: string[] = [];
++    const put = vi.fn(async () => null);
++    const controller = createComposerDraftSyncController({
++      storage: { load: () => null, save: (raw) => { saves.push(raw); } },
++      readLocalDrafts: () => new Map([[key, { prompt: "local", deleted: false }]]),
++      applyRemoteDraft: () => {},
++      putDrafts: put,
++    });
++    controller.acceptEvent(envId, {
++      type: "snapshot",
++      drafts: [{
++        key: "thread:other", prompt: "", deleted: true, revision: 4,
++        updatedAt: "2026-12-06T08:00:00.000Z",
++      }],
++    });
++    await Promise.resolve();
++    expect(put).toHaveBeenCalledOnce();
++    expect(saves).toHaveLength(1);
++    expect(JSON.parse(saves[0]!)).toMatchObject({
++      stamps: { [`${envId}\nthread:other`]: { baseRevision: 4, deleted: true } },
++      dirty: { [`${envId}\n${key}`]: { signature: JSON.stringify([false, "local"]) } },
++    });
++    controller.dispose();
++  });
 +
 +  it("syncs drafts desktop-to-phone and phone-to-desktop while keeping attachments device-local", async () => {
 +    const server = new InMemoryDraftServer();
@@ -2160,10 +2234,10 @@ index 00000000..7cfdd2fa
 +});
 diff --git a/packages/client-runtime/src/state/composerDraftSyncController.ts b/packages/client-runtime/src/state/composerDraftSyncController.ts
 new file mode 100644
-index 00000000..9052ce51
+index 00000000..7216405c
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerDraftSyncController.ts
-@@ -0,0 +1,608 @@
+@@ -0,0 +1,619 @@
 +import {
 +  composerDraftSyncBody,
 +  decideComposerDraftSync,
@@ -2269,6 +2343,7 @@ index 00000000..9052ce51
 +  let applying = false;
 +  let disposed = false;
 +  let storageLoaded = false;
++  let stateChanged = false;
 +  let pushTimer: ReturnType<typeof setTimeout> | null = null;
 +  let pendingLocalChange: {
 +    readonly environmentIds: Set<EnvironmentId>;
@@ -2345,6 +2420,7 @@ index 00000000..9052ce51
 +      const { hasUrgentClear } = buildLocalMap(environmentId, now);
 +      if (hasUrgentClear && readyEnvironments.has(environmentId)) urgent = true;
 +    }
++    saveChanges();
 +    if (readyEnvironments.size > 0) {
 +      scheduleReconcile(urgent);
 +    }
@@ -2399,7 +2475,9 @@ index 00000000..9052ce51
 +
 +  observeLoadedDrafts();
 +
-+  function saveState(): void {
++  function saveChanges(): void {
++    if (!stateChanged) return;
++    stateChanged = false;
 +    if (!options.storage || disposed || !storageLoaded) return;
 +    const payload: PersistedSyncState = {
 +      version: 2,
@@ -2429,8 +2507,14 @@ index 00000000..9052ce51
 +    const id = stampId(environmentId, draft.key);
 +    const existing = stamps.get(id);
 +    if (existing && existing.baseRevision > draft.revision) return;
++    const signature = composerDraftSyncBody(draft);
++    if (
++      existing?.baseRevision === draft.revision &&
++      existing.signature === signature &&
++      !dirtyEdits.has(id)
++    ) return;
 +    stamps.set(id, {
-+      signature: composerDraftSyncBody(draft),
++      signature,
 +      baseRevision: draft.revision,
 +      updatedAt: draft.updatedAt,
 +      deleted: draft.deleted,
@@ -2438,7 +2522,7 @@ index 00000000..9052ce51
 +    });
 +    dirtyEdits.delete(id);
 +    knownEnvironments.add(environmentId);
-+    saveState();
++    stateChanged = true;
 +  }
 +
 +  function buildLocalMap(
@@ -2451,7 +2535,6 @@ index 00000000..9052ce51
 +    const raw = options.readLocalDrafts(environmentId);
 +    const drafts = new Map<string, ComposerDraftSyncLocal>();
 +    let hasUrgentClear = false;
-+    let dirtyChanged = false;
 +
 +    for (const [key, local] of raw) {
 +      if (!isValidSyncKey(key)) continue;
@@ -2463,12 +2546,12 @@ index 00000000..9052ce51
 +      const isClean = stamp !== undefined && stamp.signature === sig;
 +      let editedAt: string | null = null;
 +      if (isClean) {
-+        if (dirtyEdits.delete(id)) dirtyChanged = true;
++        if (dirtyEdits.delete(id)) stateChanged = true;
 +      } else {
 +        const existingDirty = dirtyEdits.get(id);
 +        if (existingDirty === undefined || existingDirty.signature !== sig) {
 +          dirtyEdits.set(id, { signature: sig, editedAt: now });
-+          dirtyChanged = true;
++          stateChanged = true;
 +          editedAt = now;
 +        } else {
 +          editedAt = existingDirty.editedAt;
@@ -2496,7 +2579,7 @@ index 00000000..9052ce51
 +      if (!parsed || parsed.environmentId !== environmentId) continue;
 +      if (drafts.has(parsed.key)) continue;
 +      if (stamp.deleted) {
-+        if (dirtyEdits.delete(id)) dirtyChanged = true;
++        if (dirtyEdits.delete(id)) stateChanged = true;
 +        continue;
 +      }
 +      const existingDirty = dirtyEdits.get(id);
@@ -2507,7 +2590,7 @@ index 00000000..9052ce51
 +      if (existingDirty === undefined || existingDirty.signature !== deletedSig) {
 +        editedAt = now;
 +        dirtyEdits.set(id, { signature: deletedSig, editedAt });
-+        dirtyChanged = true;
++        stateChanged = true;
 +      } else {
 +        editedAt = existingDirty.editedAt;
 +      }
@@ -2522,7 +2605,6 @@ index 00000000..9052ce51
 +      });
 +    }
 +
-+    if (dirtyChanged) saveState();
 +    return { drafts, hasUrgentClear };
 +  }
 +
@@ -2585,6 +2667,8 @@ index 00000000..9052ce51
 +        }
 +      }
 +
++      // Persist the whole local scan and all remote stamps before yielding to transport.
++      saveChanges();
 +      if (pushing.length === 0) return;
 +
 +      let uploadFailed = false;
@@ -2628,11 +2712,12 @@ index 00000000..9052ce51
 +                signature: latestSig,
 +                editedAt: prevDirty?.signature === latestSig ? prevDirty.editedAt : nowIso(),
 +              });
-+              saveState();
++              stateChanged = true;
 +              hadFollowUp = true;
 +            }
 +          }
 +
++          saveChanges();
 +          for (const conflict of result.conflicts) {
 +            mergeRemoteDraft(currentRemote, conflict);
 +            hadConflicts = true;
