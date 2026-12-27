@@ -481,10 +481,10 @@ index a81e62d7..87bec0a7 100644
    [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
 diff --git a/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts b/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts
 new file mode 100644
-index 00000000..7f88b723
+index 00000000..c985f6be
 --- /dev/null
 +++ b/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,334 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { expect, it } from "@effect/vitest";
 +import { ComposerDraftSyncPutInput } from "@t3tools/contracts/composerDraftSync";
@@ -502,6 +502,44 @@ index 00000000..7f88b723
 +const decodePut = Schema.decodeUnknownEffect(ComposerDraftSyncPutInput);
 +
 +it.layer(NodeServices.layer)("ComposerDraftSyncService", (it) => {
++  it.effect("checks capacity after staging clears and resolving conflicts", () =>
++    Effect.gen(function* () {
++      const fs = yield* FileSystem.FileSystem;
++      const base = yield* fs.makeTempDirectoryScoped({ prefix: "draft-limit-" });
++      yield* fs.makeDirectory(`${base}/userdata`);
++      const file = `${base}/userdata/composer-drafts.json`;
++      const updatedAt = "2026-12-06T04:00:00.000Z";
++      const drafts = Array.from({ length: 200 }, (_, index) => ({
++        key: `thread:${index}`, prompt: "live", revision: 1, deleted: false, updatedAt,
++      }));
++      const saved = JSON.stringify({ version: 1, drafts, prunedRevisions: { "thread:x": 4 } });
++      const restore = { key: "thread:x", baseRevision: 4, prompt: "back", deleted: false, updatedAt };
++      const clear = { key: "thread:0", baseRevision: 1, prompt: "", deleted: true, updatedAt };
++      for (const pair of [[restore, clear], [clear, restore]]) {
++        yield* fs.writeFileString(file, saved);
++        const layer = ComposerDraftSync.layer.pipe(Layer.provide(ServerConfig.layerTest(base, base)));
++        yield* Effect.gen(function* () {
++          const service = yield* ComposerDraftSync.ComposerDraftSyncService;
++          for (const over of [[restore], [restore, { ...clear, baseRevision: 0 }]]) {
++            const input = yield* decodePut({ drafts: over });
++            expect((yield* Effect.result(service.put(input)))._tag).toBe("Failure");
++            expect(yield* fs.readFileString(file)).toBe(saved);
++          }
++          const result = yield* service.put(yield* decodePut({ drafts: pair }));
++          expect(result.conflicts).toEqual([]);
++          expect(result.accepted).toHaveLength(2);
++          const stored = JSON.parse(yield* fs.readFileString(file));
++          expect(stored.drafts).toHaveLength(201);
++          expect(stored.drafts).toEqual(expect.arrayContaining([
++            ...drafts.slice(1),
++            expect.objectContaining({ key: "thread:x", revision: 5, deleted: false }),
++            expect.objectContaining({ key: "thread:0", revision: 2, deleted: true }),
++          ]));
++        }).pipe(Effect.provide(layer));
++      }
++    }).pipe(Effect.scoped),
++  );
++
 +  it.effect("retries unavailable history under the lock before snapshots or writes", () =>
 +    Effect.gen(function* () {
 +      const fs = yield* FileSystem.FileSystem;
@@ -783,10 +821,10 @@ index 00000000..7f88b723
 +});
 diff --git a/apps/server/src/composerDrafts/ComposerDraftSyncService.ts b/apps/server/src/composerDrafts/ComposerDraftSyncService.ts
 new file mode 100644
-index 00000000..d900ac4b
+index 00000000..5da77ed7
 --- /dev/null
 +++ b/apps/server/src/composerDrafts/ComposerDraftSyncService.ts
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,239 @@
 +import {
 +  ComposerDraftRevision,
 +  ComposerDraftSyncError,
@@ -952,16 +990,6 @@ index 00000000..d900ac4b
 +            }
 +
 +            const deleted = write.deleted || write.prompt.trim().length === 0;
-+            if (!deleted && (existing === undefined || existing.deleted)) {
-+              let liveCount = 0;
-+              for (const candidate of stagedDrafts.values()) {
-+                if (!candidate.deleted) liveCount += 1;
-+              }
-+              if (liveCount >= MAX_LIVE_DRAFTS) {
-+                return yield* draftError("Too many unsent drafts to sync.");
-+              }
-+            }
-+
 +            const next: SyncedComposerDraft = {
 +              key: write.key,
 +              prompt: deleted ? "" : write.prompt,
@@ -973,6 +1001,15 @@ index 00000000..d900ac4b
 +            stagedDrafts.set(write.key, next);
 +            stagedPruned.delete(write.key);
 +            accepted.push(next);
++          }
++
++          // A clear later in this batch can free the slot for an earlier restore.
++          let liveCount = 0;
++          for (const draft of stagedDrafts.values()) {
++            if (!draft.deleted) liveCount += 1;
++          }
++          if (liveCount > MAX_LIVE_DRAFTS) {
++            return yield* draftError("Too many unsent drafts to sync.");
 +          }
 +
 +          if (accepted.length > 0 || pruned) {
