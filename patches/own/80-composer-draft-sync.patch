@@ -481,10 +481,10 @@ index a81e62d7..87bec0a7 100644
    [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
 diff --git a/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts b/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts
 new file mode 100644
-index 00000000..888fe820
+index 00000000..7f88b723
 --- /dev/null
 +++ b/apps/server/src/composerDrafts/ComposerDraftSyncService.test.ts
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,296 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { expect, it } from "@effect/vitest";
 +import { ComposerDraftSyncPutInput } from "@t3tools/contracts/composerDraftSync";
@@ -502,6 +502,64 @@ index 00000000..888fe820
 +const decodePut = Schema.decodeUnknownEffect(ComposerDraftSyncPutInput);
 +
 +it.layer(NodeServices.layer)("ComposerDraftSyncService", (it) => {
++  it.effect("retries unavailable history under the lock before snapshots or writes", () =>
++    Effect.gen(function* () {
++      const fs = yield* FileSystem.FileSystem;
++      const base = yield* fs.makeTempDirectoryScoped({ prefix: "draft-load-" });
++      yield* fs.makeDirectory(`${base}/userdata`);
++      const file = `${base}/userdata/composer-drafts.json`;
++      const updatedAt = "2026-12-06T04:00:00.000Z";
++      const a = { key: "thread:a", prompt: "A", updatedAt, deleted: false, revision: 1 };
++      const saved = JSON.stringify({ version: 1, drafts: [a], prunedRevisions: { "thread:b": 4 } });
++      const input = yield* decodePut({
++        drafts: ["c", "b"].map((key) => ({
++          key: `thread:${key}`, prompt: key, updatedAt, deleted: false, baseRevision: 0,
++        })),
++      });
++
++      for (const failure of ["read", "exists", "persistent", "invalid"]) {
++        const original = failure === "invalid" ? "{broken" : saved;
++        yield* fs.writeFileString(file, original);
++        let first = true;
++        const testFs = FileSystem.FileSystem.of({
++          ...fs,
++          exists: (path) => {
++            if (path !== file || failure !== "exists" || !first) return fs.exists(path);
++            first = false;
++            return fs.readFileString(`${base}/missing`).pipe(Effect.as(false));
++          },
++          readFileString: (path, encoding) => {
++            if (path === file && (failure === "persistent" || (failure === "read" && first))) {
++              first = false;
++              return fs.readFileString(`${base}/missing`);
++            }
++            return fs.readFileString(path, encoding);
++          },
++        });
++        const layer = ComposerDraftSync.layer.pipe(
++          Layer.provide(ServerConfig.layerTest(base, base)),
++          Layer.provide(Layer.succeed(FileSystem.FileSystem, testFs)),
++        );
++        yield* Effect.gen(function* () {
++          const service = yield* ComposerDraftSync.ComposerDraftSyncService;
++          if (failure === "persistent" || failure === "invalid") {
++            expect((yield* Effect.result(service.put(input)))._tag).toBe("Failure");
++            expect((yield* Effect.result(Stream.runHead(service.subscribe())))._tag).toBe("Failure");
++            expect(yield* fs.readFileString(file)).toBe(original);
++            return;
++          }
++          const result = yield* service.put(input);
++          expect(result.conflicts).toMatchObject([{ key: "thread:b", revision: 4, deleted: true }]);
++          expect(result.accepted).toMatchObject([{ key: "thread:c", revision: 1 }]);
++          expect(JSON.parse(yield* fs.readFileString(file))).toMatchObject({
++            drafts: expect.arrayContaining([a, expect.objectContaining({ key: "thread:c" })]),
++            prunedRevisions: { "thread:b": 4 },
++          });
++        }).pipe(Effect.provide(layer));
++      }
++    }).pipe(Effect.scoped),
++  );
++
 +  it.effect(
 +    "assigns monotonic revisions, rejects stale writes after send/clear, and streams live updates",
 +    () =>
@@ -725,10 +783,10 @@ index 00000000..888fe820
 +});
 diff --git a/apps/server/src/composerDrafts/ComposerDraftSyncService.ts b/apps/server/src/composerDrafts/ComposerDraftSyncService.ts
 new file mode 100644
-index 00000000..da7693bd
+index 00000000..d900ac4b
 --- /dev/null
 +++ b/apps/server/src/composerDrafts/ComposerDraftSyncService.ts
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,240 @@
 +import {
 +  ComposerDraftRevision,
 +  ComposerDraftSyncError,
@@ -745,7 +803,6 @@ index 00000000..da7693bd
 +import * as Layer from "effect/Layer";
 +import * as Path from "effect/Path";
 +import * as PubSub from "effect/PubSub";
-+import * as Result from "effect/Result";
 +import * as Schema from "effect/Schema";
 +import * as Semaphore from "effect/Semaphore";
 +import * as Stream from "effect/Stream";
@@ -787,33 +844,22 @@ index 00000000..da7693bd
 +const loadFromDisk = Effect.fn("ComposerDraftSyncService.loadFromDisk")(function* (
 +  fs: FileSystem.FileSystem,
 +  filePath: string,
-+): Effect.fn.Return<LoadedDraftState> {
-+  const empty: LoadedDraftState = { drafts: new Map(), prunedRevisions: new Map() };
-+  const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false));
-+  if (!exists) return empty;
-+  const raw = yield* fs.readFileString(filePath).pipe(Effect.result);
-+  if (Result.isFailure(raw)) {
-+    yield* Effect.logWarning("Could not read composer drafts file; starting empty", {
-+      filePath,
-+      cause: raw.failure,
-+    });
-+    return empty;
++) {
++  if (!(yield* fs.exists(filePath))) {
++    return {
++      drafts: new Map<string, SyncedComposerDraft>(),
++      prunedRevisions: new Map<string, number>(),
++    };
 +  }
-+  const decoded = yield* Effect.result(decodePersistedJson(raw.success));
-+  if (Result.isFailure(decoded)) {
-+    yield* Effect.logWarning("Skipping unreadable composer drafts file; starting empty", {
-+      filePath,
-+      cause: decoded.failure,
-+    });
-+    return empty;
-+  }
++  const raw = yield* fs.readFileString(filePath);
++  const decoded = yield* decodePersistedJson(raw);
 +  const drafts = new Map<string, SyncedComposerDraft>();
-+  for (const draft of decoded.success.drafts) {
++  for (const draft of decoded.drafts) {
 +    drafts.set(draft.key, draft);
 +  }
 +  const prunedRevisions = new Map<string, number>();
-+  if (decoded.success.prunedRevisions) {
-+    for (const [key, rev] of Object.entries(decoded.success.prunedRevisions)) {
++  if (decoded.prunedRevisions) {
++    for (const [key, rev] of Object.entries(decoded.prunedRevisions)) {
 +      if (!drafts.has(key)) prunedRevisions.set(key, rev);
 +    }
 +  }
@@ -829,7 +875,15 @@ index 00000000..da7693bd
 +    const filePath = path.join(config.stateDir, DRAFTS_FILE_NAME);
 +    const lock = yield* Semaphore.make(1);
 +    const changes = yield* PubSub.unbounded<ComposerDraftSyncEvent>();
-+    let { drafts, prunedRevisions } = yield* loadFromDisk(fs, filePath);
++    const load = loadFromDisk(fs, filePath).pipe(
++      Effect.mapError(() => draftError("Could not load the saved composer drafts.")),
++    );
++    let state: LoadedDraftState | null = yield* load.pipe(Effect.orElseSucceed(() => null));
++    // Both callers hold the lock. A failed load never becomes an empty snapshot.
++    const ensureLoaded = Effect.gen(function* () {
++      state ??= yield* load;
++      return state;
++    });
 +    let writeSeq = 0;
 +
 +    const persistState = Effect.fn("ComposerDraftSyncService.persist")(function* (
@@ -856,6 +910,7 @@ index 00000000..da7693bd
 +    ) {
 +      return yield* lock.withPermits(1)(
 +        Effect.gen(function* () {
++          const { drafts, prunedRevisions } = yield* ensureLoaded;
 +          const now = yield* DateTime.now;
 +          const serverNow = DateTime.formatIso(now);
 +          const cutoff = DateTime.formatIso(DateTime.subtract(now, { days: 7 }));
@@ -925,8 +980,7 @@ index 00000000..da7693bd
 +            yield* Effect.uninterruptible(
 +              Effect.gen(function* () {
 +                yield* persistState(stagedDrafts, stagedPruned);
-+                drafts = stagedDrafts;
-+                prunedRevisions = stagedPruned;
++                state = { drafts: stagedDrafts, prunedRevisions: stagedPruned };
 +                for (const draft of accepted) {
 +                  yield* PubSub.publish(changes, { type: "upsert", draft });
 +                }
@@ -950,6 +1004,7 @@ index 00000000..da7693bd
 +      Stream.unwrap(
 +        lock.withPermits(1)(
 +          Effect.gen(function* () {
++            const { drafts, prunedRevisions } = yield* ensureLoaded;
 +            const subscription = yield* PubSub.subscribe(changes);
 +            const snapshot: SyncedComposerDraft[] = [
 +              ...[...drafts.values()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
