@@ -759,10 +759,10 @@ index 2b99ae4e..dbd44640 100644
                Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts
 new file mode 100644
-index 00000000..637b199a
+index 00000000..f2ab995f
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,279 @@
 +import { assert, it } from "@effect/vitest";
 +import {
 +  ChatAttachmentId,
@@ -1011,6 +1011,8 @@ index 00000000..637b199a
 +        turnItems: [
 +          makeTurnItem(threadId, TurnItemId.make("missed"), now, {
 +            type: "user_message",
++            createdBy: "user",
++            creationSource: "web",
 +            runId: missed.id,
 +            messageId: missed.userMessageId,
 +            inputIntent: "turn_start",
