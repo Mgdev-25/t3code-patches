@@ -192,13 +192,22 @@ index ac107c59..41d939f0 100644
    const attachmentDrafts = appAtomRegistry.get(questionAttachmentDraftsAtom(prefix));
 diff --git a/apps/mobile/src/state/user-input-drafts.test.ts b/apps/mobile/src/state/user-input-drafts.test.ts
 new file mode 100644
-index 00000000..7afd8c62
+index 00000000..9253ec4d
 --- /dev/null
 +++ b/apps/mobile/src/state/user-input-drafts.test.ts
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,175 @@
 +import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 +
-+const disk = vi.hoisted(() => new Map<string, string>());
++const { disk, readText, writes } = vi.hoisted(() => {
++  const disk = new Map<string, string>();
++  return {
++    disk,
++    readText: vi.fn(async (uri: string) => disk.get(uri) ?? ""),
++    writes: vi.fn(async (file: { readonly uri: string }, contents: string) => {
++      disk.set(file.uri, contents);
++    }),
++  };
++});
 +
 +// oxlint-disable t3code/no-mock-soup-in-tests -- Simulate the Expo document directory across module reloads in the Node test runner.
 +vi.mock("expo-file-system", () => {
@@ -208,6 +217,9 @@ index 00000000..7afd8c62
 +      this.uri = `${parent.uri}/${name}`;
 +    }
 +    create(): void {}
++    list() {
++      return [...disk.keys()].map((uri) => ({ uri }));
++    }
 +  }
 +  class File {
 +    readonly uri: string;
@@ -218,16 +230,14 @@ index 00000000..7afd8c62
 +      return disk.has(this.uri);
 +    }
 +    async text(): Promise<string> {
-+      return disk.get(this.uri) ?? "";
++      return readText(this.uri);
 +    }
 +  }
 +  return { Directory, File, Paths: { document: { uri: "file:///documents" } } };
 +});
 +
 +vi.mock("../lib/atomic-file", () => ({
-+  writeFileAtomically: async (file: { readonly uri: string }, contents: string) => {
-+    disk.set(file.uri, contents);
-+  },
++  writeFileAtomically: writes,
 +}));
 +// oxlint-enable t3code/no-mock-soup-in-tests
 +
@@ -247,6 +257,8 @@ index 00000000..7afd8c62
 +describe("user input drafts", () => {
 +  beforeEach(() => {
 +    disk.clear();
++    readText.mockReset();
++    writes.mockClear();
 +  });
 +
 +  it("keeps the chosen options and typed text across an app restart", async () => {
@@ -302,9 +314,54 @@ index 00000000..7afd8c62
 +    expect(app.read()).toEqual({
 +      "request-1": { color: { selectedOptionValues: ["blue"] }, note: { customAnswer: "new" } },
 +    });
++    await vi.waitFor(() => expect(writes).toHaveBeenCalledOnce());
 +  });
 +
-+  it("drops a damaged saved file and keeps working", async () => {
++  it("merges another form after a transient read failure before saving", async () => {
++    const saved = { a: { note: { customAnswer: "saved" } } };
++    const edit = { b: { note: { customAnswer: "new" } } };
++    disk.set(DRAFTS_URI, JSON.stringify({ schemaVersion: 1, drafts: saved }));
++    readText.mockRejectedValueOnce(new Error("unavailable"));
++    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
++    try {
++      const app = await startApp();
++      await app.loadUserInputDrafts();
++      app.setUserInputDrafts(edit);
++      await vi.waitFor(() => expect(writes).toHaveBeenCalledOnce());
++      const restarted = await startApp();
++      await restarted.loadUserInputDrafts();
++      expect(restarted.read()).toEqual({ ...saved, ...edit });
++    } finally {
++      warn.mockRestore();
++    }
++  });
++
++  it.each(["unavailable", "damaged", "unknown version"])(
++    "preserves the original document while it is %s",
++    async (failure) => {
++      const raw = failure === "damaged" ? "{broken" : JSON.stringify({
++        schemaVersion: failure === "unavailable" ? 1 : 2,
++        drafts: { a: { note: { customAnswer: "saved" } } },
++      });
++      disk.set(DRAFTS_URI, raw);
++      if (failure === "unavailable") readText.mockRejectedValue(new Error("offline"));
++      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
++      try {
++        const app = await startApp();
++        await app.loadUserInputDrafts();
++        const edit = { b: { note: { customAnswer: "new" } } };
++        app.setUserInputDrafts(edit);
++        await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
++        expect(writes).not.toHaveBeenCalled();
++        expect(disk.get(DRAFTS_URI)).toBe(raw);
++        expect(app.read()).toEqual(edit);
++      } finally {
++        warn.mockRestore();
++      }
++    },
++  );
++
++  it("warns about a damaged saved file and keeps working", async () => {
 +    disk.set(DRAFTS_URI, "{not json");
 +    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 +    const app = await startApp();
@@ -316,10 +373,10 @@ index 00000000..7afd8c62
 +});
 diff --git a/apps/mobile/src/state/user-input-drafts.ts b/apps/mobile/src/state/user-input-drafts.ts
 new file mode 100644
-index 00000000..bfe2b6f7
+index 00000000..449077f6
 --- /dev/null
 +++ b/apps/mobile/src/state/user-input-drafts.ts
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,132 @@
 +import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 +import { Atom } from "effect/reactivity";
 +
@@ -344,13 +401,13 @@ index 00000000..bfe2b6f7
 +
 +const saveQueue = new SerializedAsyncQueue();
 +let saveTimer: ReturnType<typeof setTimeout> | null = null;
-+let loadPromise: Promise<void> | null = null;
++let loadPromise: Promise<boolean> | null = null;
 +
 +async function getUserInputDraftsFile() {
 +  const { Directory, File, Paths } = await import("expo-file-system");
 +  const directory = new Directory(Paths.document, USER_INPUT_DRAFTS_DIRECTORY);
 +  directory.create({ idempotent: true, intermediates: true });
-+  return new File(directory, USER_INPUT_DRAFTS_FILE);
++  return { directory, file: new File(directory, USER_INPUT_DRAFTS_FILE) };
 +}
 +
 +function decodeDraftAnswer(value: unknown): PendingUserInputDraftAnswer | null {
@@ -371,10 +428,18 @@ index 00000000..bfe2b6f7
 +
 +/** Keeps each well-formed answer of a saved document and drops the rest. */
 +function decodeUserInputDrafts(document: unknown): UserInputDrafts {
-+  if (typeof document !== "object" || document === null) return {};
++  if (typeof document !== "object" || document === null) {
++    throw new Error("Invalid saved answers document");
++  }
 +  const { schemaVersion, drafts } = document as Record<string, unknown>;
-+  if (schemaVersion !== USER_INPUT_DRAFTS_SCHEMA_VERSION) return {};
-+  if (typeof drafts !== "object" || drafts === null) return {};
++  if (
++    schemaVersion !== USER_INPUT_DRAFTS_SCHEMA_VERSION ||
++    typeof drafts !== "object" ||
++    drafts === null ||
++    Array.isArray(drafts)
++  ) {
++    throw new Error("Unsupported saved answers document");
++  }
 +  const decoded: UserInputDrafts = {};
 +  for (const [requestKey, answers] of Object.entries(drafts)) {
 +    if (typeof answers !== "object" || answers === null) continue;
@@ -389,15 +454,16 @@ index 00000000..bfe2b6f7
 +}
 +
 +/**
-+ * Reads the saved answers once per app start. An answer edited before the read ends wins
++ * Caches only successful reads. An answer edited before the read ends wins
 + * over its saved copy. A request that resolved meanwhile is pruned again by the next
 + * resolution notice of its thread.
 + */
-+export function loadUserInputDrafts(): Promise<void> {
++export function loadUserInputDrafts(): Promise<boolean> {
 +  loadPromise ??= (async () => {
 +    try {
-+      const file = await getUserInputDraftsFile();
-+      if (!file.exists) return;
++      const { directory, file } = await getUserInputDraftsFile();
++      // An inaccessible file may also report exists=false. Confirm absence by listing.
++      if (!file.exists && !directory.list().some((entry) => entry.uri === file.uri)) return true;
 +      const saved = decodeUserInputDrafts(JSON.parse(await file.text()) as unknown);
 +      const current = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
 +      const merged: UserInputDrafts = { ...saved };
@@ -405,8 +471,11 @@ index 00000000..bfe2b6f7
 +        merged[requestKey] = { ...saved[requestKey], ...answers };
 +      }
 +      appAtomRegistry.set(userInputDraftsByRequestKeyAtom, merged);
++      return true;
 +    } catch (error) {
++      loadPromise = null;
 +      console.warn("[user-input-drafts] could not read saved answers", error);
++      return false;
 +    }
 +  })();
 +  return loadPromise;
@@ -414,9 +483,11 @@ index 00000000..bfe2b6f7
 +
 +async function saveUserInputDrafts(): Promise<void> {
 +  // A write before the read would replace the saved answers with this start's partial state.
-+  await loadUserInputDrafts();
++  // If a startup read is still in progress, let it finish before retrying.
++  if (loadPromise) await loadPromise;
++  if (!(await loadUserInputDrafts())) return;
 +  try {
-+    const file = await getUserInputDraftsFile();
++    const { file } = await getUserInputDraftsFile();
 +    await writeFileAtomically(
 +      file,
 +      JSON.stringify({
