@@ -58,7 +58,7 @@ index f042004e..f0ac48dc 100644
    useLayoutEffect(() => {
 diff --git a/apps/mobile-nitro/src/state/composerDraftSync.ts b/apps/mobile-nitro/src/state/composerDraftSync.ts
 new file mode 100644
-index 00000000..eb0b523c
+index 00000000..083c54e3
 --- /dev/null
 +++ b/apps/mobile-nitro/src/state/composerDraftSync.ts
 @@ -0,0 +1,166 @@
@@ -131,7 +131,7 @@ index 00000000..eb0b523c
 +  return drafts;
 +}
 +
-+function applyRemoteDraft(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
++export function applyRemoteDraft(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
 +  if (!draft.key.startsWith(THREAD_COMPOSER_DRAFT_PREFIX)) return;
 +  const threadId = ThreadId.make(draft.key.slice(THREAD_COMPOSER_DRAFT_PREFIX.length));
 +  const draftKey = `${environmentId}:${threadId}`;
@@ -228,6 +228,52 @@ index 00000000..eb0b523c
 +    controller.dispose();
 +  };
 +}
+diff --git a/apps/mobile-nitro/src/state/composerDrafts.test.ts b/apps/mobile-nitro/src/state/composerDrafts.test.ts
+index b5483476..f371959c 100644
+--- a/apps/mobile-nitro/src/state/composerDrafts.test.ts
++++ b/apps/mobile-nitro/src/state/composerDrafts.test.ts
+@@ -143,6 +143,41 @@
+       attachments: [{ id: "new" }, { id: "old" }],
+     },
+   });
++});
++
++it("keeps local picks when a remote text edit and clear arrive", async () => {
++  await waitForComposerDraftsLoaded();
++  vi.doMock("./server.ts", () => ({ serverEnvironment: {} }));
++  vi.doMock("./threadList.ts", () => ({ workspaceConnections: {} }));
++  vi.doMock("./newChat.ts", () => ({ newChatDraftAtom: Atom.make(null) }));
++  try {
++    const { applyRemoteDraft } = await import("./composerDraftSync.ts");
++    const environmentId = EnvironmentId.make("recovered");
++    const key = "recovered:chat";
++    const original = readComposerDraft(key);
++    const files = original.newChatPicks?.attachments;
++    expect(files?.map((file) => file.id)).toEqual(["new", "old"]);
++    const removals = removeCacheFiles.mock.calls.length;
++    for (const deleted of [false, true]) {
++      const remote = {
++        key: "thread:chat",
++        revision: deleted ? 2 : 1,
++        updatedAt: "2026-12-06T08:00:00.000Z",
++        prompt: deleted ? "" : "from desktop",
++        deleted,
++        attachments: [{ id: "desktop-file" }],
++      };
++      applyRemoteDraft(environmentId, remote);
++      expect(readComposerDraft(key).text).toBe(remote.prompt);
++      expect(readComposerDraft(key).newChatPicks?.attachments).toEqual(files);
++      expect(removeCacheFiles).toHaveBeenCalledTimes(removals);
++    }
++    setComposerDraftText(key, original.text);
++  } finally {
++    vi.doUnmock("./server.ts");
++    vi.doUnmock("./threadList.ts");
++    vi.doUnmock("./newChat.ts");
++  }
+ });
+
+ it("keeps a draft it cannot read beside the one typed since, until its environment goes", async () => {
 diff --git a/apps/mobile-nitro/src/state/composerDrafts.ts b/apps/mobile-nitro/src/state/composerDrafts.ts
 index ee1a2a8c..c48ff960 100644
 --- a/apps/mobile-nitro/src/state/composerDrafts.ts
@@ -270,7 +316,7 @@ index 9db2af65..3b902586 100644
    installAppShortcuts(linkToAppPath),
 diff --git a/apps/mobile/src/state/composer-draft-sync.ts b/apps/mobile/src/state/composer-draft-sync.ts
 new file mode 100644
-index 00000000..1b3f9855
+index 00000000..19cadeef
 --- /dev/null
 +++ b/apps/mobile/src/state/composer-draft-sync.ts
 @@ -0,0 +1,172 @@
@@ -340,7 +386,7 @@ index 00000000..1b3f9855
 +  return drafts;
 +}
 +
-+function applyRemoteDraft(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
++export function applyRemoteDraft(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
 +  if (!draft.key.startsWith(THREAD_COMPOSER_DRAFT_PREFIX)) return;
 +  const threadId = ThreadId.make(draft.key.slice(THREAD_COMPOSER_DRAFT_PREFIX.length));
 +  const draftKey = `${environmentId}:${threadId}`;
@@ -446,6 +492,53 @@ index 00000000..1b3f9855
 +    controller.dispose();
 +  };
 +}
+diff --git a/apps/mobile/src/state/use-composer-drafts.test.ts b/apps/mobile/src/state/use-composer-drafts.test.ts
+index fc4cdf48..53e08243 100644
+--- a/apps/mobile/src/state/use-composer-drafts.test.ts
++++ b/apps/mobile/src/state/use-composer-drafts.test.ts
+@@ -360,6 +360,42 @@
+ }
+
+ describe("mobile composer drafts", () => {
++  it("applies synced text and clears without replacing local files", async () => {
++    vi.doMock("./server", () => ({ serverEnvironment: {} }));
++    vi.doMock("./workspace", () => ({ workspaceConnections: {} }));
++    onTestFinished(() => {
++      vi.doUnmock("./server");
++      vi.doUnmock("./workspace");
++    });
++    const { applyRemoteDraft } = await import("./composer-draft-sync");
++    const environmentId = EnvironmentId.make("mobile");
++    const key = "mobile:sync";
++    const file = {
++      id: "mobile-file",
++      type: "file" as const,
++      name: "notes.txt",
++      mimeType: "text/plain",
++      sizeBytes: 10,
++      fileUri: "file:///notes.txt",
++    };
++    appendComposerDraftAttachments(key, [file], { appendReference: true });
++    for (const deleted of [false, true]) {
++      const remote = {
++        key: "thread:sync",
++        revision: deleted ? 2 : 1,
++        updatedAt: "2026-12-06T08:00:00.000Z",
++        prompt: deleted ? "" : "from desktop",
++        deleted,
++        attachments: [{ id: "desktop-file" }],
++      };
++      applyRemoteDraft(environmentId, remote);
++      const draft = getComposerDraftSnapshot(key);
++      expect(draft.text).toBe(remote.prompt);
++      expect(draft.attachments).toEqual([file]);
++      expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
++    }
++  });
++
+   it("restores file chips from visible legacy drafts", async () => {
+     const file = {
+       type: "file" as const,
 diff --git a/apps/mobile/src/state/use-composer-drafts.ts b/apps/mobile/src/state/use-composer-drafts.ts
 index d7133c1e..e906c720 100644
 --- a/apps/mobile/src/state/use-composer-drafts.ts
@@ -1146,9 +1239,56 @@ index 7d073b30..5e8818e3 100644
    subscribeComposerDraftModelReconciliation({
      registry: appAtomRegistry,
      threadShellAtom: environmentThreadShells.threadShellAtom,
+diff --git a/apps/web/src/composerDraftStore.test.ts b/apps/web/src/composerDraftStore.test.ts
+index 710c9a34..82f71755 100644
+--- a/apps/web/src/composerDraftStore.test.ts
++++ b/apps/web/src/composerDraftStore.test.ts
+@@ -320,6 +320,42 @@
+
+   beforeEach(() => {
+     resetComposerDraftStore();
++  });
++
++  it("applies synced text and clears without replacing local files", async () => {
++    vi.stubGlobal("localStorage", createMemoryStorage());
++    vi.doMock("./state/presentation", () => ({ environmentSummaries: {} }));
++    vi.doMock("./state/server", () => ({ serverEnvironment: {} }));
++    vi.resetModules();
++    try {
++      const { useComposerDraftStore: isolated } = await import("./composerDraftStore");
++      const { applyRemoteDraft } = await import("./composerDraftSync");
++      const store = isolated.getState();
++      const file = makeFile("desktop-file");
++      store.addFiles(threadRef, [file]);
++      const remove = vi.spyOn(isolated.getState(), "removeFile");
++      for (const deleted of [false, true]) {
++        const remote = {
++          key: `thread:${threadId}`,
++          revision: deleted ? 2 : 1,
++          updatedAt: "2026-12-06T08:00:00.000Z",
++          prompt: deleted ? "" : "from mobile",
++          deleted,
++          files: [{ id: "mobile-file" }],
++        };
++        applyRemoteDraft(TEST_ENVIRONMENT_ID, remote);
++        const draft = store.getComposerDraft(threadRef);
++        expect(draft?.prompt).toBe(remote.prompt);
++        expect(draft?.files).toEqual([file]);
++        expect(draft?.files[0]?.file).toBe(file.file);
++        expect(remove).not.toHaveBeenCalled();
++      }
++    } finally {
++      vi.doUnmock("./state/presentation");
++      vi.doUnmock("./state/server");
++      vi.unstubAllGlobals();
++      vi.resetModules();
++    }
+   });
+
+   it("persists uploaded file references without including file contents", () => {
 diff --git a/apps/web/src/composerDraftSync.ts b/apps/web/src/composerDraftSync.ts
 new file mode 100644
-index 00000000..32a30ae3
+index 00000000..c111ac20
 --- /dev/null
 +++ b/apps/web/src/composerDraftSync.ts
 @@ -0,0 +1,129 @@
@@ -1203,7 +1343,7 @@ index 00000000..32a30ae3
 +  return drafts;
 +}
 +
-+function applyRemoteDraft(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
++export function applyRemoteDraft(environmentId: EnvironmentId, draft: SyncedComposerDraft): void {
 +  if (!draft.key.startsWith(THREAD_COMPOSER_DRAFT_PREFIX)) return;
 +  const threadId = ThreadId.make(draft.key.slice(THREAD_COMPOSER_DRAFT_PREFIX.length));
 +  useComposerDraftStore
@@ -1307,10 +1447,10 @@ index 1330b8fe..aad9038a 100644
    | typeof WS_METHODS.workflowsSubscribe
 diff --git a/packages/client-runtime/src/state/composerDraftSyncController.test.ts b/packages/client-runtime/src/state/composerDraftSyncController.test.ts
 new file mode 100644
-index 00000000..8fb71b29
+index 00000000..7cfdd2fa
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerDraftSyncController.test.ts
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,707 @@
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 +import type {
 +  ComposerDraftSyncEvent,
@@ -1318,7 +1458,7 @@ index 00000000..8fb71b29
 +  ComposerDraftSyncWrite,
 +  SyncedComposerDraft,
 +} from "@t3tools/contracts/composerDraftSync";
-+import { describe, expect, it } from "vite-plus/test";
++import { describe, expect, it, vi } from "vite-plus/test";
 +
 +import {
 +  createComposerDraftSyncController,
@@ -1391,6 +1531,9 @@ index 00000000..8fb71b29
 +  envId: EnvironmentId;
 +  clock: () => string;
 +  persisted?: { value: string | null };
++  put?: (
++    writes: ReadonlyArray<ComposerDraftSyncWrite>,
++  ) => ComposerDraftSyncPutResult | null | Promise<ComposerDraftSyncPutResult | null>;
 +}) {
 +  const local = new Map<string, FakeClientDraft>();
 +  const storageBox = input.persisted ?? { value: null };
@@ -1430,7 +1573,7 @@ index 00000000..8fb71b29
 +        attachments: existing?.attachments ?? [],
 +      });
 +    },
-+    putDrafts: async (_envId, writes) => input.server.put(writes),
++    putDrafts: async (_envId, writes) => input.put ? input.put(writes) : input.server.put(writes),
 +  });
 +
 +  let unsubscribe: (() => void) | null = null;
@@ -1465,6 +1608,94 @@ index 00000000..8fb71b29
 +describe("createComposerDraftSyncController", () => {
 +  const envId = EnvironmentId.make("env-1");
 +  const key = "thread:t-1";
++
++  it("keeps a clear acknowledged after disconnect as the base for the next offline edit", async () => {
++    const server = new InMemoryDraftServer();
++    const clock = () => "2026-12-06T08:00:01.000Z";
++    server.put([{ key, prompt: "old", baseRevision: 0, updatedAt: clock(), deleted: false }]);
++    let release!: () => void;
++    const delayed = new Promise<void>((resolve) => {
++      release = resolve;
++    });
++    const client = makeClient({
++      server,
++      envId,
++      clock,
++      put: async (writes) => {
++        const result = server.put(writes);
++        await delayed;
++        return result;
++      },
++    });
++    client.connect();
++    await client.controller.flush(envId);
++    client.sendOrClear(key);
++    const clearing = client.controller.flush(envId);
++    await Promise.resolve();
++    expect(server.get(key)).toMatchObject({ revision: 2, deleted: true });
++    client.disconnect();
++    release();
++    await clearing;
++
++    client.type(key, "next");
++    client.connect();
++    await vi.waitFor(() => {
++      expect(server.get(key)).toMatchObject({ prompt: "next", revision: 3, deleted: false });
++    });
++    expect(client.local.get(key)?.text).toBe("next");
++    client.controller.dispose();
++  });
++
++  it.each(["idle", "edit", "disconnect", "dispose", "persistent"])(
++    "reconciles failed uploads with bounded delays (%s)",
++    async (scenario) => {
++      vi.useFakeTimers();
++      const server = new InMemoryDraftServer();
++      const clock = () => "2026-12-06T08:00:01.000Z";
++      let attempts = 0;
++      const sender = makeClient({
++        server,
++        envId,
++        clock,
++        put: (writes) => {
++          attempts++;
++          return attempts === 1 || scenario === "persistent" ? null : server.put(writes);
++        },
++      });
++      const receiver = makeClient({ server, envId, clock });
++      try {
++        sender.connect();
++        receiver.connect();
++        await vi.advanceTimersByTimeAsync(1);
++        sender.type(key, "unsent");
++        await vi.advanceTimersByTimeAsync(10);
++        expect(attempts).toBe(1);
++        expect(receiver.local.has(key)).toBe(false);
++        if (scenario === "edit") sender.type(key, "latest");
++        if (scenario === "disconnect") sender.disconnect();
++        if (scenario === "dispose") sender.controller.dispose();
++        await vi.advanceTimersByTimeAsync(60_000);
++        if (scenario === "disconnect" || scenario === "dispose") {
++          expect(attempts).toBe(1);
++          expect(vi.getTimerCount()).toBe(0);
++        } else if (scenario === "persistent") {
++          expect(attempts).toBe(4);
++          expect(vi.getTimerCount()).toBe(0);
++          expect(sender.local.get(key)?.text).toBe("unsent");
++        } else {
++          expect(attempts).toBe(2);
++          const expected = scenario === "edit" ? "latest" : "unsent";
++          expect(receiver.local.get(key)?.text).toBe(expected);
++          expect(sender.local.get(key)?.text).toBe(expected);
++          expect(server.get(key)?.revision).toBe(1);
++        }
++      } finally {
++        sender.controller.dispose();
++        receiver.controller.dispose();
++        vi.useRealTimers();
++      }
++    },
++  );
 +
 +  it("syncs drafts desktop-to-phone and phone-to-desktop while keeping attachments device-local", async () => {
 +    const server = new InMemoryDraftServer();
@@ -1929,10 +2160,10 @@ index 00000000..8fb71b29
 +});
 diff --git a/packages/client-runtime/src/state/composerDraftSyncController.ts b/packages/client-runtime/src/state/composerDraftSyncController.ts
 new file mode 100644
-index 00000000..4b244a1e
+index 00000000..9052ce51
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerDraftSyncController.ts
-@@ -0,0 +1,576 @@
+@@ -0,0 +1,608 @@
 +import {
 +  composerDraftSyncBody,
 +  decideComposerDraftSync,
@@ -1996,6 +2227,7 @@ index 00000000..4b244a1e
 +const PUT_BATCH_SIZE = 32;
 +const DEFAULT_DEBOUNCE_MS = 500;
 +const MAX_CONFLICT_RETRIES = 2;
++const UPLOAD_RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
 +
 +function stampId(environmentId: EnvironmentId, key: string): string {
 +  return `${environmentId}\n${key}`;
@@ -2033,6 +2265,7 @@ index 00000000..4b244a1e
 +  const inFlightKeys = new Set<string>();
 +  const reconcilingEnvironments = new Set<EnvironmentId>();
 +  const pendingReconcile = new Set<EnvironmentId>();
++  const uploadRetries = new Map<EnvironmentId, ReturnType<typeof setTimeout>>();
 +  let applying = false;
 +  let disposed = false;
 +  let storageLoaded = false;
@@ -2305,13 +2538,24 @@ index 00000000..4b244a1e
 +    }
 +  }
 +
-+  async function reconcile(environmentId: EnvironmentId, conflictRetry = 0): Promise<void> {
++  function cancelUploadRetry(environmentId: EnvironmentId): void {
++    const timer = uploadRetries.get(environmentId);
++    if (timer !== undefined) clearTimeout(timer);
++    uploadRetries.delete(environmentId);
++  }
++
++  async function reconcile(
++    environmentId: EnvironmentId,
++    conflictRetry = 0,
++    uploadRetry = 0,
++  ): Promise<void> {
 +    await storageReady;
 +    if (disposed || !readyEnvironments.has(environmentId) || !localReady()) return;
 +    if (reconcilingEnvironments.has(environmentId)) {
 +      pendingReconcile.add(environmentId);
 +      return;
 +    }
++    cancelUploadRetry(environmentId);
 +    reconcilingEnvironments.add(environmentId);
 +    try {
 +      const remote =
@@ -2343,15 +2587,22 @@ index 00000000..4b244a1e
 +
 +      if (pushing.length === 0) return;
 +
++      let uploadFailed = false;
 +      let hadConflicts = false;
 +      let hadFollowUp = false;
 +      for (let index = 0; index < pushing.length; index += PUT_BATCH_SIZE) {
++        if (!readyEnvironments.has(environmentId)) return;
 +        const batch = pushing.slice(index, index + PUT_BATCH_SIZE);
 +        const batchIds = batch.map((write) => stampId(environmentId, write.key));
 +        for (const id of batchIds) inFlightKeys.add(id);
 +        try {
-+          const result = await options.putDrafts(environmentId, batch);
-+          if (disposed || result === null) continue;
++          const result = await options.putDrafts(environmentId, batch).catch(() => null);
++          // A clear accepted during disconnect is still the base for subsequent offline edits.
++          if (disposed) return;
++          if (result === null) {
++            uploadFailed = true;
++            continue;
++          }
 +          const currentRemote =
 +            remoteByEnvironment.get(environmentId) ?? new Map<string, SyncedComposerDraft>();
 +          remoteByEnvironment.set(environmentId, currentRemote);
@@ -2391,6 +2642,16 @@ index 00000000..4b244a1e
 +        }
 +      }
 +
++      const delay = UPLOAD_RETRY_DELAYS_MS[uploadRetry];
++      if (uploadFailed && delay !== undefined && readyEnvironments.has(environmentId)) {
++        // Re-read local edits and revisions instead of resending the failed batch.
++        // oxlint-disable-next-line effecttsgo/global-timers -- Client retries outside an Effect runtime.
++        const timer = setTimeout(() => {
++          uploadRetries.delete(environmentId);
++          void reconcile(environmentId, 0, uploadRetry + 1);
++        }, delay);
++        uploadRetries.set(environmentId, timer);
++      }
 +      if (hadConflicts && conflictRetry < MAX_CONFLICT_RETRIES) {
 +        pendingReconcile.add(environmentId);
 +      } else if (hadFollowUp) {
@@ -2460,6 +2721,7 @@ index 00000000..4b244a1e
 +    },
 +
 +    disconnectEnvironment(environmentId: EnvironmentId): void {
++      cancelUploadRetry(environmentId);
 +      readyEnvironments.delete(environmentId);
 +      remoteByEnvironment.delete(environmentId);
 +      pendingReconcile.delete(environmentId);
@@ -2503,6 +2765,7 @@ index 00000000..4b244a1e
 +        clearTimeout(pushTimer);
 +        pushTimer = null;
 +      }
++      for (const id of uploadRetries.keys()) cancelUploadRetry(id);
 +      readyEnvironments.clear();
 +      remoteByEnvironment.clear();
 +      pendingReconcile.clear();
