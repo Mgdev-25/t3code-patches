@@ -134,8 +134,8 @@ known. An unreadable, missing or invalid configured file also holds them all.
 
 The server still reconciles interrupted runs and records child results so the
 parent can archive. It holds restart continuations, retries, automatic queue
-starts, child completion and linked question wakes, PR watch wakes, timed tasks
-and replay of saved webhooks. Normal API safeguards still apply.
+starts, child completion and linked question wakes, stored launch notices, PR
+watch wakes, timed tasks and replay of saved webhooks. Normal API safeguards still apply.
 Resolve any pending human input or queued user messages
 before settlement. Keep the affected IDs fenced if a command fails.
 Settle and archive the claimed threads through T3, verify the results, then

@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index dfc08b06..41245aa7 100644
+index ddf783a7c0..d8cbdb6db9 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -164,6 +164,7 @@ import * as Deferred from "effect/Deferred";
+@@ -165,6 +165,7 @@ import * as Deferred from "effect/Deferred";
  import * as Duration from "effect/Duration";
  import * as Effect from "effect/Effect";
  import * as Exit from "effect/Exit";
@@ -10,7 +10,7 @@ index dfc08b06..41245aa7 100644
  import * as FiberMap from "effect/FiberMap";
  import * as FiberSet from "effect/FiberSet";
  import * as FileSystem from "effect/FileSystem";
-@@ -264,6 +265,7 @@ import {
+@@ -267,6 +268,7 @@ import {
    threadShellFromProjection,
    ProjectionStoreV2,
    type ProjectionRecordField,
@@ -18,7 +18,7 @@ index dfc08b06..41245aa7 100644
    type ProjectionTimelinePage,
    type ProjectionTimelinePageOptions,
    type ProjectionRecordFilter,
-@@ -1281,6 +1283,9 @@ function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]
+@@ -1324,6 +1326,9 @@ function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]
    );
  }
  
@@ -28,7 +28,7 @@ index dfc08b06..41245aa7 100644
  function delegatedTaskTerminalStatus(
    status: OrchestrationV2Run["status"],
  ): OrchestrationV2Subagent["status"] | null {
-@@ -2159,6 +2164,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2202,6 +2207,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    >();
    const messageIntake = yield* KeyedLock.make<ThreadId>();
    const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
@@ -45,8 +45,29 @@ index dfc08b06..41245aa7 100644
    // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
    const { managedPolicy } = serverSettings;
    const runtimeModeCeiling: RuntimeModeCeiling | undefined =
-@@ -2700,7 +2715,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2741,9 +2756,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     >
+   >();
  
++  /** A peer's follow-up owes the parent no result until the parent or the user writes into it. */
++  const isUnjoinedFollowup = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
++    if (task.completionWake !== undefined || task.childThreadId === null) return false;
++    const controls = yield* projectionStore
++      .getDelegatedChildControls(task.childThreadId, {
++        taskIds: [task.id],
++        windowSize: DELEGATED_CHILD_RUN_WINDOW,
++      })
++      .pipe(
++        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(undefined) }),
++      );
++    if (controls === undefined || !isQuietFollowup(task, controls.thread)) return false;
++    const { messages } = yield* projectionStore.getThreadRecords(task.childThreadId, ["messages"], {
++      messageRoles: ["user"],
++      messageRunIds: delegatedTaskRuns(controls, task.id).map((run) => run.id),
++    });
++    return !parentJoinedFollowup(messages, task.threadId);
++  });
++
    const offerDelegatedCompletionDelivery =
      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
 -    Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId, delayMs?: number) {
@@ -59,7 +80,7 @@ index dfc08b06..41245aa7 100644
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -2735,9 +2755,109 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2778,9 +2817,112 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
            return;
        }
@@ -83,7 +104,7 @@ index dfc08b06..41245aa7 100644
 +          }),
 +        );
 +        // Completed tasks stay unread, so a long history costs nothing.
-+        const cohortTasks =
++        const unfinishedTasks =
 +          runs.length === 0 && remaining > 0
 +            ? (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
 +                subagentRunIds: [parentRunId],
@@ -97,6 +118,9 @@ index dfc08b06..41245aa7 100644
 +                ],
 +              })).subagents.filter((task) => task.origin === "app_owned")
 +            : [];
++        const cohortTasks = yield* Effect.filter(unfinishedTasks, (task) =>
++          Effect.map(isUnjoinedFollowup(task), (unjoined) => !unjoined),
++        );
 +        const siblings = cohortTasks.filter((task) => !isTerminalDelegatedTaskStatus(task.status));
 +        // A cancelled sibling is in no delivery, but it ends the hold like a failed one.
 +        const hasAdverseSibling = cohortTasks.some(
@@ -169,7 +193,7 @@ index dfc08b06..41245aa7 100644
        const providerThread =
          parentRun.providerThreadId === null
            ? undefined
-@@ -2762,6 +2882,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2805,6 +2947,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        });
      });
  
@@ -193,15 +217,16 @@ index dfc08b06..41245aa7 100644
    const offerDelegatedCompletionDeliveries =
      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
      Effect.fnUntraced(function* (threadId: ThreadId) {
-@@ -18922,6 +19059,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19003,6 +19162,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                  },
                ]),
          ]);
-+        if (status === "waiting") yield* releaseHeldCompletions(parent.thread.id, task.runId);
++        if (status === "waiting" && !(yield* isUnjoinedFollowup(task)))
++          yield* releaseHeldCompletions(parent.thread.id, task.runId);
          return;
        }
        // A follow-up ends with the work it awaits, as the original task does. A cancelled task
-@@ -19170,8 +19308,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19283,8 +19444,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
        yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
  
@@ -216,12 +241,12 @@ index dfc08b06..41245aa7 100644
 +          parentThreadId,
 +          task.runId,
 +          undefined,
-+          terminalStatus !== "completed",
++          terminalStatus !== "completed" && !isQuietFollowup(task, childControls.thread),
 +        );
        }
      },
    );
-@@ -20898,13 +21045,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -20977,13 +21147,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      ) {
        yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.threadId));
      }
@@ -261,10 +286,10 @@ index dfc08b06..41245aa7 100644
 +            ({ event }) =>
 +              event.type === "run.updated" && event.payload.delegatedCompletion?.delivery != null,
 +          ))) ||
-       isUnobservedAcknowledgement(command)
-     ) {
-       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
-@@ -21658,6 +21830,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       // Resolving the last task of a steered wake can reserve a new one for a sibling.
+       ((command.type === "delegated_task.completion-delivery.acknowledge" ||
+         command.type === "delegated_task.completion-delivery.dispose") &&
+@@ -21745,6 +21940,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      }
    });
  
@@ -315,7 +340,7 @@ index dfc08b06..41245aa7 100644
      // Settle unread steers first. Stop can discard one without another run update to notify the parent.
      yield* projectionStore.getRecoveryThreadIds("unread-steers").pipe(
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 3c736b99..2517ccf7 100644
+index a5afe9ba37..eeaf929c86 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -55,6 +55,7 @@ import type {
@@ -335,7 +360,7 @@ index 3c736b99..2517ccf7 100644
  import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
  
  const layerProjectSetupScriptRunnerNoScript = Layer.succeed(
-@@ -7159,3 +7162,1053 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
+@@ -7169,3 +7172,1185 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
      );
    },
  );
@@ -730,6 +755,98 @@ index 3c736b99..2517ccf7 100644
 +    assert.equal(cancelled.completionDelivery?.state, "disposed");
 +  });
 +
++/** Records a child's task as one with no wake policy. */
++const dropWakePolicy = (test: NoticeHoldTest, index: number, id?: NodeId) =>
++  Effect.gen(function* () {
++    const { taskId } = test.children[index]!;
++    const { subagents } = yield* test.orchestrator.getThreadProjection(test.threadId);
++    const {
++      completionWake: _wake,
++      completionDelivery: _delivery,
++      ...task
++    } = subagents.find((row) => row.id === taskId)!;
++    const nodeId = id ?? taskId;
++    yield* test.sink.write({
++      commandId: reconcileCommandId(`${nodeId}-no-policy`),
++      events: [
++        {
++          id: EventId.make(`event:${nodeId}-no-policy`),
++          type: "subagent.updated",
++          threadId: test.threadId,
++          runId: test.runId,
++          nodeId,
++          occurredAt: test.now,
++          payload: { ...task, id: nodeId, status: "running", result: null, completedAt: null },
++        },
++      ],
++    });
++  });
++
++/** Starts a follow-up that another agent sent to a child; `joined` adds a message from the user. */
++const seedPeerFollowup = (test: NoticeHoldTest, index: number, joined: boolean) =>
++  Effect.gen(function* () {
++    const { taskId, childThreadId } = test.children[index]!;
++    const followUpId = NodeId.make(`${taskId}-peer`);
++    const runId = RunId.make(`run:${followUpId}`);
++    const runEvent = (status: OrchestrationV2Run["status"]) => {
++      const event = runUpdatedEvent({
++        threadId: childThreadId,
++        runId,
++        ordinal: 2,
++        status,
++        now: test.now,
++      });
++      return { ...event, payload: { ...event.payload, delegatedTaskId: followUpId } };
++    };
++    const message = (id: string, sender: { createdBy: "agent" | "user"; from?: ThreadId }) => ({
++      id: EventId.make(`event:${id}`),
++      type: "message.updated" as const,
++      threadId: childThreadId,
++      runId,
++      occurredAt: test.now,
++      payload: {
++        id: MessageId.make(id),
++        threadId: childThreadId,
++        runId,
++        nodeId: null,
++        role: "user" as const,
++        text: "Check it again.",
++        attachments: [],
++        streaming: false,
++        createdBy: sender.createdBy,
++        creationSource: sender.from === undefined ? ("web" as const) : ("mcp" as const),
++        ...(sender.from === undefined ? {} : { senderThreadId: sender.from }),
++        createdAt: test.now,
++        updatedAt: test.now,
++      },
++    });
++    yield* dropWakePolicy(test, index, followUpId);
++    yield* test.sink.write({
++      commandId: reconcileCommandId(`${followUpId}-start`),
++      events: [
++        runEvent("running"),
++        message(`message:${runId}`, { createdBy: "agent", from: ThreadId.make("thread:peer") }),
++        ...(joined ? [message(`message:${runId}:user`, { createdBy: "user" })] : []),
++      ],
++    });
++    /** Moves the follow-up's run as a live update does, and waits until its task followed. */
++    const moveTo = (status: "waiting" | "failed") =>
++      Effect.gen(function* () {
++        yield* test.sink.write({
++          commandId: CommandId.make(`command:${followUpId}-${status}`),
++          events: [runEvent(status)],
++        });
++        const taskStatus = Effect.map(
++          test.orchestrator.getThreadProjection(test.threadId),
++          ({ subagents }) => subagents.find((task) => task.id === followUpId)?.status,
++        );
++        while ((yield* taskStatus) !== status) yield* Effect.yieldNow;
++        // The reaction holds the parent's lock until it has released or kept the notice.
++        yield* test.orchestrator.recoverDelegatedTask(childThreadId);
++      });
++    return { moveTo };
++  });
++
 +/** Resolves when a stream reaction, which runs in its own fiber, offers this test's wake. */
 +const nextNoticeOffer = (test: Pick<NoticeHoldTest, "offer" | "threadId">) =>
 +  Effect.gen(function* () {
@@ -907,6 +1024,46 @@ index 3c736b99..2517ccf7 100644
 +        );
 +        yield* TestClock.adjust("600 seconds");
 +        assert.lengthOf(noticeOffers(test), 1);
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }),
++  );
++
++  it.effect.each([
++    { task: "original", waits: true },
++    { task: "peer follow-up", waits: false },
++    { task: "joined follow-up", waits: true },
++  ] as const)("waits for a sibling $task with no wake policy: $waits", ({ task, waits }) =>
++    Effect.gen(function* () {
++      const test = yield* seedNoticeHold(`notice-hold-no-policy-${task.replace(" ", "-")}`, 2);
++      yield* Effect.gen(function* () {
++        if (task === "original") yield* dropWakePolicy(test, 1);
++        else {
++          yield* test.complete(1);
++          yield* seedPeerFollowup(test, 1, task === "joined follow-up");
++        }
++        yield* test.complete(0);
++        assert.lengthOf(noticeOffers(test), waits ? 0 : 1);
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }),
++  );
++
++  it.effect("keeps a notice held while a peer's follow-up waits and then fails", () =>
++    Effect.gen(function* () {
++      const key = "notice-hold-peer-ends";
++      const test = yield* seedNoticeHold(key, 2);
++      yield* Effect.gen(function* () {
++        yield* test.complete(0);
++        const followup = yield* seedPeerFollowup(test, 0, false);
++        for (const status of ["waiting", "failed"] as const) {
++          yield* followup.moveTo(status);
++          assert.lengthOf(noticeOffers(test), 0);
++        }
++        yield* test.complete(1);
++        assert.lengthOf(noticeOffers(test), 1);
++        assert.deepEqual(
++          yield* test.deliver,
++          test.children.map((child) => child.taskId),
++        );
 +      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
 +    }),
 +  );
