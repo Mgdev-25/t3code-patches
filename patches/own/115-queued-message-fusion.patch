@@ -38,7 +38,7 @@ index 00c5d21b..32237247 100644
            const storedEvents = yield* eventStore.append({
              commandId: input.commandId,
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 0e6f974b..26352d67 100644
+index 0e6f974b..2364639c 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
 @@ -291,6 +291,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
@@ -260,6 +260,14 @@ index 0e6f974b..26352d67 100644
      const cancelledMessageQuestion =
        (command.type === "thread.user-input.dismiss" ||
          (command.type === "runtime-request.respond" &&
+@@ -21152,6 +21240,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       );
+     }
+     if (command.type === "queued-message.promote-to-steer" && plan.startsQueuedRun === true) {
++      deferredSingleQueuedRunStarts.set(command.threadId, command.queuedRunId);
+       yield* mapDispatchError(command)(
+         startNextQueuedRun(command.threadId, {
+           userStarted: true,
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
 index d4abe99d..bf391589 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
@@ -1291,10 +1299,10 @@ index 00000000..9c4c4de9
 +});
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
 new file mode 100644
-index 00000000..0adb20c8
+index 00000000..dfe77b05
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
-@@ -0,0 +1,535 @@
+@@ -0,0 +1,546 @@
 +import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 +import { assert, it } from "@effect/vitest";
 +import { ChatAttachmentId, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
@@ -1692,7 +1700,7 @@ index 00000000..0adb20c8
 +);
 +
 +// Control the checkpoint outbox separately from provider starts, as on a slow capture.
-+it.effect.each(["send-now", "automatic"] as const)(
++it.effect.each(["send-now", "promote", "automatic"] as const)(
 +  "preserves %s delivery through checkpoint capture and waitForThread",
 +  (mode) =>
 +    Effect.gen(function* () {
@@ -1773,6 +1781,9 @@ index 00000000..0adb20c8
 +              { ...busy, status: "completed", startedAt: now, completedAt: now },
 +              now,
 +            ),
++            ...(mode === "promote"
++              ? [runEvent("hold", "run.updated", { ...selected, queueHeld: true }, now)]
++              : []),
 +          ],
 +          effects: [
 +            {
@@ -1798,6 +1809,14 @@ index 00000000..0adb20c8
 +          yield* orchestrator.dispatch(start);
 +          yield* orchestrator.dispatch(start);
 +        }
++        if (mode === "promote")
++          yield* orchestrator.dispatch({
++            type: "queued-message.promote-to-steer",
++            commandId: CommandId.make("promote"),
++            threadId,
++            queuedRunId: selected.id,
++            targetRunId: busy.id,
++          });
 +        const queued = Effect.map(orchestrator.getThreadProjection(threadId), (p) =>
 +          p.runs.filter((r) => r.status === "queued").map((r) => r.id),
 +        );
@@ -1806,7 +1825,7 @@ index 00000000..0adb20c8
 +        assert.equal(Option.getOrThrow(yield* outbox.claimNext({ workerId })).id, captureId);
 +        yield* outbox.fail({ workerId, effectId: captureId, error: "capture failed" });
 +        yield* orchestrator.resumeQueuedRuns;
-+        assert.deepEqual(yield* queued, mode === "send-now" ? [first.id, last.id] : []);
++        assert.deepEqual(yield* queued, mode === "automatic" ? [] : [first.id, last.id]);
 +        const waiter = yield* threads
 +          .waitForThread({ threadId, projectId, runId: selected.id, timeoutMs: 60_000 })
 +          .pipe(Effect.forkChild);
@@ -1814,13 +1833,13 @@ index 00000000..0adb20c8
 +        assert.isUndefined(waiter.pollUnsafe());
 +        yield* worker.runOnce();
 +        const result = yield* Fiber.join(waiter);
-+        const anchor = mode === "send-now" ? selected : first;
++        const anchor = mode === "automatic" ? first : selected;
 +        assert.equal(result.run?.id, anchor.id);
 +        assert.equal(result.run?.status, "completed");
 +        assert.equal((yield* send("selected")).run.id, anchor.id);
 +        const turns = yield* Ref.get(captured);
 +        assert.lengthOf(turns, 1);
-+        if (mode === "send-now")
++        if (mode !== "automatic")
 +          assert.equal(
 +            turns[0]!.text,
 +            '[T3 Code: the agent in T3 thread "thread:selected" sent this message, not the user.]\n\nselected',
