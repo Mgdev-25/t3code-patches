@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index dfc08b06..41245aa7 100644
+index ddf783a7c0..c60edbf311 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -164,6 +164,7 @@ import * as Deferred from "effect/Deferred";
+@@ -165,6 +165,7 @@ import * as Deferred from "effect/Deferred";
  import * as Duration from "effect/Duration";
  import * as Effect from "effect/Effect";
  import * as Exit from "effect/Exit";
@@ -10,7 +10,7 @@ index dfc08b06..41245aa7 100644
  import * as FiberMap from "effect/FiberMap";
  import * as FiberSet from "effect/FiberSet";
  import * as FileSystem from "effect/FileSystem";
-@@ -264,6 +265,7 @@ import {
+@@ -267,6 +268,7 @@ import {
    threadShellFromProjection,
    ProjectionStoreV2,
    type ProjectionRecordField,
@@ -18,7 +18,7 @@ index dfc08b06..41245aa7 100644
    type ProjectionTimelinePage,
    type ProjectionTimelinePageOptions,
    type ProjectionRecordFilter,
-@@ -1281,6 +1283,9 @@ function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]
+@@ -1324,6 +1326,9 @@ function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]
    );
  }
  
@@ -28,7 +28,7 @@ index dfc08b06..41245aa7 100644
  function delegatedTaskTerminalStatus(
    status: OrchestrationV2Run["status"],
  ): OrchestrationV2Subagent["status"] | null {
-@@ -2159,6 +2164,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2202,6 +2207,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    >();
    const messageIntake = yield* KeyedLock.make<ThreadId>();
    const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
@@ -45,7 +45,7 @@ index dfc08b06..41245aa7 100644
    // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
    const { managedPolicy } = serverSettings;
    const runtimeModeCeiling: RuntimeModeCeiling | undefined =
-@@ -2700,7 +2715,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2743,7 +2758,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
  
    const offerDelegatedCompletionDelivery =
      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -59,7 +59,7 @@ index dfc08b06..41245aa7 100644
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -2735,9 +2755,109 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2778,9 +2798,112 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
            return;
        }
@@ -83,6 +83,7 @@ index dfc08b06..41245aa7 100644
 +          }),
 +        );
 +        // Completed tasks stay unread, so a long history costs nothing.
++        // A peer's quiet follow-up has no wake policy and owes the parent no result.
 +        const cohortTasks =
 +          runs.length === 0 && remaining > 0
 +            ? (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
@@ -95,7 +96,9 @@ index dfc08b06..41245aa7 100644
 +                  "interrupted",
 +                  "cancelled",
 +                ],
-+              })).subagents.filter((task) => task.origin === "app_owned")
++              })).subagents.filter(
++                (task) => task.origin === "app_owned" && task.completionWake !== undefined,
++              )
 +            : [];
 +        const siblings = cohortTasks.filter((task) => !isTerminalDelegatedTaskStatus(task.status));
 +        // A cancelled sibling is in no delivery, but it ends the hold like a failed one.
@@ -169,7 +172,7 @@ index dfc08b06..41245aa7 100644
        const providerThread =
          parentRun.providerThreadId === null
            ? undefined
-@@ -2762,6 +2882,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2805,6 +2928,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        });
      });
  
@@ -193,7 +196,7 @@ index dfc08b06..41245aa7 100644
    const offerDelegatedCompletionDeliveries =
      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
      Effect.fnUntraced(function* (threadId: ThreadId) {
-@@ -18922,6 +19059,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19003,6 +19143,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                  },
                ]),
          ]);
@@ -201,7 +204,7 @@ index dfc08b06..41245aa7 100644
          return;
        }
        // A follow-up ends with the work it awaits, as the original task does. A cancelled task
-@@ -19170,8 +19308,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19283,8 +19424,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
        yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
  
@@ -221,7 +224,7 @@ index dfc08b06..41245aa7 100644
        }
      },
    );
-@@ -20898,13 +21045,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -20977,13 +21127,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      ) {
        yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.threadId));
      }
@@ -261,10 +264,10 @@ index dfc08b06..41245aa7 100644
 +            ({ event }) =>
 +              event.type === "run.updated" && event.payload.delegatedCompletion?.delivery != null,
 +          ))) ||
-       isUnobservedAcknowledgement(command)
-     ) {
-       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
-@@ -21658,6 +21830,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       // Resolving the last task of a steered wake can reserve a new one for a sibling.
+       ((command.type === "delegated_task.completion-delivery.acknowledge" ||
+         command.type === "delegated_task.completion-delivery.dispose") &&
+@@ -21745,6 +21920,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      }
    });
  
@@ -315,7 +318,7 @@ index dfc08b06..41245aa7 100644
      // Settle unread steers first. Stop can discard one without another run update to notify the parent.
      yield* projectionStore.getRecoveryThreadIds("unread-steers").pipe(
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 3c736b99..2517ccf7 100644
+index a5afe9ba37..0fc8365400 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -55,6 +55,7 @@ import type {
@@ -335,7 +338,7 @@ index 3c736b99..2517ccf7 100644
  import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
  
  const layerProjectSetupScriptRunnerNoScript = Layer.succeed(
-@@ -7159,3 +7162,1053 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
+@@ -7169,3 +7172,1080 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
      );
    },
  );
@@ -906,6 +909,33 @@ index 3c736b99..2517ccf7 100644
 +          test.children.map((child) => child.taskId),
 +        );
 +        yield* TestClock.adjust("600 seconds");
++        assert.lengthOf(noticeOffers(test), 1);
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }),
++  );
++
++  it.effect("does not wait for a peer's quiet follow-up", () =>
++    Effect.gen(function* () {
++      const test = yield* seedNoticeHold("notice-hold-quiet", 2);
++      yield* Effect.gen(function* () {
++        const { taskId } = test.children[1]!;
++        const { subagents } = yield* test.orchestrator.getThreadProjection(test.threadId);
++        const { completionWake: _, ...quiet } = subagents.find((task) => task.id === taskId)!;
++        yield* test.sink.write({
++          commandId: reconcileCommandId("notice-hold-quiet"),
++          events: [
++            {
++              id: EventId.make("event:notice-hold-quiet"),
++              type: "subagent.updated",
++              threadId: test.threadId,
++              runId: test.runId,
++              nodeId: taskId,
++              occurredAt: test.now,
++              payload: quiet,
++            },
++          ],
++        });
++        yield* test.complete(0);
 +        assert.lengthOf(noticeOffers(test), 1);
 +      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
 +    }),
