@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-index 59287e0c..a299b2c0 100644
+index da532738..8a274607 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-@@ -2463,10 +2463,11 @@ it.effect("a pull request watch started by the current run counts as a pending w
+@@ -2467,10 +2467,11 @@ it.effect("a pull request watch started by the current run counts as a pending w
  
        assert.isFalse(yield* hasPendingWakeWith({}));
        assert.isFalse(yield* hasPendingWakeWith({ endedWatch: watch }));
@@ -16,7 +16,7 @@ index 59287e0c..a299b2c0 100644
          { ...watch, checksPending: false },
          unreadWatch,
          { ...watch, checksAwaitedSince: later },
-@@ -2488,7 +2489,7 @@ it.effect("a pull request watch started by the current run counts as a pending w
+@@ -2492,7 +2493,7 @@ it.effect("a pull request watch started by the current run counts as a pending w
        byThread.delete(threadId);
  
        const earlier = DateTime.formatIso(DateTime.subtract(now, { minutes: 1 }));
@@ -26,7 +26,7 @@ index 59287e0c..a299b2c0 100644
        assert.isTrue(yield* hasPendingWakeWith({ watch: { ...olderWatch, requestedAt: later } }));
  
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
-index b6fd0940..8f885134 100644
+index 4f8a52ee..c09e0e33 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
 @@ -20,6 +20,7 @@ import {
@@ -291,7 +291,7 @@ index b6fd0940..8f885134 100644
      Effect.gen(function* () {
        const orchestrator = yield* Orchestrator.OrchestratorV2;
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-index e393e7f2..086d4082 100644
+index cfdbf3d3..3ffdd889 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 @@ -145,6 +145,8 @@ interface LastRead {
@@ -372,12 +372,12 @@ index e393e7f2..086d4082 100644
          const wake = {
            ...pullRequestWatchMessage({
 diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
-index 4cb9f566..c8b4fef3 100644
+index c9f4d7e2..0d33819b 100644
 --- a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
 +++ b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
-@@ -1151,6 +1151,174 @@ describe("evaluatePullRequestWatch", () => {
-     assert.deepEqual(anHourLater(running, withoutChecks).flat(), ["no-checks"]);
-     assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
+@@ -1244,6 +1244,174 @@ The guide gains a section called Failed checks.
+       ["no-checks"],
+     );
    });
 +
 +  describe("with auto-merge on", () => {
@@ -551,7 +551,7 @@ index 4cb9f566..c8b4fef3 100644
  
  describe("pullRequestWatchMessage", () => {
 diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.ts b/apps/server/src/orchestration-v2/pullRequestWatch.ts
-index c7c5d756..43544a8f 100644
+index d896d224..9f724259 100644
 --- a/apps/server/src/orchestration-v2/pullRequestWatch.ts
 +++ b/apps/server/src/orchestration-v2/pullRequestWatch.ts
 @@ -48,6 +48,8 @@ export interface PullRequestWatchReport {
@@ -563,7 +563,7 @@ index c7c5d756..43544a8f 100644
  }
  
  const isFailedCheck = (check: PullRequestCheck) =>
-@@ -152,6 +154,7 @@ export function evaluatePullRequestWatch(
+@@ -206,6 +208,7 @@ export function evaluatePullRequestWatch(
      | "author"
      | "rebaseRequired"
      | "mergeQueueRemoval"
@@ -571,7 +571,7 @@ index c7c5d756..43544a8f 100644
    >,
    remarks: ReadonlyArray<PullRequestComment> | null,
    now: number,
-@@ -184,6 +187,12 @@ export function evaluatePullRequestWatch(
+@@ -238,6 +241,12 @@ export function evaluatePullRequestWatch(
    const failedBefore = failedChecks;
    const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
    let toldFailed = false;
@@ -584,7 +584,7 @@ index c7c5d756..43544a8f 100644
    if (checks.length > 0) {
      // A run awaiting approval waits on a person, like a review, so only running checks count.
      // An unfinished baseline read keeps the seed below for the next one.
-@@ -281,14 +290,14 @@ export function evaluatePullRequestWatch(
+@@ -336,14 +345,14 @@ export function evaluatePullRequestWatch(
          ? watch.checksPending === true && (required.length === 0 || settled)
          : required.length > 0 || ranBefore || !passedEarlier;
        if (news) {
@@ -601,7 +601,7 @@ index c7c5d756..43544a8f 100644
        owedChecks = [];
      } else if (gateFailed) {
        // A failed gate never sends the passed wake. A failure seen while other checks run, or a
-@@ -310,15 +319,20 @@ export function evaluatePullRequestWatch(
+@@ -365,15 +374,20 @@ export function evaluatePullRequestWatch(
          });
        }
      }
@@ -631,7 +631,7 @@ index c7c5d756..43544a8f 100644
    }
    const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
    if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
-@@ -440,13 +454,14 @@ export function evaluatePullRequestWatch(
+@@ -499,13 +513,14 @@ export function evaluatePullRequestWatch(
        ...(watch.until !== undefined && { until: watch.until }),
      },
      exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -649,7 +649,7 @@ index c7c5d756..43544a8f 100644
   */
  export function pullRequestWatchWillWake(
    link: Pick<ThreadPullRequestLink, "source" | "snapshot" | "watch">,
-@@ -456,13 +471,8 @@ export function pullRequestWatchWillWake(
+@@ -515,13 +530,8 @@ export function pullRequestWatchWillWake(
    // The agent gets no wake for a merge or close it made itself. Until a read shows it here,
    // AgentPullRequestEnds has it.
    if (snapshot !== null && snapshot.state !== "open") return false;
