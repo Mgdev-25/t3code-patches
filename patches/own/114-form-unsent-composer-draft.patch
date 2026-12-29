@@ -1,5 +1,5 @@
 diff --git a/apps/mobile-nitro/src/features/thread/RequestCards.tsx b/apps/mobile-nitro/src/features/thread/RequestCards.tsx
-index fea6425c..600a0e3a 100644
+index 25d137a5..ef78c7c2 100644
 --- a/apps/mobile-nitro/src/features/thread/RequestCards.tsx
 +++ b/apps/mobile-nitro/src/features/thread/RequestCards.tsx
 @@ -1,5 +1,8 @@
@@ -12,24 +12,31 @@ index fea6425c..600a0e3a 100644
  import {
    approvalTextParts,
    FULL_ACCESS_OVERRIDE_QUESTION,
-@@ -15,9 +18,10 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+@@ -15,9 +18,18 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
  import type { ScopedThreadRef } from "@t3tools/contracts/environment";
  import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
  import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
  import { msg, plural, part as gtPart } from "gt-i18n";
  import { isLiquidGlassSupported } from "nitro-ui-glass";
--import { useState } from "react";
-+import { useState, type ComponentRef, useRef } from "react";
- import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
- 
- import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-@@ -43,6 +47,12 @@ import { useSafeArea } from "../../ui/safeArea.ts";
+-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
++import {
++  createContext,
++  useCallback,
++  useContext,
++  useEffect,
++  useRef,
++  useState,
++  type ComponentRef,
++} from "react";
+ import {
+   ScrollView,
+   ScrollViewContent,
+@@ -52,6 +64,11 @@ import { useSafeArea } from "../../ui/safeArea.ts";
  import { useTheme } from "../../ui/theme.ts";
  import { useScreenSize } from "./embedWidth.ts";
- import { MessageMarkdown } from "./MessageMarkdown.tsx";
+ import { MarkdownImageLayoutContext, MessageMarkdown } from "./MessageMarkdown.tsx";
 +import { composerDraftsAtom } from "../../state/composerDrafts.ts";
-+import { copyText } from "../../ui/uikit.ts";
 +import {
 +  insertComposerDraftIntoPendingUserInput,
 +  resolvePendingUserInputInsertTarget,
@@ -37,10 +44,10 @@ index fea6425c..600a0e3a 100644
  
  const NOOP_SELECT = () => {};
  
-@@ -345,11 +355,69 @@ export function PendingUserInputCard(props: {
-   const m = useMessages();
+@@ -384,11 +401,69 @@ export function PendingUserInputCard(props: {
    const { request } = props;
    const [collapsed, setCollapsed] = useState(false);
+   const footer = useRef<ViewRef>(null);
 +  const [draftPreviewExpanded, setDraftPreviewExpanded] = useState(false);
 +  const [lastFocusedQuestionId, setLastFocusedQuestionId] = useState<string | null>(null);
 +  const [inputVersions, setInputVersions] = useState<Record<string, number>>({});
@@ -107,7 +114,7 @@ index fea6425c..600a0e3a 100644
    const stop = props.onStop ? (
      <View
        layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-@@ -412,6 +480,77 @@ export function PendingUserInputCard(props: {
+@@ -451,6 +526,77 @@ export function PendingUserInputCard(props: {
  
    return (
      <ScreenBoundCard>
@@ -185,7 +192,7 @@ index fea6425c..600a0e3a 100644
        {canRespond ? null : (
          <Text fontSize={14} lineHeight={20} color={theme.muted}>
            {m(NO_LONGER_AVAILABLE)}
-@@ -506,6 +645,10 @@ export function PendingUserInputCard(props: {
+@@ -549,6 +695,10 @@ export function PendingUserInputCard(props: {
                  </GroupedSection>
                  {question.allowCustomAnswer !== false ? (
                    <TextInput
@@ -196,7 +203,7 @@ index fea6425c..600a0e3a 100644
                      multiline
                      defaultValue={draft?.customAnswer ?? ""}
                      placeholder={
-@@ -513,9 +656,13 @@ export function PendingUserInputCard(props: {
+@@ -556,9 +706,13 @@ export function PendingUserInputCard(props: {
                          ? m(msg("Type your answer"))
                          : m(msg("Or type a custom answer"))
                      }
@@ -421,12 +428,12 @@ index 00000000..128219c2
 +  return nextAnswer;
 +}
 diff --git a/apps/mobile-nitro/src/state/composerDrafts.test.ts b/apps/mobile-nitro/src/state/composerDrafts.test.ts
-index b5483476..aac25a1f 100644
+index eaf457f5..eb59165d 100644
 --- a/apps/mobile-nitro/src/state/composerDrafts.test.ts
 +++ b/apps/mobile-nitro/src/state/composerDrafts.test.ts
-@@ -325,3 +325,26 @@ it("moves the unsent review note with the draft to the other machine", async ()
-     stop();
-   }
+@@ -390,3 +390,26 @@ it("returns the picked model with the edit's text when the run starts", () => {
+   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
+   expect(setComposerModelSelection).toHaveBeenCalledWith(target, pickedModel);
  });
 +
 +it("splits transferable text for question insertion while keeping inline records and queued-edit isolation", async () => {
@@ -452,15 +459,15 @@ index b5483476..aac25a1f 100644
 +  expect(readComposerDraft(threadKey).records).toEqual([record]);
 +});
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
-index 8456dfe9..e149575f 100644
+index 3f677718..06c1597b 100644
 --- a/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 @@ -11,7 +11,7 @@ import {
  } from "@t3tools/shared/textDirection";
  import { useNavigation } from "@react-navigation/native";
  import { T, useGT, plural, part } from "gt-react-native";
--import { useRef } from "react";
-+import { useRef, useState } from "react";
+-import { useRef, type ReactNode } from "react";
++import { useRef, useState, type ReactNode } from "react";
  import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
  import Animated, {
    useAnimatedStyle,
@@ -481,7 +488,7 @@ index 8456dfe9..e149575f 100644
    type PendingUserInputDraftAnswer,
  } from "@t3tools/client-runtime/state/pending-user-input";
  import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
-@@ -62,6 +65,8 @@ export interface PendingUserInputCardProps {
+@@ -63,6 +66,8 @@ export interface PendingUserInputCardProps {
    readonly onLayout?: (event: LayoutChangeEvent) => void;
    readonly onInputFocusChange?: (focused: boolean) => void;
    readonly drafts: Record<string, PendingUserInputDraftAnswer>;
@@ -490,7 +497,7 @@ index 8456dfe9..e149575f 100644
    readonly answers: Record<string, string | ReadonlyArray<string>> | null;
    readonly respondingUserInputId: RuntimeRequestId | null;
    readonly onSelectOption: (
-@@ -155,6 +160,49 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+@@ -193,6 +198,49 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
            question.id,
          ),
      );
@@ -540,7 +547,7 @@ index 8456dfe9..e149575f 100644
    const setDirection = markdownFieldsDirection(
      props.pendingUserInput.questions.flatMap((question) => [
        question.header,
-@@ -254,6 +302,54 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+@@ -293,6 +341,54 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
        className="overflow-hidden gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
        style={cardAnimatedStyle}
      >
@@ -595,7 +602,7 @@ index 8456dfe9..e149575f 100644
        <ScrollView
          bounces={false}
          className="min-h-0"
-@@ -384,10 +480,14 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+@@ -430,10 +526,14 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                    disabled={responseDisabled}
                    hidden={props.collapsed}
                    value={draft?.customAnswer ?? ""}
@@ -610,9 +617,9 @@ index 8456dfe9..e149575f 100644
 +                  }}
                  />
                ) : null}
-             </View>
+             </QuestionLayout>
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx
-index 9c958d4a..bd8e404e 100644
+index ef829bef..2ded04f1 100644
 --- a/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx
 @@ -9,8 +9,11 @@ import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-f
@@ -654,7 +661,7 @@ index 9c958d4a..bd8e404e 100644
    ),
  }));
  vi.mock("react-native-reanimated", () => {
-@@ -66,9 +85,21 @@ vi.mock("../voice-input/VoiceInputProvider", () => ({
+@@ -69,9 +88,21 @@ vi.mock("../voice-input/VoiceInputProvider", () => ({
  vi.mock("../../state/question-attachments", () => ({
    questionAttachmentDraftKey: (...parts: string[]) => parts.join(":"),
  }));
@@ -677,7 +684,7 @@ index 9c958d4a..bd8e404e 100644
      return null;
    },
  }));
-@@ -110,12 +141,23 @@ function setup(
+@@ -113,12 +144,23 @@ function setup(
      readonly collapsed?: boolean;
      readonly allowCustomAnswer?: boolean;
      readonly questionCount?: number;
@@ -701,7 +708,7 @@ index 9c958d4a..bd8e404e 100644
    harness.scrollsChildToFocus = [];
  
    const questionCount = options?.questionCount ?? 1;
-@@ -132,34 +174,46 @@ function setup(
+@@ -135,34 +177,46 @@ function setup(
    } as unknown as PendingUserInput;
    const container = document.createElement("div");
    const root = createRoot(container);
@@ -771,7 +778,7 @@ index 9c958d4a..bd8e404e 100644
      async pressLink(label: string) {
        const link = [...container.querySelectorAll("button")].find(
          (button) => button.textContent === label,
-@@ -215,4 +269,65 @@ it("disables scroll-to-focus on multi-question forms while a question answer is
+@@ -218,4 +272,65 @@ it("disables scroll-to-focus on multi-question forms while a question answer is
      expect(harness.scrollsChildToFocus).toEqual([true]);
    }
    harness.voice = { isBusy: false, ownerKey: null };
@@ -941,10 +948,10 @@ index 15e24007..f34c31cb 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-index e8d68cea..9a37e978 100644
+index 1ca16301..2f482826 100644
 --- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-@@ -166,6 +166,8 @@ import {
+@@ -167,6 +167,8 @@ import {
    getComposerDraftSnapshot,
    setFreshSessionPending,
    insertComposerCitation,
@@ -953,7 +960,7 @@ index e8d68cea..9a37e978 100644
  } from "../../state/use-composer-drafts";
  import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
  import type { ComposerMediaSource } from "../../lib/composerImages";
-@@ -661,6 +663,8 @@ function ThreadDetailBody(
+@@ -672,6 +674,8 @@ function ThreadDetailBody(
    const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
    const controlInsets = deriveBottomControlInsets(nativeMetrics);
    const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
@@ -962,7 +969,7 @@ index e8d68cea..9a37e978 100644
    const childThreadInputs = useChildThreadInputs({
      environmentId: props.environmentId,
      threadId: props.selectedThread.id,
-@@ -2247,6 +2251,10 @@ function ThreadDetailBody(
+@@ -2257,6 +2261,10 @@ function ThreadDetailBody(
                              }
                              onInputFocusChange={handleOwnedInputFocusChange}
                              drafts={props.activePendingUserInputDrafts}
@@ -974,10 +981,10 @@ index e8d68cea..9a37e978 100644
                              respondingUserInputId={props.respondingUserInputId}
                              onSelectOption={props.onSelectUserInputOption}
 diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
-index aa1911d8..0c875734 100644
+index 0fd1572f..4f3d6d8e 100644
 --- a/apps/mobile/src/i18n/translations/de.json
 +++ b/apps/mobile/src/i18n/translations/de.json
-@@ -7952,6 +7952,13 @@
+@@ -7996,6 +7996,13 @@
    "c2ab471c74abf17c": "Lade T3 Code auf diesem Gerät neu oder starte es neu.",
    "9e2a4250338e7b0b": "Wenn sie dann immer noch nicht lädt, melde dich in den Einstellungen erneut bei T3 Connect an.",
    "69b9a667f6add019": ["Referenz in ", ["source"]],
@@ -992,10 +999,10 @@ index aa1911d8..0c875734 100644
    "455cb08bf8dff9c6": "Wert",
    "67c0540378a9f93a": "Referenz",
 diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
-index e73a75dc..bbc420c6 100644
+index 594ab398..55c560d4 100644
 --- a/apps/mobile/src/i18n/translations/en.json
 +++ b/apps/mobile/src/i18n/translations/en.json
-@@ -7300,6 +7300,13 @@
+@@ -7344,6 +7344,13 @@
    "c2ab471c74abf17c": "Reload or restart T3 Code on this device.",
    "9e2a4250338e7b0b": "If it still does not load, sign in to T3 Connect again in Settings.",
    "69b9a667f6add019": ["Reference in ", ["source"]],
@@ -1010,10 +1017,10 @@ index e73a75dc..bbc420c6 100644
    "455cb08bf8dff9c6": "Value",
    "67c0540378a9f93a": "Reference",
 diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
-index 3032ff53..306207ba 100644
+index dccc80e0..99769ff6 100644
 --- a/apps/mobile/src/i18n/translations/es.json
 +++ b/apps/mobile/src/i18n/translations/es.json
-@@ -7792,6 +7792,13 @@
+@@ -7836,6 +7836,13 @@
    "c2ab471c74abf17c": "Recarga o reinicia T3 Code en este dispositivo.",
    "9e2a4250338e7b0b": "Si sigue sin cargarse, vuelve a iniciar sesión en T3 Connect en Ajustes.",
    "69b9a667f6add019": ["Referencia en ", ["source"]],
@@ -1028,10 +1035,10 @@ index 3032ff53..306207ba 100644
    "455cb08bf8dff9c6": "Valor",
    "67c0540378a9f93a": "Referencia",
 diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
-index a6320214..6c37a68f 100644
+index 031f4e2b..49e92d01 100644
 --- a/apps/mobile/src/i18n/translations/fr.json
 +++ b/apps/mobile/src/i18n/translations/fr.json
-@@ -7812,6 +7812,13 @@
+@@ -7856,6 +7856,13 @@
    "c2ab471c74abf17c": "Rechargez ou redémarrez T3 Code sur cet appareil.",
    "9e2a4250338e7b0b": "Si elle ne se charge toujours pas, reconnectez-vous à T3 Connect dans les Paramètres.",
    "69b9a667f6add019": ["Référence dans ", ["source"]],
@@ -1046,10 +1053,10 @@ index a6320214..6c37a68f 100644
    "455cb08bf8dff9c6": "Valeur",
    "67c0540378a9f93a": "Référence",
 diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
-index 202dc9b3..c80aa832 100644
+index 669ecd58..4482bdca 100644
 --- a/apps/mobile/src/i18n/translations/ja.json
 +++ b/apps/mobile/src/i18n/translations/ja.json
-@@ -7808,6 +7808,13 @@
+@@ -7852,6 +7852,13 @@
    "c2ab471c74abf17c": "このデバイスで T3 Code を再読み込みまたは再起動してください。",
    "9e2a4250338e7b0b": "それでも読み込めない場合は、設定で T3 Connect にもう一度サインインしてください。",
    "69b9a667f6add019": [["source"], "内の参照"],
@@ -1064,10 +1071,10 @@ index 202dc9b3..c80aa832 100644
    "455cb08bf8dff9c6": "値",
    "67c0540378a9f93a": "参照",
 diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
-index f1edd4bf..b2bee4f5 100644
+index ff093b2c..53ed2316 100644
 --- a/apps/mobile/src/i18n/translations/ko.json
 +++ b/apps/mobile/src/i18n/translations/ko.json
-@@ -7072,6 +7072,13 @@
+@@ -7116,6 +7116,13 @@
    "c2ab471c74abf17c": "이 기기에서 T3 Code를 새로 고치거나 다시 시작하세요.",
    "9e2a4250338e7b0b": "그래도 불러오지 못하면 설정에서 T3 Connect에 다시 로그인하세요.",
    "69b9a667f6add019": [["source"], "의 참조"],
@@ -1082,10 +1089,10 @@ index f1edd4bf..b2bee4f5 100644
    "455cb08bf8dff9c6": "값",
    "67c0540378a9f93a": "참조",
 diff --git a/apps/mobile/src/i18n/translations/pl.json b/apps/mobile/src/i18n/translations/pl.json
-index 02355c0e..5bd5a439 100644
+index 0dbc4405..fa6a69a9 100644
 --- a/apps/mobile/src/i18n/translations/pl.json
 +++ b/apps/mobile/src/i18n/translations/pl.json
-@@ -8399,6 +8399,13 @@
+@@ -8454,6 +8454,13 @@
    "c2ab471c74abf17c": "Odśwież lub uruchom ponownie T3 Code na tym urządzeniu.",
    "9e2a4250338e7b0b": "Jeśli nadal się nie ładuje, zaloguj się ponownie do T3 Connect w Ustawieniach.",
    "69b9a667f6add019": ["Odwołanie w ", ["source"]],
@@ -1100,10 +1107,10 @@ index 02355c0e..5bd5a439 100644
    "455cb08bf8dff9c6": "Wartość",
    "67c0540378a9f93a": "Odwołanie",
 diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
-index cd708fda..ca8e6415 100644
+index f57dd584..5d999c23 100644
 --- a/apps/mobile/src/i18n/translations/pt-BR.json
 +++ b/apps/mobile/src/i18n/translations/pt-BR.json
-@@ -7756,6 +7756,13 @@
+@@ -7800,6 +7800,13 @@
    "c2ab471c74abf17c": "Recarregue ou reinicie o T3 Code neste dispositivo.",
    "9e2a4250338e7b0b": "Se ainda não carregar, entre no T3 Connect novamente em Configurações.",
    "69b9a667f6add019": ["Referência em ", ["source"]],
@@ -1118,10 +1125,10 @@ index cd708fda..ca8e6415 100644
    "455cb08bf8dff9c6": "Valor",
    "67c0540378a9f93a": "Referência",
 diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
-index 164b2609..b67a140c 100644
+index 403e06ed..0713b56e 100644
 --- a/apps/mobile/src/i18n/translations/ru.json
 +++ b/apps/mobile/src/i18n/translations/ru.json
-@@ -8216,6 +8216,13 @@
+@@ -8271,6 +8271,13 @@
    "c2ab471c74abf17c": "Перезагрузите или перезапустите T3 Code на этом устройстве.",
    "9e2a4250338e7b0b": "Если он всё ещё не загружается, снова войдите в T3 Connect в настройках.",
    "69b9a667f6add019": ["Ссылка в ", ["source"]],
@@ -1136,10 +1143,10 @@ index 164b2609..b67a140c 100644
    "455cb08bf8dff9c6": "Значение",
    "67c0540378a9f93a": "Ссылка",
 diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
-index 41c7688a..d644e52b 100644
+index 377011ce..cdfbba94 100644
 --- a/apps/mobile/src/i18n/translations/sv.json
 +++ b/apps/mobile/src/i18n/translations/sv.json
-@@ -7552,6 +7552,13 @@
+@@ -7596,6 +7596,13 @@
    "c2ab471c74abf17c": "Läs in igen eller starta om T3 Code på den här enheten.",
    "9e2a4250338e7b0b": "Om den fortfarande inte läses in loggar du in på T3 Connect igen under Inställningar.",
    "69b9a667f6add019": ["Referens i ", ["source"]],
@@ -1154,10 +1161,10 @@ index 41c7688a..d644e52b 100644
    "455cb08bf8dff9c6": "Värde",
    "67c0540378a9f93a": "Referens",
 diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
-index 10c7c6e0..f502ed86 100644
+index aede45b2..8aa0bd66 100644
 --- a/apps/mobile/src/i18n/translations/zh.json
 +++ b/apps/mobile/src/i18n/translations/zh.json
-@@ -6851,6 +6851,13 @@
+@@ -6895,6 +6895,13 @@
    "c2ab471c74abf17c": "请在此设备上重新加载或重启 T3 Code。",
    "9e2a4250338e7b0b": "如果仍未加载，请在设置中重新登录 T3 Connect。",
    "69b9a667f6add019": [["source"], "中的引用"],
@@ -1172,10 +1179,10 @@ index 10c7c6e0..f502ed86 100644
    "455cb08bf8dff9c6": "值",
    "67c0540378a9f93a": "引用",
 diff --git a/apps/mobile/src/state/use-composer-drafts.test.ts b/apps/mobile/src/state/use-composer-drafts.test.ts
-index 811eadc8..4e79ed07 100644
+index fc4cdf48..5f433ef2 100644
 --- a/apps/mobile/src/state/use-composer-drafts.test.ts
 +++ b/apps/mobile/src/state/use-composer-drafts.test.ts
-@@ -219,6 +219,7 @@ import {
+@@ -222,6 +222,7 @@ import {
    restoreCloudComposerDrafts,
    retargetNewTaskDraft,
    setComposerDraftText,
@@ -1183,7 +1190,7 @@ index 811eadc8..4e79ed07 100644
    cutComposerDraftImageIds,
    insertComposerDraftContext,
    rememberComposerDraftSelection,
-@@ -2010,4 +2011,47 @@ describe("mobile composer drafts", () => {
+@@ -1945,4 +1946,47 @@ describe("mobile composer drafts", () => {
      });
      expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
    });
@@ -1232,10 +1239,10 @@ index 811eadc8..4e79ed07 100644
 +  });
  });
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index be18df6c..3a2bd6fd 100644
+index 96536f8c..9e1a4752 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -1714,6 +1714,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1718,6 +1718,7 @@ export default function ChatView(props: ChatViewProps) {
      onDismissUserInput: onDismissUserInputStable,
      onSelectActivePendingUserInputOption: onSelectActivePendingUserInputOptionStable,
      onChangeActivePendingUserInputCustomAnswer,
@@ -1243,7 +1250,7 @@ index be18df6c..3a2bd6fd 100644
      onAdvanceActivePendingUserInput,
      onAdvanceActivePendingUserInputStable,
      onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
-@@ -4662,6 +4663,9 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4707,6 +4708,9 @@ export default function ChatView(props: ChatViewProps) {
                                  onChangeActivePendingUserInputCustomAnswer={
                                    onChangeActivePendingUserInputCustomAnswer
                                  }
@@ -1254,10 +1261,10 @@ index be18df6c..3a2bd6fd 100644
                                  onOpenProviderSetup={openProviderSetupStable}
                                  getModelDisabledReason={getModelDisabledReason}
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index fc0c9855..14a19871 100644
+index c87757d0..eef3e649 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -272,6 +272,7 @@ import { droppedThreadContextRecord } from "./threadContextDrop.logic";
+@@ -275,6 +275,7 @@ import { droppedThreadContextRecord } from "./threadContextDrop.logic";
  import { readThreadShell } from "~/state/entities";
  import { useLinkedEnvironments } from "~/state/peerLinks";
  import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -1265,7 +1272,7 @@ index fc0c9855..14a19871 100644
  import { threadContextAttachment } from "~/lib/threadContextAttachment";
  import {
    type ComposerCommandItem,
-@@ -658,6 +659,7 @@ export interface ChatComposerProps {
+@@ -664,6 +665,7 @@ export interface ChatComposerProps {
      expandedCursor: number,
      cursorAdjacentToMention: boolean,
    ) => void;
@@ -1273,7 +1280,7 @@ index fc0c9855..14a19871 100644
  
    onProviderModelSelect: (
      instanceId: ProviderInstanceId,
-@@ -828,6 +830,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -834,6 +836,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      onDismissActivePendingUserInput,
      onPreviousActivePendingUserInputQuestion,
      onChangeActivePendingUserInputCustomAnswer,
@@ -1281,7 +1288,7 @@ index fc0c9855..14a19871 100644
      onProviderModelSelect,
      onOpenProviderSetup,
      getModelDisabledReason,
-@@ -886,6 +889,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -892,6 +895,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    const isEditingQueuedMessage = editingQueuedAttachments !== null;
    const applyThreadModelPick = useApplyThreadModelPick();
    const composerDraft = useComposerThreadDraft(composerDraftTarget);
@@ -1290,7 +1297,7 @@ index fc0c9855..14a19871 100644
    const composerDraftTargetKeyRef = useRef("");
    const committedComposerDraftTargetRef = useRef(composerDraftTarget);
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed draft target to refs read by async handlers
-@@ -5060,6 +5065,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5122,6 +5127,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      : shortcutLabelForCommand(keybindings, "thread.stop", {
          context: { composerEmpty: true, turnRunning: true },
        });
@@ -1334,7 +1341,7 @@ index fc0c9855..14a19871 100644
    const composerForm = (
      <form
        ref={composerFormRef}
-@@ -5145,6 +5187,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5207,6 +5249,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        cwd={gitCwd ?? undefined}
                        threadRef={routeThreadRef}
                        disabled={!canOperateThread || rawAudioQuestionActive}
@@ -1343,7 +1350,7 @@ index fc0c9855..14a19871 100644
                        respondingRequestIds={
                          activePendingIsResponding && activePendingUserInput
                            ? [...respondingRequestIds, activePendingUserInput.requestId]
-@@ -5155,6 +5199,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5217,6 +5261,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        onToggleOption={onSelectActivePendingUserInputOption}
                        onAdvance={onAdvanceActivePendingUserInput}
                        onDismiss={onDismissActivePendingUserInput}
@@ -1352,12 +1359,12 @@ index fc0c9855..14a19871 100644
                    </FileLinkOpenerContext>
                  ) : null}
 diff --git a/apps/web/src/components/chat/ComposerPendingUserInputPanel.browser.test.tsx b/apps/web/src/components/chat/ComposerPendingUserInputPanel.browser.test.tsx
-index 48f07cd0..b0df75af 100644
+index eae1e70b..bd2488f3 100644
 --- a/apps/web/src/components/chat/ComposerPendingUserInputPanel.browser.test.tsx
 +++ b/apps/web/src/components/chat/ComposerPendingUserInputPanel.browser.test.tsx
-@@ -240,3 +240,125 @@ it("shows the next question from the top after the previous one was scrolled", a
-   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-   expect(current.scrollTop).toBe(0);
+@@ -241,3 +241,125 @@ it("shows the next question from the top after the previous one was scrolled", a
+ 
+   expect(optionsViewport().scrollTop).toBe(0);
  });
 +
 +it("hides the unsent draft strip when the composer draft is empty or only context tokens", async () => {
@@ -1482,10 +1489,10 @@ index 48f07cd0..b0df75af 100644
 +  expect(copyButton.textContent).toBe("Copy");
 +});
 diff --git a/apps/web/src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx b/apps/web/src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx
-index a2db06dd..c6c09784 100644
+index e1b49cd2..2e816810 100644
 --- a/apps/web/src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx
 +++ b/apps/web/src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx
-@@ -421,3 +421,53 @@ it("gives the image back to a custom answer restored with undo, which keeps its
+@@ -452,3 +452,53 @@ it("gives the image back to a custom answer restored with undo, which keeps its
      threadContexts: [reference],
    });
  });
@@ -1540,7 +1547,7 @@ index a2db06dd..c6c09784 100644
 +  expect(store.getComposerDraft(questionDraft)?.images ?? []).toEqual([]);
 +});
 diff --git a/apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx b/apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx
-index 548b1055..20a492d2 100644
+index cc6d415e..6329c4e0 100644
 --- a/apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx
 +++ b/apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx
 @@ -16,7 +16,10 @@ import { flushSync } from "react-dom";
@@ -1661,80 +1668,82 @@ index 548b1055..20a492d2 100644
    // Keep question identity stable for its shortcut listener.
    const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
    const activeQuestion = progress.activeQuestion;
-@@ -401,6 +439,73 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
-                 );
-               })}
-             </div>
-+            {hasUnsentDraft ? (
-+              <div
-+                data-pending-user-input-unsent-draft="true"
-+                className="mt-2 flex items-start gap-2 rounded-md border border-border/60 bg-muted/25 px-2.5 py-1.5 text-xs"
-+              >
-+                <button
-+                  type="button"
-+                  data-pending-user-input-unsent-draft-preview="true"
-+                  aria-expanded={isDraftPreviewExpanded}
-+                  title={
-+                    isDraftPreviewExpanded ? gt`Collapse unsent draft` : gt`Show full unsent draft`
-+                  }
-+                  onClick={() => setDraftPreviewExpanded((expanded) => !expanded)}
-+                  className="min-w-0 flex-1 cursor-pointer rounded-xs text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/30"
+@@ -417,6 +455,75 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
+                   );
+                 })}
+               </div>
++              {hasUnsentDraft ? (
++                <div
++                  data-pending-user-input-unsent-draft="true"
++                  className="mt-2 flex items-start gap-2 rounded-md border border-border/60 bg-muted/25 px-2.5 py-1.5 text-xs"
 +                >
-+                  <span className="font-medium text-muted-foreground">{gt`Unsent draft`}: </span>
-+                  <span
-+                    className={cn(
-+                      "text-foreground/80",
++                  <button
++                    type="button"
++                    data-pending-user-input-unsent-draft-preview="true"
++                    aria-expanded={isDraftPreviewExpanded}
++                    title={
 +                      isDraftPreviewExpanded
-+                        ? "whitespace-pre-wrap wrap-anywhere"
-+                        : "line-clamp-1 wrap-anywhere",
-+                    )}
++                        ? gt`Collapse unsent draft`
++                        : gt`Show full unsent draft`
++                    }
++                    onClick={() => setDraftPreviewExpanded((expanded) => !expanded)}
++                    className="min-w-0 flex-1 cursor-pointer rounded-xs text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/30"
 +                  >
-+                    {unsentDraftText}
-+                  </span>
-+                </button>
-+                {activeQuestion.allowCustomAnswer !== false && onInsertUnsentComposerDraft ? (
-+                  <button
-+                    type="button"
-+                    data-pending-user-input-insert-draft="true"
-+                    disabled={responseDisabled || insertDraftDisabled}
-+                    onClick={() => {
-+                      setDraftPreviewExpanded(false);
-+                      onInsertUnsentComposerDraft(
-+                        activeQuestion.id,
-+                        unsentDraftText,
-+                        remainingComposerText,
-+                      );
-+                    }}
-+                    className="shrink-0 cursor-pointer rounded border border-border/70 bg-background/80 px-2 py-0.5 font-medium text-foreground hover:bg-muted/60 disabled:cursor-not-allowed disabled:opacity-50"
-+                  >
-+                    {customAnswerActive ? gt`Append` : gt`Insert`}
++                    <span className="font-medium text-muted-foreground">{gt`Unsent draft`}: </span>
++                    <span
++                      className={cn(
++                        "text-foreground/80",
++                        isDraftPreviewExpanded
++                          ? "whitespace-pre-wrap wrap-anywhere"
++                          : "line-clamp-1 wrap-anywhere",
++                      )}
++                    >
++                      {unsentDraftText}
++                    </span>
 +                  </button>
-+                ) : (
-+                  <button
-+                    type="button"
-+                    data-pending-user-input-copy-draft="true"
-+                    onClick={() => {
-+                      void navigator.clipboard?.writeText(unsentDraftText).then(() => {
-+                        setCopiedDraft(true);
-+                        if (copyFeedbackTimerRef.current !== null) {
-+                          window.clearTimeout(copyFeedbackTimerRef.current);
-+                        }
-+                        copyFeedbackTimerRef.current = window.setTimeout(() => {
-+                          copyFeedbackTimerRef.current = null;
-+                          setCopiedDraft(false);
-+                        }, 1500);
-+                      });
-+                    }}
-+                    className="shrink-0 cursor-pointer rounded border border-border/70 bg-background/80 px-2 py-0.5 font-medium text-foreground hover:bg-muted/60"
-+                  >
-+                    {copiedDraft ? gt`Copied` : gt`Copy`}
-+                  </button>
-+                )}
-+              </div>
-+            ) : null}
-           </ComposerBanner.Body>
-         </ComposerBanner.Scroll>
-       </CollapsiblePanel>
++                  {activeQuestion.allowCustomAnswer !== false && onInsertUnsentComposerDraft ? (
++                    <button
++                      type="button"
++                      data-pending-user-input-insert-draft="true"
++                      disabled={responseDisabled || insertDraftDisabled}
++                      onClick={() => {
++                        setDraftPreviewExpanded(false);
++                        onInsertUnsentComposerDraft(
++                          activeQuestion.id,
++                          unsentDraftText,
++                          remainingComposerText,
++                        );
++                      }}
++                      className="shrink-0 cursor-pointer rounded border border-border/70 bg-background/80 px-2 py-0.5 font-medium text-foreground hover:bg-muted/60 disabled:cursor-not-allowed disabled:opacity-50"
++                    >
++                      {customAnswerActive ? gt`Append` : gt`Insert`}
++                    </button>
++                  ) : (
++                    <button
++                      type="button"
++                      data-pending-user-input-copy-draft="true"
++                      onClick={() => {
++                        void navigator.clipboard?.writeText(unsentDraftText).then(() => {
++                          setCopiedDraft(true);
++                          if (copyFeedbackTimerRef.current !== null) {
++                            window.clearTimeout(copyFeedbackTimerRef.current);
++                          }
++                          copyFeedbackTimerRef.current = window.setTimeout(() => {
++                            copyFeedbackTimerRef.current = null;
++                            setCopiedDraft(false);
++                          }, 1500);
++                        });
++                      }}
++                      className="shrink-0 cursor-pointer rounded border border-border/70 bg-background/80 px-2 py-0.5 font-medium text-foreground hover:bg-muted/60"
++                    >
++                      {copiedDraft ? gt`Copied` : gt`Copy`}
++                    </button>
++                  )}
++                </div>
++              ) : null}
+             </ComposerBanner.Body>
+           </ComposerBanner.Scroll>
+         </ComposerBanner.ScrollGroup>
 diff --git a/apps/web/src/components/chat/usePendingThreadRequests.ts b/apps/web/src/components/chat/usePendingThreadRequests.ts
 index 80374194..e7091bf9 100644
 --- a/apps/web/src/components/chat/usePendingThreadRequests.ts
@@ -1801,10 +1810,10 @@ index 80374194..e7091bf9 100644
      onAdvanceActivePendingUserInputStable,
      onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index e81415b4..b52faf5f 100644
+index dd781c4f..14187759 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -13135,6 +13135,10 @@
+@@ -13298,6 +13298,10 @@
    "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
    "01a419e11bbdf6df": "Maschine hinzufügen",
    "db97f5806fa2df30": "Gemeldeter Name",
@@ -1816,10 +1825,10 @@ index e81415b4..b52faf5f 100644
    "39c008a0b477ef12": "Dieser Anbieter hat bereits eine Variable mit diesem Namen.",
    "9f9e7a9a88cb93e1": "Diese Variable hat unter Einrichtung ein eigenes Feld. Lege sie dort fest.",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index c5e99ef1..bbd49d17 100644
+index 3ac65b5b..a4151e93 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -12347,6 +12347,10 @@
+@@ -12510,6 +12510,10 @@
    "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
    "01a419e11bbdf6df": "Add machine",
    "db97f5806fa2df30": "Reported name",
@@ -1831,10 +1840,10 @@ index c5e99ef1..bbd49d17 100644
    "39c008a0b477ef12": "This provider already has a variable with that name.",
    "9f9e7a9a88cb93e1": "This variable has its own field under Setup. Set it there.",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 84a6f6e4..f336d19b 100644
+index 15a62c71..6cf455bb 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -12881,6 +12881,10 @@
+@@ -13050,6 +13050,10 @@
    "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
    "01a419e11bbdf6df": "Añadir máquina",
    "db97f5806fa2df30": "Nombre declarado",
@@ -1846,10 +1855,10 @@ index 84a6f6e4..f336d19b 100644
    "39c008a0b477ef12": "Este proveedor ya tiene una variable con ese nombre.",
    "9f9e7a9a88cb93e1": "Esta variable tiene su propio campo en Configuración. Defínela ahí.",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index dc5b54dc..f9cc69ec 100644
+index 2578670d..b57a87c4 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -12940,6 +12940,10 @@
+@@ -13103,6 +13103,10 @@
    "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
    "01a419e11bbdf6df": "Ajouter une machine",
    "db97f5806fa2df30": "Nom déclaré",
@@ -1861,10 +1870,10 @@ index dc5b54dc..f9cc69ec 100644
    "39c008a0b477ef12": "Ce fournisseur a déjà une variable portant ce nom.",
    "9f9e7a9a88cb93e1": "Cette variable a son propre champ dans Configuration. Définissez-la à cet endroit.",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 87b297ff..3666a6d1 100644
+index af82dce1..a4976232 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -12963,6 +12963,10 @@
+@@ -13126,6 +13126,10 @@
    "af82430ae1f4707a": "マシンから参加リクエストが届いたときに通知します。通知を閉じるかリクエストを拒否すると、24 時間は新しい通知が表示されません。",
    "01a419e11bbdf6df": "マシンを追加",
    "db97f5806fa2df30": "自己申告の名前",
@@ -1876,10 +1885,10 @@ index 87b297ff..3666a6d1 100644
    "39c008a0b477ef12": "このプロバイダーには同じ名前の変数がすでにあります。",
    "9f9e7a9a88cb93e1": "この変数にはセットアップに専用の欄があります。そちらで設定してください。",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 0f1bb049..83af7031 100644
+index 4949592e..6b12716f 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -12121,6 +12121,10 @@
+@@ -12284,6 +12284,10 @@
    "af82430ae1f4707a": "기기가 참여를 요청하면 알림을 표시합니다. 알림을 닫거나 요청을 거부하면 24시간 동안 새 알림이 표시되지 않습니다.",
    "01a419e11bbdf6df": "기기 추가",
    "db97f5806fa2df30": "기기에서 알린 이름",
@@ -1891,10 +1900,10 @@ index 0f1bb049..83af7031 100644
    "39c008a0b477ef12": "이 제공자에 같은 이름의 변수가 이미 있습니다.",
    "9f9e7a9a88cb93e1": "이 변수는 설정 섹션에 전용 필드가 있습니다. 그곳에서 설정하세요.",
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 52dbb17a..f3ac7f35 100644
+index 8662a269..1df227ea 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -13679,6 +13679,10 @@
+@@ -13873,6 +13873,10 @@
    "af82430ae1f4707a": "Wyświetl powiadomienie, gdy maszyna poprosi o dołączenie. Zamknięcie powiadomienia lub odrzucenie prośby wycisza nowe powiadomienia na 24 godziny.",
    "01a419e11bbdf6df": "Dodaj maszynę",
    "db97f5806fa2df30": "Zgłoszona nazwa",
@@ -1906,10 +1915,10 @@ index 52dbb17a..f3ac7f35 100644
    "39c008a0b477ef12": "Ten dostawca ma już zmienną o tej nazwie.",
    "9f9e7a9a88cb93e1": "Ta zmienna ma własne pole w sekcji Konfiguracja. Ustaw ją tam.",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index d58ba395..ee9f4f23 100644
+index d73b6b7e..c91a52b2 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -12841,6 +12841,10 @@
+@@ -13004,6 +13004,10 @@
    "af82430ae1f4707a": "Mostrar uma notificação quando uma máquina solicitar acesso. Dispensar a notificação ou rejeitar a solicitação silencia novas notificações por 24 horas.",
    "01a419e11bbdf6df": "Adicionar máquina",
    "db97f5806fa2df30": "Nome informado",
@@ -1921,10 +1930,10 @@ index d58ba395..ee9f4f23 100644
    "39c008a0b477ef12": "Este provedor já tem uma variável com esse nome.",
    "9f9e7a9a88cb93e1": "Esta variável tem um campo próprio em Configuração. Defina-a lá.",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 20a13cb8..b670918a 100644
+index 79963b9b..77c4abda 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -13609,6 +13609,10 @@
+@@ -13799,6 +13799,10 @@
    "af82430ae1f4707a": "Показывать уведомление, когда машина запрашивает подключение. Если закрыть уведомление или отклонить запрос, новые уведомления не будут появляться в течение 24 часов.",
    "01a419e11bbdf6df": "Добавить машину",
    "db97f5806fa2df30": "Заявленное имя",
@@ -1936,10 +1945,10 @@ index 20a13cb8..b670918a 100644
    "39c008a0b477ef12": "У этого провайдера уже есть переменная с таким именем.",
    "9f9e7a9a88cb93e1": "У этой переменной есть отдельное поле в разделе «Настройка». Задайте её там.",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 58e7b6a9..0a981973 100644
+index 11896cf2..6a5a73b2 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -12621,6 +12621,10 @@
+@@ -12784,6 +12784,10 @@
    "af82430ae1f4707a": "Visa en avisering när en maskin vill ansluta. Om du stänger aviseringen eller avslår förfrågan tystas nya aviseringar i 24 timmar.",
    "01a419e11bbdf6df": "Lägg till maskin",
    "db97f5806fa2df30": "Rapporterat namn",
@@ -1951,10 +1960,10 @@ index 58e7b6a9..0a981973 100644
    "39c008a0b477ef12": "Den här leverantören har redan en variabel med det namnet.",
    "9f9e7a9a88cb93e1": "Den här variabeln har ett eget fält under Konfiguration. Ange den där.",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 235d8d26..2139652b 100644
+index 3a2ecf0d..62667dd1 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -11908,6 +11908,10 @@
+@@ -12071,6 +12071,10 @@
    "af82430ae1f4707a": "当计算机请求加入时显示通知。关闭通知或拒绝请求后，24 小时内不再显示新通知。",
    "01a419e11bbdf6df": "添加计算机",
    "db97f5806fa2df30": "设备自报名称",

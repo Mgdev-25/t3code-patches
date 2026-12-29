@@ -1,8 +1,21 @@
+diff --git a/apps/server/src/mcp/toolkits/pullRequests/tools.ts b/apps/server/src/mcp/toolkits/pullRequests/tools.ts
+index ec8d64f4..3661483c 100644
+--- a/apps/server/src/mcp/toolkits/pullRequests/tools.ts
++++ b/apps/server/src/mcp/toolkits/pullRequests/tools.ts
+@@ -512,7 +512,7 @@ const WatchPullRequestInput = Schema.Struct({
+ 
+ const WatchPullRequestTool = Tool.make("watch_pull_request", {
+   description:
+-    "Watch an open PR for this thread, linking it if needed. T3 wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn. The watch stays on: do not call this again on a wake. A wake is not a merge decision. Check readiness yourself.",
++    "Watch an open PR for this thread, linking it if needed. T3 wakes you on failed checks, passed required checks (not while auto-merge is on), new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn. The watch stays on: do not call this again on a wake. A wake is not a merge decision. Check readiness yourself.",
+   parameters: WatchPullRequestInput,
+   success: WatchPullRequestResult,
+   failure: PullRequestToolError,
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-index 59287e0c..a299b2c0 100644
+index 0bf1dcc9..b44364e6 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-@@ -2463,10 +2463,11 @@ it.effect("a pull request watch started by the current run counts as a pending w
+@@ -2537,10 +2537,11 @@ it.effect("a pull request watch started by the current run counts as a pending w
  
        assert.isFalse(yield* hasPendingWakeWith({}));
        assert.isFalse(yield* hasPendingWakeWith({ endedWatch: watch }));
@@ -16,7 +29,7 @@ index 59287e0c..a299b2c0 100644
          { ...watch, checksPending: false },
          unreadWatch,
          { ...watch, checksAwaitedSince: later },
-@@ -2488,7 +2489,7 @@ it.effect("a pull request watch started by the current run counts as a pending w
+@@ -2562,7 +2563,7 @@ it.effect("a pull request watch started by the current run counts as a pending w
        byThread.delete(threadId);
  
        const earlier = DateTime.formatIso(DateTime.subtract(now, { minutes: 1 }));
@@ -26,7 +39,7 @@ index 59287e0c..a299b2c0 100644
        assert.isTrue(yield* hasPendingWakeWith({ watch: { ...olderWatch, requestedAt: later } }));
  
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
-index b6fd0940..8f885134 100644
+index ba3ad8cb..8e34b743 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
 @@ -20,6 +20,7 @@ import {
@@ -37,7 +50,7 @@ index b6fd0940..8f885134 100644
  import * as DateTime from "effect/DateTime";
  import * as Deferred from "effect/Deferred";
  import * as Effect from "effect/Effect";
-@@ -1534,6 +1535,252 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
+@@ -1692,6 +1693,252 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
      }),
    );
  
@@ -291,10 +304,10 @@ index b6fd0940..8f885134 100644
      Effect.gen(function* () {
        const orchestrator = yield* Orchestrator.OrchestratorV2;
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-index e393e7f2..086d4082 100644
+index 72cbcb10..447eb0b4 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-@@ -145,6 +145,8 @@ interface LastRead {
+@@ -146,6 +146,8 @@ interface LastRead {
    readonly inFlight: boolean;
    readonly pendingChecks?: string;
    readonly remarksComplete: boolean;
@@ -303,7 +316,7 @@ index e393e7f2..086d4082 100644
    readonly watches: ReadonlySet<string>;
    readonly status: string | null;
    readonly remarks: string | null;
-@@ -244,7 +246,7 @@ function planRead(
+@@ -245,7 +247,7 @@ function planRead(
        !last.remarksComplete ||
        last.fingerprint !== group.fingerprint ||
        now - last.at >= QUIET_REREAD_MS;
@@ -312,15 +325,15 @@ index e393e7f2..086d4082 100644
    }
    const activity =
      last.remarks !== fingerprint.remarks ||
-@@ -254,6 +256,7 @@ function planRead(
+@@ -255,6 +257,7 @@ function planRead(
      detail:
        activity ||
        checksDue ||
 +      last.suppressedChecksPassed ||
        last.status !== fingerprint.status ||
-       (last.inFlight && fingerprint.coversDetail !== true),
-     activity,
-@@ -719,7 +722,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+       (fingerprint.checksTruncated === true &&
+         now - last.detailAt >= QUIET_REREAD_MS &&
+@@ -744,7 +747,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
      }
      const reference = referenceOf(group);
      // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
@@ -334,7 +347,7 @@ index e393e7f2..086d4082 100644
      const [detailRead, activityRead] = yield* Effect.all(
        [
          Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
-@@ -869,6 +877,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+@@ -894,6 +902,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
          (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
          now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
      );
@@ -354,7 +367,7 @@ index e393e7f2..086d4082 100644
      const running = detail.checks.some((check) => check.status === "pending");
      lastReads.set(group.key, {
        ...(pending && { pending }),
-@@ -890,12 +911,15 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
+@@ -916,12 +937,15 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
        remarksComplete: plan.activity
          ? remarks !== null && !reread
          : (last?.remarksComplete ?? false),
@@ -372,12 +385,12 @@ index e393e7f2..086d4082 100644
          const wake = {
            ...pullRequestWatchMessage({
 diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
-index 4cb9f566..c8b4fef3 100644
+index 583cbfe0..f964e23b 100644
 --- a/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
 +++ b/apps/server/src/orchestration-v2/pullRequestWatch.test.ts
-@@ -1151,6 +1151,174 @@ describe("evaluatePullRequestWatch", () => {
-     assert.deepEqual(anHourLater(running, withoutChecks).flat(), ["no-checks"]);
-     assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
+@@ -1256,6 +1256,174 @@ The guide gains a section called Failed checks.
+       ["no-checks"],
+     );
    });
 +
 +  describe("with auto-merge on", () => {
@@ -551,11 +564,11 @@ index 4cb9f566..c8b4fef3 100644
  
  describe("pullRequestWatchMessage", () => {
 diff --git a/apps/server/src/orchestration-v2/pullRequestWatch.ts b/apps/server/src/orchestration-v2/pullRequestWatch.ts
-index c7c5d756..43544a8f 100644
+index 2092052c..b73e711b 100644
 --- a/apps/server/src/orchestration-v2/pullRequestWatch.ts
 +++ b/apps/server/src/orchestration-v2/pullRequestWatch.ts
-@@ -48,6 +48,8 @@ export interface PullRequestWatchReport {
-   readonly changes: ReadonlyArray<PullRequestWatchChange>;
+@@ -49,6 +49,8 @@ export interface PullRequestWatchReport {
+   readonly currentFailures: ReadonlyArray<PullRequestCheck>;
    readonly next: ThreadPullRequestWatch;
    readonly exhausted: boolean;
 +  /** Auto-merge held back a passed wake, which stays owed in `next` until auto-merge is off. */
@@ -563,7 +576,7 @@ index c7c5d756..43544a8f 100644
  }
  
  const isFailedCheck = (check: PullRequestCheck) =>
-@@ -152,6 +154,7 @@ export function evaluatePullRequestWatch(
+@@ -244,6 +246,7 @@ export function evaluatePullRequestWatch(
      | "author"
      | "rebaseRequired"
      | "mergeQueueRemoval"
@@ -571,9 +584,9 @@ index c7c5d756..43544a8f 100644
    >,
    remarks: ReadonlyArray<PullRequestComment> | null,
    now: number,
-@@ -184,6 +187,12 @@ export function evaluatePullRequestWatch(
+@@ -276,6 +279,12 @@ export function evaluatePullRequestWatch(
+   let passedEarlier = watch.headSha === null && held.length > 0;
    const failedBefore = failedChecks;
-   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
    let toldFailed = false;
 +  let suppressedChecksPassed = false;
 +  // The host merges a pull request on auto-merge once its checks pass, and the merge is the news.
@@ -584,7 +597,7 @@ index c7c5d756..43544a8f 100644
    if (checks.length > 0) {
      // A run awaiting approval waits on a person, like a review, so only running checks count.
      // An unfinished baseline read keeps the seed below for the next one.
-@@ -281,14 +290,14 @@ export function evaluatePullRequestWatch(
+@@ -377,14 +386,14 @@ export function evaluatePullRequestWatch(
          ? watch.checksPending === true && (required.length === 0 || settled)
          : required.length > 0 || ranBefore || !passedEarlier;
        if (news) {
@@ -601,7 +614,7 @@ index c7c5d756..43544a8f 100644
        owedChecks = [];
      } else if (gateFailed) {
        // A failed gate never sends the passed wake. A failure seen while other checks run, or a
-@@ -310,15 +319,20 @@ export function evaluatePullRequestWatch(
+@@ -406,15 +415,20 @@ export function evaluatePullRequestWatch(
          });
        }
      }
@@ -631,7 +644,7 @@ index c7c5d756..43544a8f 100644
    }
    const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
    if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
-@@ -440,13 +454,14 @@ export function evaluatePullRequestWatch(
+@@ -543,13 +557,14 @@ export function evaluatePullRequestWatch(
        ...(watch.until !== undefined && { until: watch.until }),
      },
      exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -649,7 +662,7 @@ index c7c5d756..43544a8f 100644
   */
  export function pullRequestWatchWillWake(
    link: Pick<ThreadPullRequestLink, "source" | "snapshot" | "watch">,
-@@ -456,13 +471,8 @@ export function pullRequestWatchWillWake(
+@@ -559,13 +574,8 @@ export function pullRequestWatchWillWake(
    // The agent gets no wake for a merge or close it made itself. Until a read shows it here,
    // AgentPullRequestEnds has it.
    if (snapshot !== null && snapshot.state !== "open") return false;

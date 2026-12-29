@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
-index a0a4bd24..33fd7e24 100644
+index c484cf1f..670f9c60 100644
 --- a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts
-@@ -373,6 +373,7 @@ interface OpenAgyOptions {
+@@ -383,6 +383,7 @@ interface OpenAgyOptions {
    readonly supportsNativeGoals?: Effect.Effect<boolean>;
    readonly onSessionEvent?: AntigravityAdapterOptions["onSessionEvent"];
    readonly flavorOverrides?: Partial<AcpAdapterFlavor>;
@@ -10,7 +10,7 @@ index a0a4bd24..33fd7e24 100644
    readonly enableContinuation?: boolean;
    readonly ensureThread?: boolean;
    readonly runtime?:
-@@ -449,7 +450,17 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
+@@ -461,7 +462,17 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
          });
          controllers.push(fake.controller);
          yield* Effect.addFinalizer(() => fake.controller.close());
@@ -29,7 +29,7 @@ index a0a4bd24..33fd7e24 100644
        }),
    };
  
-@@ -4141,4 +4152,655 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
+@@ -4585,4 +4596,655 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
          assert.deepEqual(rootReadStatuses, ["running", "completed"]);
        }).pipe(Effect.provide(layerSession)),
    );
@@ -686,10 +686,10 @@ index a0a4bd24..33fd7e24 100644
 +  );
 +});
 diff --git a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
-index 45be49ad..b43ee3d0 100644
+index a248c008..53b5e11a 100644
 --- a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
-@@ -179,6 +179,22 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
+@@ -182,6 +182,22 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
    };
  };
  
@@ -712,7 +712,7 @@ index 45be49ad..b43ee3d0 100644
  interface AntigravityFlavorServices {
    readonly random: SecureRandom.SecureRandom["Service"];
    readonly fileSystem: FileSystem.FileSystem;
-@@ -444,6 +460,7 @@ export function makeAntigravityAcpAdapterFlavor(
+@@ -468,6 +484,7 @@ export function makeAntigravityAcpAdapterFlavor(
      preserveRuntimeOnSettledInterrupt: true,
      // Recycle agy on explicit Stop so an off-by-one/wedged prompt cannot poison later turns.
      restartRuntimeAfterInterrupt: true,
@@ -1210,10 +1210,10 @@ index 26d5f1dd..b4ca11c4 100644
    OrchestrationV2Command,
    { readonly type: "message.dispatch" }
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 64f45148..4e863c94 100644
+index 59449a21..40673dfe 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -183,9 +183,12 @@ import { CheckpointServiceV2 } from "./CheckpointService.ts";
+@@ -188,9 +188,12 @@ import { CheckpointServiceV2 } from "./CheckpointService.ts";
  import {
    CanRememberProjectApproval,
    CommandPolicyV2,
@@ -1226,15 +1226,15 @@ index 64f45148..4e863c94 100644
    isNativeMaintenanceCommand,
    providerSwitchWaitsForTurn,
    providerTurnCapabilities,
-@@ -223,6 +226,7 @@ import {
- import {
+@@ -231,6 +234,7 @@ import {
    isBufferedProviderNotification,
+   isDelegatedResultItem,
    isLaunchCompletion,
 +  isLaunchNoticeItem,
    isUnreadSteer,
    isUndeliveredMailboxSteer,
  } from "./NotificationMailbox.ts";
-@@ -2878,15 +2882,59 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2949,16 +2953,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      return parentRun.id;
    });
  
@@ -1278,6 +1278,7 @@ index 64f45148..4e863c94 100644
 +        Partial<Pick<OrchestrationV2ThreadProjection, "messages">>;
        readonly run: OrchestrationV2Run;
        readonly now: DateTime.Utc;
+       readonly endedAt?: DateTime.Utc | null | undefined;
      }) {
        const emitEvent = emit(input.events, input.command);
 +      const message = input.projection.messages?.find(
@@ -1292,10 +1293,10 @@ index 64f45148..4e863c94 100644
 +          input.now,
 +        );
 +      }
-       for (const event of queuedRunCancellationEvents(input.projection, input.run, input.now)) {
-         yield* emitEvent(event);
-       }
-@@ -4527,7 +4575,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       for (const event of queuedRunCancellationEvents(
+         input.projection,
+         input.run,
+@@ -4672,7 +4720,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        turnItemStatuses: ["pending"],
        ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
      });
@@ -1304,7 +1305,7 @@ index 64f45148..4e863c94 100644
      if (unread.length === 0) return;
      // Notification items keep the message's derived item id but omit the message id.
      const projection = yield* projectionStore.getThreadRecords(
-@@ -4559,28 +4607,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4704,6 +4752,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          run === undefined ||
          message === undefined ||
          message.runId !== run.id ||
@@ -1315,9 +1316,10 @@ index 64f45148..4e863c94 100644
          isActiveRun(run) ||
          (yield* awaitsCheckpointCapture(run))
        ) {
+@@ -4725,22 +4777,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         ]);
          continue;
        }
-       const firstSteer = firstSteers.get(message.id);
 -      // Stop drops user steers. An unread launch result joins the held queue instead.
 +      // Stop drops user steers and plain notifications. An unread launch result joins the held queue instead.
        if (
@@ -1354,7 +1356,7 @@ index 64f45148..4e863c94 100644
            {
              type: "turn-item.updated",
              threadId,
-@@ -8011,6 +8069,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -8277,6 +8335,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      }
    });
  
@@ -1381,7 +1383,7 @@ index 64f45148..4e863c94 100644
    const dismissPendingSecretRequests = Effect.fn("Orchestrator.dismissPendingSecretRequests")(
      function* (input: {
        readonly command: Extract<
-@@ -9022,6 +9100,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -9325,6 +9403,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        }
      }
      if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
@@ -1400,19 +1402,18 @@ index 64f45148..4e863c94 100644
        yield* emit(
          events,
          command,
-@@ -9312,10 +9402,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
-     }
-     // Background wakes, delegated completions and scheduled-task runs continue work the user
-     // already snoozed, so only a message someone actually sent ends the snooze.
--    const automaticWake =
+@@ -9639,9 +9729,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     const automaticWake =
+       options?.createsThread === true ||
+       command.restartContinuationOfRunId !== undefined ||
 -      command.notification !== undefined ||
 -      command.delegatedCompletion !== undefined ||
 -      command.scheduledTaskId !== undefined;
-+    const automaticWake = continuesSnoozedWork(command);
++      continuesSnoozedWork(command);
      if (projection.thread.snoozedUntil != null && !automaticWake) {
        const now = yield* DateTime.now;
        const thread: OrchestrationV2AppThread = {
-@@ -9574,6 +9661,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -9912,6 +10000,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      ) {
        dispatchMode = { type: "queue_after_active" };
      }
@@ -1431,7 +1432,7 @@ index 64f45148..4e863c94 100644
      let queuedRunStop:
        | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
        | undefined;
-@@ -9773,7 +9872,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -10112,7 +10212,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            session.value.providerSession.capabilities.turns.activeSteeringInterruptsTools !== true &&
            // Only a steer receipt proves the model read a launch notice; elsewhere it queues.
            (!launchNotice || session.value.reportsSteerAcceptance) &&
@@ -1441,34 +1442,15 @@ index 64f45148..4e863c94 100644
          ) {
            dispatchMode = { type: "steer_active", targetRunId: active.id };
          }
-@@ -10155,26 +10255,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -10494,16 +10595,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
              command.scheduledTaskId !== undefined &&
              command.scheduledTaskId === scheduledRunTaskId(activeRun, projection.turnItems))) &&
          !(yield* stopReachedRun(command, command.threadId, activeRun.id));
-+      const queuedItems =
-+        command.steerFollowUpOfRunId === undefined
-+          ? projection.turnItems
-+          : [
-+              ...projection.turnItems,
-+              ...(yield* projectionStore
-+                .getThreadRecords(command.threadId, ["turnItems"], {
-+                  turnItemTypes: ["notification"],
-+                  turnItemRunIds: [
-+                    ...new Set([
-+                      command.steerFollowUpOfRunId,
-+                      ...projection.runs
-+                        .filter((candidate) => candidate.status === "queued")
-+                        .map((candidate) => candidate.id),
-+                    ]),
-+                  ],
-+                })
-+                .pipe(mapDispatchError(command))).turnItems,
-+            ];
 +      const steerItemId = idAllocator.derive.userTurnItem({ messageId: command.messageId });
        const existingItem =
 -        projection.turnItems.find(
 -          (item) => item.type === "user_message" && item.messageId === command.messageId,
-+        queuedItems.find((item) =>
++        projection.turnItems.find((item) =>
 +          item.type === "user_message"
 +            ? item.messageId === command.messageId
 +            : item.type === "notification" && item.id === steerItemId,
@@ -1482,36 +1464,8 @@ index 64f45148..4e863c94 100644
 +                itemId: steerItemId,
                })
                .pipe(mapDispatchError(command)));
-       let steerFollowUpQueuePosition: number | undefined;
-       if (command.steerFollowUpAfterRunOrdinal !== undefined) {
-         const afterRunOrdinal = command.steerFollowUpAfterRunOrdinal;
-         const steerOrdinal = existingItem?.ordinal ?? -1;
--        // Earlier declined steers have newer runs but retain their original turn-item ordinals.
--        const earlierSteerMessageIds = new Set(
--          projection.turnItems.flatMap((item) =>
--            item.type === "user_message" && item.ordinal < steerOrdinal ? [item.messageId] : [],
-+        // Earlier declined steers retain their original ordinals even after moving to queued runs.
-+        const earlierSteerTurnItemIds = new Set(
-+          queuedItems.flatMap((item) =>
-+            (item.type === "user_message" || item.type === "notification") &&
-+            item.ordinal < steerOrdinal
-+              ? [item.id]
-+              : [],
-           ),
-         );
-         steerFollowUpQueuePosition =
-@@ -10185,7 +10310,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
-                 (candidate) =>
-                   candidate.status === "queued" &&
-                   (candidate.ordinal <= afterRunOrdinal ||
--                    earlierSteerMessageIds.has(candidate.userMessageId)),
-+                    earlierSteerTurnItemIds.has(
-+                      idAllocator.derive.userTurnItem({ messageId: candidate.userMessageId }),
-+                    )),
-               )
-               .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
-           ) + 1;
-@@ -10408,40 +10535,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       const promotedRun =
+@@ -10702,40 +10806,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            nodeId: rootNodeId,
            providerInstanceId: modelSelection.instanceId,
            occurredAt: now,
@@ -1600,7 +1554,7 @@ index 64f45148..4e863c94 100644
          });
        }
        if (queuedRunStop !== undefined) {
-@@ -13134,7 +13275,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -13435,7 +13553,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      );
      if (queuedQuestionRuns.length > 0) {
        const questionRecords = yield* projectionStore
@@ -1610,7 +1564,7 @@ index 64f45148..4e863c94 100644
            nodeIds: queuedQuestionRuns.flatMap((run) =>
              run.rootNodeId === null ? [] : [run.rootNodeId],
            ),
-@@ -14737,6 +14879,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -15081,6 +15200,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        commandType: command.type,
        cause: "The current turn can't take this message as is, so it stays queued.",
      });
@@ -1625,7 +1579,7 @@ index 64f45148..4e863c94 100644
      // Unlike Send now, a scheduled task's promotion never skips, stops, reorders or restarts.
      if (
        command.unattended === true &&
-@@ -15131,7 +15281,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -15468,7 +15595,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            : {}),
        });
      }
@@ -1641,10 +1595,10 @@ index 64f45148..4e863c94 100644
      const guest = queuedMessage?.context?.guest;
      if (guest !== undefined) {
 diff --git a/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts b/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
-index 5ef19efa..66ad6275 100644
+index c9f44034..3df0045b 100644
 --- a/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
-@@ -600,6 +600,70 @@ it.effect("selects unfinished recovery work without reading settled thread histo
+@@ -678,6 +678,70 @@ it.effect("selects unfinished recovery work without reading settled thread histo
          resolvedAt: null,
        },
      });
@@ -1715,7 +1669,7 @@ index 5ef19efa..66ad6275 100644
      const delivery = yield* createThread("delivery", { archivedAt: now });
      yield* createRun(delivery, "completed", {
        delegatedCompletion: {
-@@ -628,7 +692,13 @@ it.effect("selects unfinished recovery work without reading settled thread histo
+@@ -706,7 +770,13 @@ it.effect("selects unfinished recovery work without reading settled thread histo
        ],
        ["queued-runs", [queued], "runs_recovery_idx"],
        ["restart-continuations", [], "turn_items_recovery_idx", "runs_recovery_idx"],
@@ -1731,21 +1685,25 @@ index 5ef19efa..66ad6275 100644
        [
          "subagent-results",
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index 8e6d2385..c53d24b7 100644
+index e05b682b..ff905deb 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -7896,9 +7896,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -7956,10 +7956,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                  )
                    AND item.type IN ('user_message', 'notification') AND item.status = 'pending'
                    AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
 -                  AND CASE WHEN json_valid(item.payload_json)
 -                    THEN (item.type = 'user_message' AND json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer'))
 -                      OR (item.type = 'notification' AND json_extract(item.payload_json, '$.source.kind') = 'system' AND json_extract(item.payload_json, '$.source.launchedThreadId') IS NOT NULL)
+-                      OR (item.type = 'notification' AND json_extract(item.payload_json, '$.source.kind') = 'delegated_task' AND json_extract(item.payload_json, '$.outcome') <> 'updated')
 +                  AND CASE
 +                    WHEN item.type = 'notification' THEN
 +                      (json_valid(item.payload_json)
 +                        AND json_extract(item.payload_json, '$.source.kind') = 'system'
 +                        AND json_extract(item.payload_json, '$.source.launchedThreadId') IS NOT NULL)
++                      OR (json_valid(item.payload_json)
++                        AND json_extract(item.payload_json, '$.source.kind') = 'delegated_task'
++                        AND json_extract(item.payload_json, '$.outcome') <> 'updated')
 +                      OR (json_valid(run.payload_json) AND EXISTS (
 +                        -- Only a plain, non-root notification can be redelivered as an unread steer.
 +                        SELECT 1 FROM orchestration_v2_projection_messages AS msg
@@ -1762,7 +1720,7 @@ index 8e6d2385..c53d24b7 100644
                `;
              case "delegated-completions":
 diff --git a/packages/provider-acp/src/server/adapter.ts b/packages/provider-acp/src/server/adapter.ts
-index 9372b7a0..4944f6b9 100644
+index 4103a9d5..fce9f6fc 100644
 --- a/packages/provider-acp/src/server/adapter.ts
 +++ b/packages/provider-acp/src/server/adapter.ts
 @@ -200,6 +200,7 @@ const ACP_DEFERRED_FINALIZE_DEBOUNCE: Duration.Input = "3000 millis";
@@ -1790,7 +1748,7 @@ index 9372b7a0..4944f6b9 100644
      if (turn.lastProgressAt !== progressAt || (yield* retryLimitPaused)) {
        quietRetries = 0;
        progressAt = turn.lastProgressAt;
-@@ -2063,6 +2065,30 @@ interface PendingPromptSteer {
+@@ -2083,6 +2085,30 @@ interface PendingPromptSteer {
    released: boolean;
  }
  
@@ -1821,7 +1779,7 @@ index 9372b7a0..4944f6b9 100644
  interface ActiveAcpTurn {
    readonly input: ProviderAdapter.ProviderAdapterTurnInput;
    readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
-@@ -2146,6 +2172,11 @@ interface ActiveAcpTurn {
+@@ -2167,6 +2193,11 @@ interface ActiveAcpTurn {
    promptSequence: number;
    /** What the opening prompt carried, until the agent rejects that prompt. */
    openingInstructions: AcpDeliveredInstructions | undefined;
@@ -1833,7 +1791,7 @@ index 9372b7a0..4944f6b9 100644
    /** The turn already resent a prompt after a resumable outcome failure. */
    outcomeResumed: boolean;
    /** Clock millis just before `session/prompt` was handed to the runtime. */
-@@ -3467,6 +3498,74 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -3488,6 +3519,74 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
              }
            >(),
          );
@@ -1908,7 +1866,7 @@ index 9372b7a0..4944f6b9 100644
          const pendingRuntimeRequests = yield* Ref.make(new Map<string, PendingRuntimeRequest>());
          const nextElicitationOrdinal = yield* Ref.make(0);
          const snapshot = yield* Ref.make(emptySnapshotState());
-@@ -3579,6 +3678,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -3600,6 +3699,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
          const quarantineNativeTransportAtGeneration = Effect.fnUntraced(function* (
            generation: number,
          ) {
@@ -1916,7 +1874,7 @@ index 9372b7a0..4944f6b9 100644
            const quarantined = yield* Ref.modify(nativeResponseAcknowledgements, (current) => {
              const updated = new Map(current);
              const acknowledgements: Array<Deferred.Deferred<void, EffectAcpErrors.AcpError>> = [];
-@@ -3602,6 +3702,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -3623,6 +3723,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
          const closeNativeTransport = runtimeCallbackPermit.withPermit(
            Effect.gen(function* () {
              yield* advanceRuntimeCallbackGeneration;
@@ -1924,7 +1882,7 @@ index 9372b7a0..4944f6b9 100644
              const acknowledgements = yield* Ref.getAndSet(
                nativeResponseAcknowledgements,
                new Map(),
-@@ -4278,7 +4379,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -4329,7 +4430,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
              },
              clientInfo: { name: "t3-code", version: "0.0.0" },
              onTermination: (error) =>
@@ -1936,7 +1894,7 @@ index 9372b7a0..4944f6b9 100644
              ...(promptInactivityTimeoutMillis === undefined
                ? {}
                : {
-@@ -9633,8 +9737,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -9730,8 +9834,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                      )
                    : nativeParams;
                const transportRequestId = requestContext.requestId;
@@ -1947,7 +1905,7 @@ index 9372b7a0..4944f6b9 100644
                  const userInput = yield* requestUserInputWithAdmission(
                    handlerGeneration,
                    (context) =>
-@@ -9726,6 +9832,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -9823,6 +9929,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                  }),
                );
                if (Option.isNone(admitted)) {
@@ -1955,7 +1913,7 @@ index 9372b7a0..4944f6b9 100644
                  return yield* Effect.never;
                }
                if (admitted.value._tag === "Immediate") {
-@@ -9745,8 +9852,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -9842,8 +9949,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                      return response;
                    }),
                  );
@@ -1968,7 +1926,7 @@ index 9372b7a0..4944f6b9 100644
                const { context, decision: pendingDecision, requestId } = admitted.value.pending;
                const parsedPermission = parsePermissionRequest(params);
                const answered = yield* Deferred.await(pendingDecision).pipe(
-@@ -9798,6 +9908,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -9895,6 +10005,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                      cause,
                    }),
                ),
@@ -1976,7 +1934,7 @@ index 9372b7a0..4944f6b9 100644
                holdingAgentRequest(handlerGeneration, nativeParams),
              ),
            );
-@@ -9996,6 +10107,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -10093,6 +10204,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
            threadId: ThreadId | null,
            resumeSessionId?: string,
          ) {
@@ -1992,7 +1950,7 @@ index 9372b7a0..4944f6b9 100644
            if (runtimeScope !== undefined) {
              yield* Scope.close(runtimeScope, Exit.void);
            }
-@@ -10872,7 +10992,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -10970,7 +11090,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                    context.subagents.size > 0,
                    status,
                    flavor.geminiPromptUsage,
@@ -2002,7 +1960,7 @@ index 9372b7a0..4944f6b9 100644
                  ),
                }),
          });
-@@ -12193,11 +12314,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -12314,11 +12435,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
          });
  
          /** Follows a turn's `session/prompt`; a prompt-steer's prompt supersedes the one before. */
@@ -2021,7 +1979,7 @@ index 9372b7a0..4944f6b9 100644
            settle: {
              readonly generation: number;
              readonly checkPromptOutcome: AcpPromptOutcomeCheck | undefined;
-@@ -12213,9 +12340,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -12334,9 +12461,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                | undefined;
              readonly compactSession: AcpAdapterFlavor["compactSession"];
            },
@@ -2046,7 +2004,7 @@ index 9372b7a0..4944f6b9 100644
            const superseded = () => context.promptSequence !== sequence;
            const rollbackOfferedAppContext = () => {
              if (
-@@ -12229,33 +12371,113 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -12350,33 +12492,113 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
              Effect.sync(() => {
                const pending = {};
                pendingWirePrompts.set(pending, context);
@@ -2171,7 +2129,7 @@ index 9372b7a0..4944f6b9 100644
                    // Record delivery only for this runtime: a replacement can reuse the session id.
                    // A cancelled prompt may not have landed, refusals discard it, and errors need a retry.
                    // Native compaction sends no prompt, and the compacted session needs the notes.
-@@ -12272,7 +12494,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -12393,7 +12615,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                        !context.interrupted &&
                        !(context.finalized && context.finalizedStatus !== "completed")
                      ) {
@@ -2180,7 +2138,7 @@ index 9372b7a0..4944f6b9 100644
                          yield* commitAcpAppContext({
                            context,
                            entries: settle.appContext.entries,
-@@ -12313,22 +12535,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -12434,22 +12656,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                    if (context.finalized || followsAgentWorkState || superseded()) return;
                    yield* cancelUnsettledReplyVerification(context);
                    // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
@@ -2226,8 +2184,8 @@ index 9372b7a0..4944f6b9 100644
                    const resumeWith = hiddenFailure?.resumeWith;
                    if (
                      hiddenFailure !== undefined &&
-@@ -12445,12 +12674,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
-                       ? yield* flavor.hasPendingReply(context.nativeThreadId)
+@@ -12566,12 +12795,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+                       ? yield* hasPendingReply(context)
                        : false;
                    if (context.finalized) return;
 -                  if (deferredBackgroundWork || pendingReply) {
@@ -2259,7 +2217,7 @@ index 9372b7a0..4944f6b9 100644
                      if (pendingReply || pendingSteerReply) {
                        context.replyOpen = true;
                        context.steerBoundary?.onReplyResumed?.();
-@@ -12504,7 +12750,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -12625,7 +12871,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                    // A resumed prompt stands in for an outcome failure.
                    if (
                      !interrupted &&
@@ -2269,7 +2227,7 @@ index 9372b7a0..4944f6b9 100644
                        flavor.restartRuntimeAfterPromptError?.(failure) === true)
                    ) {
                      yield* requireRuntimeRestart;
-@@ -12521,6 +12768,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -12642,6 +12889,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                        yield* terminalizeOpenSubagents(context, "failed");
                        yield* clearTerminatedBackgroundWork();
                      }
@@ -2289,7 +2247,7 @@ index 9372b7a0..4944f6b9 100644
                    }
                    yield* finalizeTurn(
                      context,
-@@ -12808,6 +13068,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -12956,6 +13216,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                foregroundIdle: yield* Deferred.make<void>(),
                promptSequence: 0,
                openingInstructions: promptParts?.sentInstructions,
@@ -2300,7 +2258,7 @@ index 9372b7a0..4944f6b9 100644
                outcomeResumed: false,
                promptSentAt: null,
                promptStarted,
-@@ -12941,6 +13205,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -13089,6 +13353,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
              yield* projectDeferredCarryoverTerminals(rehydratedCarryoverSubagents);
              // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.
              if (isContinuationTurn) {
@@ -2320,7 +2278,7 @@ index 9372b7a0..4944f6b9 100644
                yield* Ref.set(continuationRequested, false);
                yield* Ref.update(wakeReports, ({ reports, offered }) => ({
                  reports: new Map([...reports].filter(([key]) => !offered.has(key))),
-@@ -13068,6 +13345,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -13217,6 +13494,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                        () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
                        busyRetryLimitPaused(context),
                        superseded,
@@ -2328,7 +2286,7 @@ index 9372b7a0..4944f6b9 100644
                      )
                    : Deferred.succeed(context.promptDispatched, undefined).pipe(
                        Effect.andThen(compactSession.compact(runtime, requestedSessionId)),
-@@ -13148,6 +13426,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -13305,6 +13583,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                        context.turnOutcomeCheck,
                      );
                const dispatched = yield* Deferred.make<void, never>();
@@ -2336,7 +2294,7 @@ index 9372b7a0..4944f6b9 100644
                let pendingSteer: PendingPromptSteer | undefined;
                const steered = yield* runRuntimeCallbackAtGeneration(
                  generation,
-@@ -13211,6 +13490,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -13368,6 +13647,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                    yield* cancelUnsettledReplyVerification(context);
                    context.promptSentAt = yield* Clock.currentTimeMillis;
                    const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
@@ -2344,7 +2302,7 @@ index 9372b7a0..4944f6b9 100644
                    if (trackSteer && context.steerBoundary !== undefined) {
                      const existingReply = lastAssistantReply(context);
                      const decision = context.steerBoundary.onSteerQueued({
-@@ -13263,7 +13543,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -13420,7 +13700,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                    // Once the open prompt has settled, the steer goes out as a plain prompt.
                    const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
                    const trackedSteer = pendingSteer;
@@ -2371,7 +2329,7 @@ index 9372b7a0..4944f6b9 100644
                      payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
                    ) {
                      if (trackedSteer === undefined) {
-@@ -13291,85 +13589,103 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -13448,85 +13746,103 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                          ),
                        );
                    });
@@ -2552,7 +2510,7 @@ index 9372b7a0..4944f6b9 100644
                      {
                        generation,
                        checkPromptOutcome,
-@@ -13377,6 +13693,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -13534,6 +13850,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                        appContext: steerAppContext,
                        compactSession: undefined,
                      },
@@ -2566,7 +2524,7 @@ index 9372b7a0..4944f6b9 100644
                    ).pipe(Effect.forkIn(sessionScope));
                    yield* Deferred.succeed(released, undefined);
                    return true;
-@@ -13385,12 +13708,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -13542,12 +13865,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                if (!Option.contains(steered, true)) return undefined;
                const promptDispatched = context.promptDispatched;
                // The provider prompt lives on if its caller stops waiting for dispatch.
@@ -2592,7 +2550,7 @@ index 9372b7a0..4944f6b9 100644
                      if (accepted) yield* Deferred.succeed(promptDispatched, undefined);
                      if (pendingSteer === undefined) return;
                      const steer = pendingSteer;
-@@ -13413,7 +13744,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
+@@ -13570,7 +13901,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                );
              }),
            );
