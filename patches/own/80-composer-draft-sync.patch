@@ -2509,11 +2509,116 @@ index 00000000..4b244a1e
 +    },
 +  };
 +}
+diff --git a/packages/client-runtime/src/state/runtime.test.ts b/packages/client-runtime/src/state/runtime.test.ts
+index 5cc91e03..bb5923dd 100644
+--- a/packages/client-runtime/src/state/runtime.test.ts
++++ b/packages/client-runtime/src/state/runtime.test.ts
+@@ -1,4 +1,9 @@
+ import { describe, expect, it } from "@effect/vitest";
+ import { vi } from "vite-plus/test";
++import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
++import {
++  ComposerDraftSyncError,
++  type ComposerDraftSyncEvent,
++} from "@t3tools/contracts/composerDraftSync";
+ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+ import type { PreviewEvent } from "@t3tools/contracts/preview";
+@@ -44,4 +49,7 @@ import { createReviewEnvironmentAtoms } from "./review.ts";
+ import { createPreviewEnvironmentAtoms } from "./preview.ts";
+ import type { QueryPersistence } from "./queryPersistence.ts";
++import { EnvironmentCacheStore } from "../platform/persistence.ts";
++import { EnvironmentServers } from "./environmentServers.ts";
++import { createServerEnvironmentAtoms } from "./server.ts";
+ import { createTerminalEnvironmentAtoms } from "./terminal.ts";
+ import {
+@@ -1715,4 +1723,82 @@ it.effect(
+ );
+
++describe("composer draft subscriptions", () => {
++  it.effect.each(["recover", "unavailable", "unsubscribe", "denied"] as const)(
++    "handles a failed first snapshot on the same session: %s",
++    (scenario) =>
++      Effect.gen(function* () {
++        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
++        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
++        const snapshot: ComposerDraftSyncEvent = {
++          type: "snapshot",
++          drafts: [
++            {
++              key: "thread:saved",
++              prompt: "saved text",
++              revision: 4,
++              updatedAt: "2026-12-01T00:00:00.000Z",
++              deleted: false,
++            },
++          ],
++        };
++        const failure =
++          scenario === "denied"
++            ? new EnvironmentAuthorizationError({
++                message: "Denied",
++                requiredScope: "orchestration:read",
++              })
++            : new ComposerDraftSyncError({ message: "Read failed", cause: "private draft" });
++        let attempts = 0;
++        const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
++          rpcSession: {
++            client: {
++              [WS_METHODS.composerDraftsSubscribe]: () =>
++                ++attempts === 1 || scenario === "unavailable"
++                  ? Stream.fail(failure)
++                  : Stream.concat(Stream.succeed(snapshot), Stream.never),
++            },
++          } as unknown as RpcSession.RpcSession,
++        });
++        const runtime = Atom.runtime((get) =>
++          Layer.mergeAll(
++            get(harness.runtime.layer),
++            Layer.mock(EnvironmentCacheStore, {}),
++            Layer.mock(EnvironmentServers, { subscription: {} }),
++          ),
++        );
++        const atom = createServerEnvironmentAtoms(runtime, {
++          initialConfigValueAtom: () => Atom.make(null),
++        }).composerDraftsLive({ environmentId: QUERY_ENVIRONMENT.environmentId, input: {} });
++        const registry = AtomRegistry.make();
++        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
++        const observed: ComposerDraftSyncEvent[] = [];
++        const unsubscribe = registry.subscribe(
++          atom,
++          (result) => {
++            if (AsyncResult.isSuccess(result)) observed.push(result.value);
++          },
++          { immediate: true },
++        );
++
++        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(999));
++        expect(attempts).toBe(1);
++        expect(observed).toEqual([]);
++        if (scenario === "unsubscribe") unsubscribe();
++        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(30_001));
++        // The retry delays grow from 1 to 2, 4, 8 and 16 seconds, then stay at 30.
++        if (scenario === "unavailable") {
++          expect(attempts).toBe(6);
++          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(30_000));
++          expect(attempts).toBe(7);
++          expect(observed).toEqual([]);
++          return;
++        }
++        expect(attempts).toBe(scenario === "recover" ? 2 : 1);
++        expect(observed).toEqual(scenario === "recover" ? [snapshot] : []);
++        if (scenario === "denied") expect(AsyncResult.isFailure(registry.get(atom))).toBe(true);
++      }),
++  );
++});
++
+ describe("preview event subscriptions", () => {
+   it.effect("delivers every open and close when RPC events arrive in batches", () =>
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index 4887889f..a7ae747e 100644
+index 24a5bf16..d5f69c7c 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -37,6 +37,10 @@ import {
+@@ -38,6 +38,10 @@ import {
    KEYBINDINGS_DEFAULTS_DIGEST,
    mergeWithDefaultKeybindings,
  } from "@t3tools/shared/keybindings";
@@ -2524,17 +2629,43 @@ index 4887889f..a7ae747e 100644
  import * as Cause from "effect/Cause";
  import * as DateTime from "effect/DateTime";
  import * as Duration from "effect/Duration";
-@@ -1775,6 +1779,38 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -47,7 +51,9 @@ import * as Equal from "effect/Equal";
+ import * as Exit from "effect/Exit";
+ import * as Fiber from "effect/Fiber";
+ import * as Option from "effect/Option";
++import * as Predicate from "effect/Predicate";
+ import * as Ref from "effect/Ref";
++import * as Schedule from "effect/Schedule";
+ import * as Schema from "effect/Schema";
+ import * as Stream from "effect/Stream";
+ import * as AsyncResult from "effect/reactivity/AsyncResult";
+@@ -1802,6 +1808,54 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:scheduled-tasks:live",
        tag: WS_METHODS.scheduledTasksSubscribe,
      }),
 +    composerDraftsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
 +      label: "environment-data:server:composer-drafts:live",
 +      tag: WS_METHODS.composerDraftsSubscribe,
++      idleTtlMs: 0,
 +      // Accumulate every stream event into a full snapshot before it reaches the atom so
 +      // back-to-back updates in one batch never drop the initial snapshot or intermediate drafts.
 +      transform: (stream) =>
 +        stream.pipe(
++          // A failed read can recover without a new session. Wait for a real snapshot.
++          Stream.retry(
++            Schedule.exponential("1 second").pipe(
++              Schedule.while(({ input, attempt }) => {
++                if (!Predicate.isTagged(input, "ComposerDraftSyncError")) return false;
++                if (attempt > 1) return true;
++                return Effect.logWarning("Could not load composer drafts. Retrying.").pipe(
++                  Effect.as(true),
++                );
++              }),
++              Schedule.modifyDelay(({ duration }) =>
++                Effect.succeed(Duration.min(duration, Duration.seconds(30))),
++              ),
++            ),
++          ),
 +          Stream.mapAccum(
 +            () => ({
 +              ready: false,
@@ -2563,7 +2694,7 @@ index 4887889f..a7ae747e 100644
      homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
        label: "environment-data:server:home-widgets:live",
        tag: WS_METHODS.homeWidgetsSubscribe,
-@@ -2123,6 +2159,14 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -2195,6 +2249,14 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:signal-process",
        tag: WS_METHODS.serverSignalProcess,
      }),
