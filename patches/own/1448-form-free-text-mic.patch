@@ -1069,7 +1069,7 @@ index 00000000..9d035486
 +  harness.rawAudioEnabled = false;
 +});
 diff --git a/apps/mobile/vite.config.ts b/apps/mobile/vite.config.ts
-index 75c62625..76f769a9 100644
+index fbbdac91..06bc8336 100644
 --- a/apps/mobile/vite.config.ts
 +++ b/apps/mobile/vite.config.ts
 @@ -51,6 +51,8 @@ const reactTests = [
@@ -1082,7 +1082,7 @@ index 75c62625..76f769a9 100644
    "src/native/NativeHeaderToolbar.test.tsx",
    "src/components/ComposerEditor.ios.test.tsx",
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index a2f2e687..a8e82faf 100644
+index 43c46374..fbf55f35 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
 @@ -2418,7 +2418,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
@@ -1145,7 +1145,7 @@ index a2f2e687..a8e82faf 100644
        const queuedOwnerKey = attachmentTargetKey;
 @@ -3201,7 +3215,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        submitComposerStable(undefined, mode, intent, options);
-   }, [submitComposerStable]);
+   }, [submitComposerRef, submitComposerStable]);
    useDictationSubmissionShortcut({
 -    enabled: voiceInputActive && !speechInput.preparing,
 +    enabled: voiceInputActive && !speechInput.preparing && !rawAudioQuestionActive,
@@ -1401,7 +1401,7 @@ index 59efaba6..18777655 100644
                {gt({ context: "button that goes to the previous question" })`Previous`}
              </Button>
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 8a8a69c8..d6c23e6f 100644
+index f01fcedb..756dfb47 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -4587,6 +4587,7 @@
@@ -1413,7 +1413,7 @@ index 8a8a69c8..d6c23e6f 100644
    "1d6c2422201ab3f4": "Sende erneut, sobald der Chip aufgelöst ist.",
    "62a79f2a27bb1017": ["Antwort auf ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 050a5a8b..460f7d74 100644
+index de707283..15f65bdc 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -3923,6 +3923,7 @@
@@ -1425,7 +1425,7 @@ index 050a5a8b..460f7d74 100644
    "1d6c2422201ab3f4": "Send again once its chip resolves.",
    "62a79f2a27bb1017": ["Replying to ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index af42c2e1..4e97a9db 100644
+index 67b1383e..4598ab57 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -4417,6 +4417,7 @@
@@ -1437,7 +1437,7 @@ index af42c2e1..4e97a9db 100644
    "1d6c2422201ab3f4": "Vuelve a enviar cuando se resuelva su chip.",
    "62a79f2a27bb1017": ["Respondiendo a ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 352e9f71..e676de2b 100644
+index 561cd74f..2d87e87d 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -4448,6 +4448,7 @@
@@ -1449,7 +1449,7 @@ index 352e9f71..e676de2b 100644
    "1d6c2422201ab3f4": "Renvoyez quand sa puce est résolue.",
    "62a79f2a27bb1017": ["Réponse à ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 4e0218c4..6cf37964 100644
+index 04fde5f4..045537c6 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -4491,6 +4491,7 @@
@@ -1461,7 +1461,7 @@ index 4e0218c4..6cf37964 100644
    "1d6c2422201ab3f4": "チップが確定したら、もう一度送信してください。",
    "62a79f2a27bb1017": [["titles"], " に返信中"],
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index c57dcd9b..c1545a1c 100644
+index 10c5f345..5833e2b8 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -3729,6 +3729,7 @@
@@ -1473,7 +1473,7 @@ index c57dcd9b..c1545a1c 100644
    "1d6c2422201ab3f4": "칩이 확인되면 다시 보내세요.",
    "62a79f2a27bb1017": [["titles"], "에 답장하는 중"],
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 234734fd..411d07ff 100644
+index 1a32acd0..c9132776 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -4935,6 +4935,7 @@
@@ -1485,7 +1485,7 @@ index 234734fd..411d07ff 100644
    "1d6c2422201ab3f4": "Wyślij ponownie, gdy jego kafelek będzie gotowy.",
    "62a79f2a27bb1017": ["Odpowiadanie na ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 6b6c5c58..98afe017 100644
+index e4a0f4d5..80665b21 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -4381,6 +4381,7 @@
@@ -1497,7 +1497,7 @@ index 6b6c5c58..98afe017 100644
    "1d6c2422201ab3f4": "Envie novamente quando o chip carregar.",
    "62a79f2a27bb1017": ["Respondendo a ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index f2cedeee..cf620cd9 100644
+index 86196814..e1ffdefe 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -4807,6 +4807,7 @@
@@ -1509,7 +1509,7 @@ index f2cedeee..cf620cd9 100644
    "1d6c2422201ab3f4": "Отправьте снова, когда чип загрузится.",
    "62a79f2a27bb1017": ["Ответ на ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index a04fb3cc..6e1e381d 100644
+index e0087829..7ac046e7 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -4175,6 +4175,7 @@
@@ -1521,7 +1521,7 @@ index a04fb3cc..6e1e381d 100644
    "1d6c2422201ab3f4": "Skicka igen när dess etikett har lästs in.",
    "62a79f2a27bb1017": ["Svarar på ", ["titles"]],
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index e94be63d..130f7b51 100644
+index d3001b49..ad84ed52 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -3526,6 +3526,7 @@
