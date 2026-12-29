@@ -1,40 +1,45 @@
 diff --git a/apps/web/src/components/ChatView.browser.test.tsx b/apps/web/src/components/ChatView.browser.test.tsx
-index c33ce4a6..0dfc5e81 100644
+index a47d26d6d7a..4f46e568023 100644
 --- a/apps/web/src/components/ChatView.browser.test.tsx
 +++ b/apps/web/src/components/ChatView.browser.test.tsx
-@@ -6,6 +6,9 @@ import {
- } from "@t3tools/client-runtime/environment";
- import {
+@@ -15,9 +15,11 @@ import {
+   EnvironmentId,
+   EventId,
    MessageId,
 +  NodeId,
-+  RuntimeRequestId,
-+  TurnItemId,
-   ORCHESTRATION_V2_WS_METHODS,
-   type OrchestrationV2ThreadLaunchInput,
+   ProjectId,
+   ProviderThreadId,
    RunId,
-@@ -25,6 +28,8 @@ import * as Stream from "effect/Stream";
++  RuntimeRequestId,
+   ThreadId,
+   TurnItemId,
+ } from "@t3tools/contracts/baseSchemas";
+@@ -47,6 +49,8 @@ import * as Stream from "effect/Stream";
  import { expect, it, vi } from "vite-plus/test";
- import { cdp, page, userEvent } from "vite-plus/test/browser";
+ import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
  
 +import { useComposerHandleContext } from "~/composerHandleContext";
 +import { HtmlRenderFrame } from "./chat/HtmlRenderFrame";
- import { AppRoot } from "~/AppRoot";
  // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
  // takes 6-11s; importing it here keeps that out of the test's timeout.
-@@ -60,6 +65,7 @@ import {
+ import "~/components/ChatView";
+@@ -88,6 +92,7 @@ import {
    rejectPendingCommand,
    threadWithHistory,
    type FakeDriver,
 +  type FakeThread,
  } from "../../test/fakeEnvironment";
- import { act, render, stubGlobal } from "../../test/render";
- 
-@@ -137,6 +143,172 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
+ import { openApp } from "../../test/openApp";
+ import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
+@@ -167,6 +172,157 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
    };
  });
  
-+// Capture the callback a mockup frame gets; BrowserDocumentFrame's tests cover the frame itself.
-+vi.mock(import("./chat/HtmlRenderFrame"), () => ({ HtmlRenderFrame: vi.fn(() => <></>) }));
++// Observe the callback a mockup frame gets; BrowserDocumentFrame's tests cover the frame itself.
++vi.mock(import("./chat/HtmlRenderFrame"), async (original) => {
++  const actual = await original();
++  return { ...actual, HtmlRenderFrame: vi.fn(actual.HtmlRenderFrame) };
++});
 +
 +// Observe the mounted composer's own handle without replacing the context or its implementation.
 +vi.mock(import("~/composerHandleContext"), async (original) => {
@@ -95,17 +100,8 @@ index c33ce4a6..0dfc5e81 100644
 +            ],
 +          };
 +    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-+    __setClientSettingsForTests({
-+      ...DEFAULT_CLIENT_SETTINGS,
-+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-+    });
 +    useComposerDraftStore.getState().setPrompt(threadRef, "Draft");
-+    const router = getRouter(
-+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-+    );
-+    await router.load();
-+    // AppRoot brings its own router.
-+    await using _app = await render(<AppRoot router={router} />, { router: false });
++    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
 +    const editor = page.getByTestId("composer-editor");
 +    if (mode === "composer") {
 +      await expect.element(editor).toHaveTextContent("Draft");
@@ -180,16 +176,7 @@ index c33ce4a6..0dfc5e81 100644
 +      ],
 +    };
 +    using _environment = installFakeEnvironment([parent, thread], { acceptCommands: true });
-+    __setClientSettingsForTests({
-+      ...DEFAULT_CLIENT_SETTINGS,
-+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-+    });
-+    const router = getRouter(
-+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-+    );
-+    await router.load();
-+    // AppRoot brings its own router.
-+    await using _app = await render(<AppRoot router={router} />, { router: false });
++    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
 +    await vi.waitFor(() =>
 +      expect(vi.mocked(HtmlRenderFrame).mock.lastCall![0].onInsertReference).toEqual(
 +        readOnly ? undefined : expect.any(Function),
@@ -203,10 +190,10 @@ index c33ce4a6..0dfc5e81 100644
    using _environment = installFakeEnvironment([]);
    using fetchSpy = vi.spyOn(globalThis, "fetch");
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 0fcac63d..033f690b 100644
+index 9e1a47523df..dba36e3edbd 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -2358,6 +2358,10 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2289,6 +2289,10 @@ export default function ChatView(props: ChatViewProps) {
      scheduleComposerFocusStable();
    };
    const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
@@ -217,7 +204,7 @@ index 0fcac63d..033f690b 100644
    const sendAppMessage = async (text: string) => {
      if (!isServerThread || activeThreadId === null) {
        throw new Error(gt`Messages from apps need a started thread.`);
-@@ -4382,6 +4386,9 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4430,6 +4434,9 @@ export default function ChatView(props: ChatViewProps) {
                    availableRevertTurnCounts={availableRevertTurnCounts}
                    onRevertToTurnCount={onRevertTimelineTurnStable}
                    onUseArtifactTemplate={insertArtifactTemplateStable}
@@ -228,10 +215,10 @@ index 0fcac63d..033f690b 100644
                    isRevertingCheckpoint={isRevertingCheckpoint}
                    onImageExpand={onExpandTimelineImageStable}
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 1ad0645e..bd0a7e9b 100644
+index 7fd2d10aa5f..bada6040b29 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -453,6 +453,7 @@ export interface ChatComposerHandle {
+@@ -463,6 +463,7 @@ export interface ChatComposerHandle {
    ) => Promise<boolean> | null;
    addDroppedFolders: (folders: File[]) => void;
    hasPendingAttachments: () => boolean;
@@ -239,7 +226,7 @@ index 1ad0645e..bd0a7e9b 100644
    insertTextAtEnd: (
      text: string,
      options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
-@@ -2260,6 +2261,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2291,6 +2292,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        expandedCursorAfterReplace?: number;
        selectionAfterReplace?: { start: number; end: number };
        focusEditorAfterReplace?: boolean;
@@ -247,8 +234,8 @@ index 1ad0645e..bd0a7e9b 100644
 +      restoreDisplaced?: boolean | undefined;
        citationComment?: {
          start: number;
-         sourceAnchor: AssistantCitationSourceAnchor;
-@@ -2309,7 +2312,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+         sourceAnchor: AssistantCitationSourceAnchor | undefined;
+@@ -2340,7 +2343,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        expandedCursor: nextExpandedCursor,
      };
      const activePendingQuestion = activePendingProgress?.activeQuestion;
@@ -259,7 +246,7 @@ index 1ad0645e..bd0a7e9b 100644
        onChangeActivePendingUserInputCustomAnswer(
          activePendingQuestion.id,
          next.text,
-@@ -3639,6 +3644,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3731,6 +3736,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        reservedDraftKey?: string;
        clipboardPaste?: PastedComposerClipboard;
        focus?: boolean;
@@ -267,7 +254,7 @@ index 1ad0645e..bd0a7e9b 100644
      },
    ): boolean => {
      if (
-@@ -3675,7 +3681,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3777,7 +3783,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
              focusEditorAfterReplace: false,
            }
          : options?.focus === false
@@ -276,7 +263,7 @@ index 1ad0645e..bd0a7e9b 100644
            : undefined,
      );
    };
-@@ -4622,6 +4628,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4733,6 +4739,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        hasPendingAttachments: () =>
          countPreparingComposerImages(attachmentTargetKey) > 0 ||
          pendingDraftWork.has(attachmentTargetKey),
@@ -293,7 +280,7 @@ index 1ad0645e..bd0a7e9b 100644
        insertTextAtEnd: insertComposerTextAtEndStable,
        pasteTextAtEnd: (clipboardData, options) => {
          if (!canInsertComposerText) return false;
-@@ -4905,6 +4921,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5023,6 +5039,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        environmentId,
        primaryEnvironmentId,
        isLiteralPendingAnswer,
@@ -302,10 +289,10 @@ index 1ad0645e..bd0a7e9b 100644
        projectSelectionRequired,
        speechInput.freezesEditor,
 diff --git a/apps/web/src/components/chat/HtmlRenderDialog.tsx b/apps/web/src/components/chat/HtmlRenderDialog.tsx
-index 25a7a28f..f42e11da 100644
+index 2ea25532666..bfdf8e03b70 100644
 --- a/apps/web/src/components/chat/HtmlRenderDialog.tsx
 +++ b/apps/web/src/components/chat/HtmlRenderDialog.tsx
-@@ -11,13 +11,14 @@ import { useRef, useState } from "react";
+@@ -12,7 +12,7 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
  import { observeResize } from "~/lib/observeResize";
  import { textDirection } from "~/textDirection";
  
@@ -314,63 +301,64 @@ index 25a7a28f..f42e11da 100644
  import { Button } from "../ui/button";
  import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
  
- export function HtmlRenderDialog(props: {
+@@ -23,6 +23,7 @@ export function HtmlRenderDialog(props: {
+     | undefined;
    readonly src: string;
    readonly htmlRender: HtmlRenderReference;
 +  readonly onInsertReference?: InsertReference | undefined;
    readonly threadRef?: ScopedThreadRef | undefined;
+   readonly onComplete?: () => void;
    readonly onClose: () => void;
- }) {
-@@ -68,6 +69,7 @@ export function HtmlRenderDialog(props: {
+@@ -75,6 +76,7 @@ export function HtmlRenderDialog(props: {
                    src={props.src}
                    title={title}
                    threadRef={props.threadRef}
 +                  onInsertReference={props.onInsertReference}
                    className="block size-full outline-none"
-                   onContentHeight={setContentHeight}
-                   onUnhandledEscape={props.onClose}
+                   awaitingHeight={contentHeight === undefined}
+                   onContentHeight={(height) => setContentHeight(height)}
 diff --git a/apps/web/src/components/chat/HtmlRenderFrame.tsx b/apps/web/src/components/chat/HtmlRenderFrame.tsx
-index be8e01c4..83aade50 100644
+index ca42d9129e8..3e493e90c82 100644
 --- a/apps/web/src/components/chat/HtmlRenderFrame.tsx
 +++ b/apps/web/src/components/chat/HtmlRenderFrame.tsx
-@@ -13,7 +13,7 @@ import { useEffect, useState } from "react";
- import { useAssetUrlRefresh } from "~/assets/assetUrls";
+@@ -19,7 +19,7 @@ import { useAssetUrlRefresh } from "~/assets/assetUrls";
  import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
+ import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
  
 -import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 +import { HtmlRenderDocument, type InsertReference } from "../files/BrowserDocumentFrame";
  import { Button } from "../ui/button";
  import { toastManager } from "../ui/toast";
- import { HtmlRenderDialog } from "./HtmlRenderDialog";
-@@ -38,6 +38,7 @@ function rememberContentHeight(attachmentId: string, height: number) {
- export function HtmlRenderFrame(props: {
+ import { readRenderHeights, rememberRenderHeight, renderHeightKey } from "./htmlRenderHeights";
+@@ -63,6 +63,7 @@ export function HtmlRenderFrame(props: {
+     | undefined;
    readonly environmentId: EnvironmentId;
    readonly htmlRender: HtmlRenderReference;
 +  readonly onInsertReference?: InsertReference | undefined;
    readonly threadRef: ScopedThreadRef | undefined;
    readonly onFullscreenChange?: (fullscreen: boolean) => void;
  }) {
-@@ -92,6 +93,7 @@ export function HtmlRenderFrame(props: {
-             src={src}
+@@ -117,6 +118,7 @@ export function HtmlRenderFrame(props: {
+             src={previewSrc(src, false)}
              title={title}
              threadRef={props.threadRef}
 +            onInsertReference={props.onInsertReference}
+             onAskInSideChat={props.onAskInSideChat}
+             onCite={props.onCite}
              className="block size-full"
-             containScroll
-             onContentHeight={(height) => {
-@@ -140,6 +142,7 @@ export function HtmlRenderFrame(props: {
+@@ -174,6 +176,7 @@ export function HtmlRenderFrame(props: {
                src={expandedSrc}
                htmlRender={props.htmlRender}
                threadRef={props.threadRef}
 +              onInsertReference={props.onInsertReference}
+               onAskInSideChat={props.onAskInSideChat}
+               onCite={props.onCite}
                onClose={() => setExpandedSrc(null)}
-             />
-           ) : null}
 diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
-index 54d6836c..b05f8a54 100644
+index 3bcc2170c2d..c25b211caa2 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.tsx
-@@ -350,6 +350,7 @@ interface MessagesTimelineProps {
+@@ -359,6 +359,7 @@ interface MessagesTimelineProps {
    availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
    onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
    onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
@@ -378,7 +366,7 @@ index 54d6836c..b05f8a54 100644
    onSendAppMessage?: (text: string) => Promise<void>;
    onRunShellCommand?: (command: string) => void;
    isRevertingCheckpoint: boolean;
-@@ -473,6 +474,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+@@ -481,6 +482,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
    availableRevertTurnCounts,
    onRevertToTurnCount,
    onUseArtifactTemplate = NOOP_USE_ARTIFACT_TEMPLATE,
@@ -386,7 +374,7 @@ index 54d6836c..b05f8a54 100644
    onSendAppMessage,
    onRunShellCommand,
    isRevertingCheckpoint,
-@@ -1533,6 +1535,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+@@ -1555,6 +1557,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
      onImageExpand,
      onFileOpen,
      onUseArtifactTemplate,
@@ -395,35 +383,35 @@ index 54d6836c..b05f8a54 100644
      onAppFullscreenChange,
      onFileDownload,
 diff --git a/apps/web/src/components/chat/TimelineAssistantRows.tsx b/apps/web/src/components/chat/TimelineAssistantRows.tsx
-index ad8201eb..550203d9 100644
+index fb06f945f66..282da132df7 100644
 --- a/apps/web/src/components/chat/TimelineAssistantRows.tsx
 +++ b/apps/web/src/components/chat/TimelineAssistantRows.tsx
-@@ -431,7 +431,7 @@ export function HtmlRenderTimelineRow({
-   row: Extract<TimelineRow, { kind: "html-render" }>;
- }) {
-   const ctx = use(TimelineRowCtx);
--  const { onAppFullscreenChange } = ctx;
-+  const { onAppFullscreenChange, threadRef, onInsertReference } = ctx;
+@@ -444,7 +444,7 @@ export function HtmlRenderTimelineRow({
+   const active = use(ThreadFindTimelineContext)?.activeFindMatch?.entryId === row.id;
+   const { onAppFullscreenChange } = ctx;
    const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
- 
-   if (ctx.renderHtmlRender) {
-@@ -443,7 +443,10 @@ export function HtmlRenderTimelineRow({
-         key={row.htmlRender.attachmentId}
-         environmentId={ctx.activeThreadEnvironmentId}
-         htmlRender={row.htmlRender}
--        threadRef={ctx.threadRef ?? undefined}
-+        threadRef={threadRef ?? undefined}
-+        onInsertReference={
-+          threadRef && onInsertReference ? (text) => onInsertReference(threadRef, text) : undefined
-+        }
-         onFullscreenChange={onFullscreenChange}
-       />
-     </div>
+-  const { threadRef } = ctx;
++  const { threadRef, onInsertReference } = ctx;
+   const selectionAction = (action: typeof ctx.onCiteAssistantText) =>
+     threadRef && action
+       ? (text: string, sourceAnchor?: AssistantCitationSourceAnchor) =>
+@@ -471,6 +471,11 @@ export function HtmlRenderTimelineRow({
+           environmentId={ctx.activeThreadEnvironmentId}
+           htmlRender={row.htmlRender}
+           threadRef={ctx.threadRef ?? undefined}
++          onInsertReference={
++            threadRef && onInsertReference
++              ? (text) => onInsertReference(threadRef, text)
++              : undefined
++          }
+           onFullscreenChange={onFullscreenChange}
+         />
+       </AssistantCitationSource>
 diff --git a/apps/web/src/components/chat/timelineRowContext.ts b/apps/web/src/components/chat/timelineRowContext.ts
-index 8d9e95c4..a04144d8 100644
+index 37de2bc02b8..4ab94948466 100644
 --- a/apps/web/src/components/chat/timelineRowContext.ts
 +++ b/apps/web/src/components/chat/timelineRowContext.ts
-@@ -27,6 +27,7 @@ import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplat
+@@ -28,6 +28,7 @@ import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplat
  import type { PendingApproval } from "../../session-logic";
  import { type ChatFileAttachment } from "../../types";
  import { type ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -431,7 +419,7 @@ index 8d9e95c4..a04144d8 100644
  import { type AssistantCitationTarget } from "./AssistantCitationSource";
  import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
  import { type TimestampFormat } from "@t3tools/contracts/settings";
-@@ -73,6 +74,7 @@ export interface TimelineRowSharedState {
+@@ -78,6 +79,7 @@ export interface TimelineRowSharedState {
    activeThreadEnvironmentId: EnvironmentId;
    onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
    onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
@@ -440,10 +428,10 @@ index 8d9e95c4..a04144d8 100644
    onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;
    onRunShellCommand: ((command: string) => void) | undefined;
 diff --git a/apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx b/apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx
-index 7ce03f40..f1a6b0ba 100644
+index 354d8510b34..e00de733ec0 100644
 --- a/apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx
 +++ b/apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx
-@@ -14,6 +14,7 @@ import "~/index.css";
+@@ -15,6 +15,7 @@ import "~/index.css";
  import { OwnerWindowContext } from "~/lib/ownerWindow";
  import { render } from "../../../test/render";
  
@@ -451,7 +439,7 @@ index 7ce03f40..f1a6b0ba 100644
  import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
  import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
  import { PreviewPositionKey } from "./previewPosition";
-@@ -46,7 +47,126 @@ const sizeChanged = (height: number) => ({
+@@ -48,7 +49,126 @@ const sizeChanged = (height: number) => ({
    params: { height },
  });
  
@@ -575,10 +563,10 @@ index 7ce03f40..f1a6b0ba 100644
 +    );
 +  });
 +
-   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
-     const reported = vi.fn();
-     const listener = new AbortController();
-@@ -165,11 +285,19 @@ describe("HtmlRenderDocument", () => {
+   it("offers the same selection toolbar for preview text as for replies", async () => {
+     const html =
+       injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span><script>
+@@ -349,11 +469,19 @@ describe("HtmlRenderDocument", () => {
      await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("}"));
    });
  
@@ -599,7 +587,7 @@ index 7ce03f40..f1a6b0ba 100644
        });
      </script></body></html>`);
      const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-@@ -181,9 +309,13 @@ describe("HtmlRenderDocument", () => {
+@@ -365,9 +493,13 @@ describe("HtmlRenderDocument", () => {
      using _popout = { [Symbol.dispose]: () => popout.remove() };
      const popoutWindow = popout.contentWindow;
      if (popoutWindow === null) throw new Error("expected pop-out iframe window");
@@ -613,7 +601,7 @@ index 7ce03f40..f1a6b0ba 100644
      };
      popoutWindow.addEventListener("message", onPopoutMessage);
      using _listener = {
-@@ -193,7 +325,7 @@ describe("HtmlRenderDocument", () => {
+@@ -377,7 +509,7 @@ describe("HtmlRenderDocument", () => {
      await using _screen = await render(
        createPortal(
          <OwnerWindowContext value={popoutWindow}>
@@ -622,7 +610,7 @@ index 7ce03f40..f1a6b0ba 100644
          </OwnerWindowContext>,
          popoutWindow.document.body,
        ),
-@@ -205,6 +337,7 @@ describe("HtmlRenderDocument", () => {
+@@ -389,6 +521,7 @@ describe("HtmlRenderDocument", () => {
      renderFrame.addEventListener("keydown", (event) => forwarded(event.key));
  
      await vi.waitFor(() => expect(receivedShortcuts).toHaveBeenCalled());
@@ -630,7 +618,7 @@ index 7ce03f40..f1a6b0ba 100644
      const outer = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
      const popoutBox = popout.getBoundingClientRect();
      const renderBox = renderFrame.getBoundingClientRect();
-@@ -221,6 +354,7 @@ describe("HtmlRenderDocument", () => {
+@@ -405,6 +538,7 @@ describe("HtmlRenderDocument", () => {
        });
      }
      await vi.waitFor(() => expect(popoutWindow.document.activeElement).toBe(renderFrame));
@@ -639,28 +627,28 @@ index 7ce03f40..f1a6b0ba 100644
      for (const type of ["rawKeyDown", "keyUp"] as const) {
        await cdp().send("Input.dispatchKeyEvent", {
 diff --git a/apps/web/src/components/files/BrowserDocumentFrame.tsx b/apps/web/src/components/files/BrowserDocumentFrame.tsx
-index 2f099757..c430130a 100644
+index ac2e6d67a9e..af9da8fd3f3 100644
 --- a/apps/web/src/components/files/BrowserDocumentFrame.tsx
 +++ b/apps/web/src/components/files/BrowserDocumentFrame.tsx
-@@ -18,6 +18,8 @@ import {
+@@ -32,6 +32,8 @@ import {
    htmlRenderThemeMessage,
    htmlRenderHeightFollower,
    htmlRenderResult,
 +  htmlRenderInsertReferenceAvailable,
 +  readHtmlRenderInsertReferenceRequest,
-   readHtmlRenderContentHeight,
+   readHtmlRenderContentSize,
    readHtmlRenderImageRequest,
-   readHtmlRenderKeyDown,
-@@ -39,6 +41,8 @@ import {
+   readHtmlRenderSelection,
+@@ -54,6 +56,8 @@ import {
    useRef,
    useState,
  } from "react";
 +import { useGT } from "gt-react";
 +import { toastManager } from "../ui/toast";
  import { isElectron } from "~/env";
+ import { lazyPanel } from "~/lib/lazyPanel";
  import { FileSurfaceLoading } from "./fileSurfaceChrome";
- import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
-@@ -345,8 +349,11 @@ function FileDocument(props: {
+@@ -371,8 +375,11 @@ function FileDocument(props: {
    );
  }
  
@@ -669,19 +657,19 @@ index 2f099757..c430130a 100644
  /** Keep the initial URL while mounted; re-signing must not reload the page. */
  export function HtmlRenderDocument(props: {
 +  readonly onInsertReference?: InsertReference | undefined;
-   readonly src: string;
-   readonly title: string;
-   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
-@@ -359,6 +366,8 @@ export function HtmlRenderDocument(props: {
+   readonly onSelectionHandled?: () => void;
+   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
+   readonly onCite?:
+@@ -397,6 +404,8 @@ export function HtmlRenderDocument(props: {
    /** Reports fullscreen changes so virtualized rows can stay mounted. */
    readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
  }) {
 +  const gt = useGT();
 +  const nextInsertAt = useRef(0);
    const theme = useHtmlRenderTheme();
-   const internalFrameRef = useRef<HTMLIFrameElement>(null);
-   const frameRef = props.frameRef ?? internalFrameRef;
-@@ -414,6 +423,18 @@ export function HtmlRenderDocument(props: {
+   const [selection, setSelection] = useState<ReturnType<typeof readHtmlRenderSelection>>(null);
+   const tooLong = selection && selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+@@ -481,6 +490,18 @@ export function HtmlRenderDocument(props: {
    };
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
    useEffect(postShortcuts, [blocked, shortcuts]);
@@ -700,7 +688,7 @@ index 2f099757..c430130a 100644
    // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
    // shortcut.
    const isShortcut = useEffectEvent(
-@@ -461,7 +482,7 @@ export function HtmlRenderDocument(props: {
+@@ -528,7 +549,7 @@ export function HtmlRenderDocument(props: {
      onFullscreenChange?.(true);
      return () => onFullscreenChange?.(false);
    }, [expandedImage, onFullscreenChange]);
@@ -709,13 +697,12 @@ index 2f099757..c430130a 100644
    // focus by script, so this blocks opens on load, though not a page that waits for the
    // reader's next input.
    const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
-@@ -470,14 +491,46 @@ export function HtmlRenderDocument(props: {
-       props.onContentHeight?.(followHeight(height, event.timeStamp));
+@@ -541,7 +562,39 @@ export function HtmlRenderDocument(props: {
+       });
        return;
      }
--    if (frame.ownerDocument.activeElement !== frame) return;
 +    const view = frame.ownerDocument.defaultView ?? window;
-+    const focused = frame.ownerDocument.activeElement === frame;
+     const active = frame.ownerDocument.activeElement;
 +    const request = readHtmlRenderInsertReferenceRequest(event.data);
 +    if (request) {
 +      const page = frame.contentWindow;
@@ -724,7 +711,7 @@ index 2f099757..c430130a 100644
 +      const now = view.performance.now();
 +      const target =
 +        text !== null &&
-+        focused &&
++        active === frame &&
 +        view.navigator.userActivation?.isActive &&
 +        now >= nextInsertAt.current
 +          ? props.onInsertReference?.(text)
@@ -747,10 +734,10 @@ index 2f099757..c430130a 100644
 +      });
 +      return;
 +    }
-+    if (!focused) return;
-     const key = readHtmlRenderKeyDown(event.data);
-     // Escape does not grant transient user activation.
-     if (key?.key === "Escape") {
+     if (props.onCite || props.onAskInSideChat) {
+       const selected = readHtmlRenderSelection(event.data);
+       if (selected !== undefined) {
+@@ -562,7 +615,6 @@ export function HtmlRenderDocument(props: {
        if (expandedImage === null) props.onUnhandledEscape?.();
        return;
      }
@@ -758,19 +745,19 @@ index 2f099757..c430130a 100644
      if (view.navigator.userActivation?.isActive === false) return;
      const linkRequest = readHtmlRenderLinkRequest(event.data);
      if (linkRequest !== undefined) {
-@@ -535,6 +588,7 @@ export function HtmlRenderDocument(props: {
+@@ -628,6 +680,7 @@ export function HtmlRenderDocument(props: {
            // Covers a theme change that landed while the page was loading.
            postTheme();
            postShortcuts();
 +          postInsertAvailable();
          }}
          // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
-         className={cn("border-0 scheme-light", props.className)}
+         className={cn("border-0 scheme-light", reveal, props.className)}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 99f390ea..e20e141e 100644
+index 5ff95831b54..c247154c788 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -12553,6 +12553,8 @@
+@@ -6499,6 +6499,8 @@
    "7b05d792ad825483": "Dieser Ordner ist leer.",
    "0a698dff05246810": "Diese Tabelle ist leer.",
    "a52678523d189f7b": "Diese Datenbank hat keine lesbaren Tabellen.",
@@ -780,10 +767,10 @@ index 99f390ea..e20e141e 100644
    "5d389cb6fccc8743": "Lesegröße erhöhen",
    "2344a4d2b1304376": "Lesegröße zurücksetzen",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 91f4908f..b7e9211c 100644
+index e3d9f47a572..84b5d1d45e9 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -12229,6 +12229,8 @@
+@@ -5799,6 +5799,8 @@
    "7b05d792ad825483": "This folder is empty.",
    "0a698dff05246810": "This table is empty.",
    "a52678523d189f7b": "This database has no readable tables.",
@@ -793,10 +780,10 @@ index 91f4908f..b7e9211c 100644
    "5d389cb6fccc8743": "Increase reading size",
    "2344a4d2b1304376": "Reset reading size",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index ed2f34fb..f9071ac7 100644
+index c1044087706..6b2d95c8741 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -12422,6 +12422,8 @@
+@@ -6307,6 +6307,8 @@
    "7b05d792ad825483": "Esta carpeta está vacía.",
    "0a698dff05246810": "Esta tabla está vacía.",
    "a52678523d189f7b": "Esta base de datos no tiene tablas legibles.",
@@ -806,10 +793,10 @@ index ed2f34fb..f9071ac7 100644
    "5d389cb6fccc8743": "Aumentar el tamaño de lectura",
    "2344a4d2b1304376": "Restablecer el tamaño de lectura",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 9d973a44..5879d895 100644
+index 622b7f66389..71e268614fa 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -12502,6 +12502,8 @@
+@@ -6348,6 +6348,8 @@
    "7b05d792ad825483": "Ce dossier est vide.",
    "0a698dff05246810": "Cette table est vide.",
    "a52678523d189f7b": "Cette base de données n’a aucune table lisible.",
@@ -819,10 +806,10 @@ index 9d973a44..5879d895 100644
    "5d389cb6fccc8743": "Augmenter la taille de lecture",
    "2344a4d2b1304376": "Réinitialiser la taille de lecture",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 54953674..077e7553 100644
+index 4d20bad0175..95245c32ff0 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -11883,6 +11883,8 @@
+@@ -6377,6 +6377,8 @@
    "7b05d792ad825483": "このフォルダーは空です。",
    "0a698dff05246810": "このテーブルは空です。",
    "a52678523d189f7b": "このデータベースには読み取り可能なテーブルがありません。",
@@ -832,10 +819,10 @@ index 54953674..077e7553 100644
    "5d389cb6fccc8743": "表示サイズを大きくする",
    "2344a4d2b1304376": "表示サイズをリセット",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 53431a5e..6636cb3d 100644
+index 75342a7b304..abe1a3a3b60 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -11731,6 +11731,8 @@
+@@ -5598,6 +5598,8 @@
    "7b05d792ad825483": "이 폴더는 비어 있습니다.",
    "0a698dff05246810": "이 테이블은 비어 있습니다.",
    "a52678523d189f7b": "이 데이터베이스에는 읽을 수 있는 테이블이 없습니다.",
@@ -845,10 +832,10 @@ index 53431a5e..6636cb3d 100644
    "5d389cb6fccc8743": "글자 크기 키우기",
    "2344a4d2b1304376": "글자 크기 초기화",
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 930bc8e0..90a401b9 100644
+index ac9658222b2..29a2088d074 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -13503,6 +13503,8 @@
+@@ -6902,6 +6902,8 @@
    "7b05d792ad825483": "Ten folder jest pusty.",
    "0a698dff05246810": "Ta tabela jest pusta.",
    "a52678523d189f7b": "Ta baza danych nie ma czytelnych tabel.",
@@ -858,10 +845,10 @@ index 930bc8e0..90a401b9 100644
    "5d389cb6fccc8743": "Zwiększ rozmiar czytania",
    "2344a4d2b1304376": "Resetuj rozmiar czytania",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 892ef4ab..7732fe6b 100644
+index 02780d63d0f..4cbf2a8ea2c 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -12456,6 +12456,8 @@
+@@ -6267,6 +6267,8 @@
    "7b05d792ad825483": "Esta pasta está vazia.",
    "0a698dff05246810": "Esta tabela está vazia.",
    "a52678523d189f7b": "Este banco de dados não tem tabelas legíveis.",
@@ -871,10 +858,10 @@ index 892ef4ab..7732fe6b 100644
    "5d389cb6fccc8743": "Aumentar tamanho de leitura",
    "2344a4d2b1304376": "Redefinir tamanho de leitura",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index f32c404d..b08e7e31 100644
+index 33002fa00a1..08ee829caab 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -13424,6 +13424,8 @@
+@@ -6748,6 +6748,8 @@
    "7b05d792ad825483": "Эта папка пуста.",
    "0a698dff05246810": "Эта таблица пуста.",
    "a52678523d189f7b": "В этой базе данных нет читаемых таблиц.",
@@ -884,10 +871,10 @@ index f32c404d..b08e7e31 100644
    "5d389cb6fccc8743": "Увеличить размер текста",
    "2344a4d2b1304376": "Сбросить размер текста",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 0a95ad3d..74eb16ec 100644
+index ef416dfae41..ff5e3309fa3 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -12368,6 +12368,8 @@
+@@ -6062,6 +6062,8 @@
    "7b05d792ad825483": "Den här mappen är tom.",
    "0a698dff05246810": "Den här tabellen är tom.",
    "a52678523d189f7b": "Den här databasen har inga läsbara tabeller.",
@@ -897,10 +884,10 @@ index 0a95ad3d..74eb16ec 100644
    "5d389cb6fccc8743": "Öka textstorleken för läsning",
    "2344a4d2b1304376": "Återställ textstorleken för läsning",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index d67c73fd..f95bea1d 100644
+index 5a59c7bba34..ec7e7bfa521 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -11471,6 +11471,8 @@
+@@ -5391,6 +5391,8 @@
    "7b05d792ad825483": "此文件夹为空。",
    "0a698dff05246810": "此表为空。",
    "a52678523d189f7b": "此数据库没有可读取的表。",
@@ -910,11 +897,11 @@ index d67c73fd..f95bea1d 100644
    "5d389cb6fccc8743": "增大阅读字号",
    "2344a4d2b1304376": "重置阅读字号",
 diff --git a/packages/shared/src/htmlRender.test.ts b/packages/shared/src/htmlRender.test.ts
-index 3b4758c0..e787c5cf 100644
+index 70f183f09a6..6525f1a202a 100644
 --- a/packages/shared/src/htmlRender.test.ts
 +++ b/packages/shared/src/htmlRender.test.ts
-@@ -4,12 +4,57 @@ import {
-   htmlRenderFrameHeight,
+@@ -5,12 +5,57 @@ import {
+   htmlRenderFitHeight,
    injectHtmlRenderBootstrap,
    readHtmlRenderImageRequest,
 +  readHtmlRenderInsertReferenceRequest,
@@ -972,7 +959,7 @@ index 3b4758c0..e787c5cf 100644
    const responsive = {
      attachmentId: "a",
 diff --git a/packages/shared/src/htmlRender.ts b/packages/shared/src/htmlRender.ts
-index 44a6a40d..2029cb9d 100644
+index ecbba8c7f87..bc3aeea83f6 100644
 --- a/packages/shared/src/htmlRender.ts
 +++ b/packages/shared/src/htmlRender.ts
 @@ -8,6 +8,8 @@ import { GENERIC_MIME_TYPES } from "./image.ts";
@@ -984,7 +971,7 @@ index 44a6a40d..2029cb9d 100644
    SIZE_CHANGED_METHOD,
    SHORTCUTS_METHOD,
    KEY_DOWN_METHOD,
-@@ -334,6 +336,38 @@ export function htmlRenderHeightFollower() {
+@@ -393,6 +395,38 @@ export function htmlRenderHeightFollower() {
    };
  }
  
@@ -1024,7 +1011,7 @@ index 44a6a40d..2029cb9d 100644
    | {
        readonly id: string | number;
 diff --git a/packages/shared/src/htmlRender/protocol.ts b/packages/shared/src/htmlRender/protocol.ts
-index c81392e4..b5979ffc 100644
+index 2f7b61b842e..4c2e6362aed 100644
 --- a/packages/shared/src/htmlRender/protocol.ts
 +++ b/packages/shared/src/htmlRender/protocol.ts
 @@ -1,4 +1,6 @@

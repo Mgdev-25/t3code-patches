@@ -23,20 +23,20 @@ Mgdev-25/t3code-patches issue 48.
  create mode 100644 apps/mobile/plugins/withAndroidNavigationConfigChanges.test.mjs
 
 diff --git a/apps/mobile/app.config.ts b/apps/mobile/app.config.ts
-index a868851d5c..5d2372c45c 100644
+index a90cee24..9d299c26 100644
 --- a/apps/mobile/app.config.ts
 +++ b/apps/mobile/app.config.ts
-@@ -459,6 +459,7 @@ const config: ExpoConfig = {
-     // Mods run in reverse order; expo-widgets must create and wipe the target before assets are added.
+@@ -481,6 +481,7 @@ const config: ExpoConfig = {
      ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
      "./plugins/withAndroidNetworkSecurityConfig.cjs",
+     "./plugins/withAndroidOptionalHardwareFeatures.cjs",
 +    "./plugins/withAndroidNavigationConfigChanges.cjs",
      "./plugins/withAndroidGradleHeap.cjs",
      "./plugins/withAndroidInputBackground.cjs",
      "./plugins/withAndroidModernPopupMenu.cjs",
 diff --git a/apps/mobile/plugins/withAndroidNavigationConfigChanges.cjs b/apps/mobile/plugins/withAndroidNavigationConfigChanges.cjs
 new file mode 100644
-index 0000000000..1e8608965a
+index 00000000..1e860896
 --- /dev/null
 +++ b/apps/mobile/plugins/withAndroidNavigationConfigChanges.cjs
 @@ -0,0 +1,22 @@
@@ -64,7 +64,7 @@ index 0000000000..1e8608965a
 +};
 diff --git a/apps/mobile/plugins/withAndroidNavigationConfigChanges.test.mjs b/apps/mobile/plugins/withAndroidNavigationConfigChanges.test.mjs
 new file mode 100644
-index 0000000000..ea2f84d9e7
+index 00000000..ea2f84d9
 --- /dev/null
 +++ b/apps/mobile/plugins/withAndroidNavigationConfigChanges.test.mjs
 @@ -0,0 +1,102 @@
@@ -170,6 +170,3 @@ index 0000000000..ea2f84d9e7
 +    expect(await readMainActivityConfigChanges(result)).toBe("navigation");
 +  });
 +});
--- 
-2.55.0
-

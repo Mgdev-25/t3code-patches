@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts b/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts
-index 83e916d18d..caf3c92734 100644
+index 66de515b..f3d36fe9 100644
 --- a/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts
 +++ b/apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts
-@@ -546,6 +546,96 @@ describe("watchAntigravityPromptOutcome", () => {
+@@ -611,6 +611,96 @@ describe("watchAntigravityPromptOutcome", () => {
      }).pipe(Effect.provide(NodeServices.layer)),
    );
  
@@ -97,13 +97,13 @@ index 83e916d18d..caf3c92734 100644
 +      }).pipe(Effect.provide(NodeServices.layer)),
 +  );
    it.effect(
-     "marks a retired prompt completed only for a final DONE planner response without tool calls",
+     "marks a retired prompt completed only for a final DONE planner response without tool calls, and a blank reply failed",
      () =>
 diff --git a/apps/server/src/provider/acp/AntigravityTurnOutcome.ts b/apps/server/src/provider/acp/AntigravityTurnOutcome.ts
-index 6e301444b0..4c2dd1efbc 100644
+index 16d241e5..aa34b471 100644
 --- a/apps/server/src/provider/acp/AntigravityTurnOutcome.ts
 +++ b/apps/server/src/provider/acp/AntigravityTurnOutcome.ts
-@@ -87,6 +87,8 @@ const NETWORK_ISSUE_BANNER =
+@@ -116,6 +116,8 @@ const NETWORK_ISSUE_BANNER =
  const TRANSPORT_ERROR_LINE =
    /\b(?:stream reading error|request failed: (?:Post|Get) "https?:\/\/[^"\n]{1,512}"): [^\n]{0,256}(?:unexpected EOF|(?<![A-Za-z0-9_])EOF|connection reset by peer|broken pipe|network is unreachable|no such host|TLS handshake timeout|i\/o timeout|context deadline exceeded|connection refused|use of closed network connection)(?![A-Za-z_])/;
  const NATIVE_SESSION_ID = /^[\w-]+$/;
@@ -112,7 +112,7 @@ index 6e301444b0..4c2dd1efbc 100644
  
  interface LastStep {
    readonly type: number;
-@@ -300,6 +302,19 @@ function turnFailure(
+@@ -371,6 +373,19 @@ function turnFailure(
      );
    }
    if (apiError === null) {
