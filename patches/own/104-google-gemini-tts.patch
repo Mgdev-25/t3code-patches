@@ -1,5 +1,5 @@
 diff --git a/apps/mobile-nitro/src/features/settings/VoiceScreens.tsx b/apps/mobile-nitro/src/features/settings/VoiceScreens.tsx
-index 361b90fc..bffdeb70 100644
+index 1101fc40..e2844798 100644
 --- a/apps/mobile-nitro/src/features/settings/VoiceScreens.tsx
 +++ b/apps/mobile-nitro/src/features/settings/VoiceScreens.tsx
 @@ -29,10 +29,10 @@ import {
@@ -162,7 +162,7 @@ index ec808f8f..7eee75c5 100644
                const routed = provider === "openrouter";
                const key = saved[provider];
 diff --git a/apps/mobile/src/features/settings/ReadAloudSection.test.tsx b/apps/mobile/src/features/settings/ReadAloudSection.test.tsx
-index 3cea5d30..c801add3 100644
+index 47311c16..ad34c044 100644
 --- a/apps/mobile/src/features/settings/ReadAloudSection.test.tsx
 +++ b/apps/mobile/src/features/settings/ReadAloudSection.test.tsx
 @@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
@@ -175,7 +175,7 @@ index 3cea5d30..c801add3 100644
    connection: { environmentId: "voice-host" },
    playback: { id: null, status: "idle" },
  }));
-@@ -25,6 +28,12 @@ vi.mock("@effect/atom-react", () => ({
+@@ -28,6 +31,12 @@ vi.mock("@effect/atom-react", () => ({
  }));
  // Its provider logo loads Expo's image module, which this test environment does not run.
  vi.mock("./OpenRouterSignIn", () => ({ OpenRouterSignIn: () => null }));
@@ -188,7 +188,7 @@ index 3cea5d30..c801add3 100644
  vi.mock("../../state/preferences", () => ({
    mobilePreferencesAtom: {},
    saveMobilePreferences: {},
-@@ -71,7 +80,12 @@ vi.mock("../../components/ui/AppText", () => ({
+@@ -74,7 +83,12 @@ vi.mock("../../components/ui/AppText", () => ({
    }) => <p role={accessibilityRole}>{children}</p>,
  }));
  vi.mock("../../components/ui/ListSection", () => ({
@@ -202,7 +202,7 @@ index 3cea5d30..c801add3 100644
  }));
  vi.mock("../../components/ui/ListActionRow", () => ({
    ListActionRow: ({ label, onPress }: { label: string; onPress(): void }) => (
-@@ -79,8 +93,19 @@ vi.mock("../../components/ui/ListActionRow", () => ({
+@@ -82,8 +96,19 @@ vi.mock("../../components/ui/ListActionRow", () => ({
    ),
  }));
  vi.mock("../../components/ui/ListChoiceRow", () => ({
@@ -224,7 +224,7 @@ index 3cea5d30..c801add3 100644
    ),
  }));
  vi.mock("../../components/ui/ListToggleRow", () => ({ ListToggleRow: () => null }));
-@@ -112,17 +137,20 @@ vi.mock("@t3tools/client-runtime/voice-input", () => ({
+@@ -115,17 +140,20 @@ vi.mock("@t3tools/client-runtime/voice-input", () => ({
  }));
  // Confirms at once, as if the user accepted every dialog.
  vi.mock("../../components/ui/Dialog", () => ({
@@ -248,7 +248,7 @@ index 3cea5d30..c801add3 100644
      if (mocks.pendingKey) return mocks.pendingKey;
      if (mocks.failures-- > 0) throw new Error("key operation failed");
    },
-@@ -222,3 +250,37 @@ it.each(["save", "remove"])(
+@@ -225,3 +253,37 @@ it.each(["save", "remove"])(
      expect(screen.host.querySelector('[role="alert"]')).toBeNull();
    },
  );
@@ -287,10 +287,10 @@ index 3cea5d30..c801add3 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/settings/ReadAloudSection.tsx b/apps/mobile/src/features/settings/ReadAloudSection.tsx
-index 879682bb..8c5fc387 100644
+index 0e38f792..1bea6685 100644
 --- a/apps/mobile/src/features/settings/ReadAloudSection.tsx
 +++ b/apps/mobile/src/features/settings/ReadAloudSection.tsx
-@@ -38,6 +38,7 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
+@@ -40,6 +40,7 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
  import { Sheet } from "../../components/ui/Sheet";
  import { Button } from "../../components/ui/Button";
  import * as Dialog from "../../components/ui/Dialog";
@@ -298,7 +298,7 @@ index 879682bb..8c5fc387 100644
  import { OpenRouterSignIn } from "./OpenRouterSignIn";
  import { CatalogPicker } from "./CatalogPicker";
  import { runSpeech } from "../voice-input/voiceDestination";
-@@ -244,7 +245,10 @@ export function ReadAloudSection() {
+@@ -246,7 +247,10 @@ export function ReadAloudSection() {
      if (settings.provider === provider && settings.environmentId === environmentId) return;
      Dialog.confirm({
        title: gt`Read replies aloud with ${{ name: READ_ALOUD_LABELS[provider] }}?`,
@@ -310,7 +310,7 @@ index 879682bb..8c5fc387 100644
        confirmText: gt`Use ${{ provider: READ_ALOUD_LABELS[provider] }}`,
        onConfirm: () => change({ provider, environmentId, model: "", voice: "" }),
      });
-@@ -270,7 +274,7 @@ export function ReadAloudSection() {
+@@ -272,7 +276,7 @@ export function ReadAloudSection() {
      <>
        <ListSection
          title={gt`Read aloud`}
@@ -319,7 +319,7 @@ index 879682bb..8c5fc387 100644
        >
          <ListActionRow
            label={gt`Speech provider`}
-@@ -428,7 +432,9 @@ export function ReadAloudSection() {
+@@ -430,7 +434,9 @@ export function ReadAloudSection() {
            title={gt`Speech API key`}
            footer={
              keySaved
@@ -330,7 +330,7 @@ index 879682bb..8c5fc387 100644
                : undefined
            }
          >
-@@ -477,12 +483,15 @@ export function ReadAloudSection() {
+@@ -479,12 +485,15 @@ export function ReadAloudSection() {
              />
              {keySaved && keyProvider && (
                <Button
@@ -348,7 +348,7 @@ index 879682bb..8c5fc387 100644
                      confirmText: gt`Remove key`,
                      destructive: true,
                      onConfirm: removeKey,
-@@ -568,6 +577,7 @@ export function ReadAloudSection() {
+@@ -577,6 +586,7 @@ export function ReadAloudSection() {
                        <ListChoiceRow
                          key={provider}
                          label={READ_ALOUD_LABELS[provider]}
@@ -399,10 +399,10 @@ index b60b1326..072dd646 100644
  ) {
    const revision = ++choiceRevision;
 diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
-index 7486d1aa..98e13dac 100644
+index 4397238c..0fd1572f 100644
 --- a/apps/mobile/src/i18n/translations/de.json
 +++ b/apps/mobile/src/i18n/translations/de.json
-@@ -7583,9 +7583,10 @@
+@@ -7743,9 +7743,10 @@
    "60558c23fb38674e": [["environment"], " hat keinen ", ["company"], "-API-Schlüssel. Fügen Sie unter „Sprach-API-Schlüssel“ einen hinzu."],
    "8bdac2b9db9ce1c8": [["environment"], " hat keinen ", ["company"], "-API-Schlüssel. Bitten Sie dort eine Administratorin oder einen Administrator, einen hinzuzufügen."],
    "06b1ecea7b15828d": ["Antworten mit ", ["name"], " vorlesen?"],
@@ -414,7 +414,7 @@ index 7486d1aa..98e13dac 100644
    "261386581f512a13": "Sprachanbieter",
    "38a217dd7e45602f": "Nicht verfügbare Umgebung",
    "dae732e30148d98c": "Aus",
-@@ -7612,11 +7613,14 @@
+@@ -7772,11 +7773,14 @@
    "6914a3bab90407f8": "Wort-Timing-Modell löschen",
    "b505803356e13d70": "Wort-Timing-Modell herunterladen",
    "c35628263e6e2ba7": "Sprach-API-Schlüssel",
@@ -430,10 +430,10 @@ index 7486d1aa..98e13dac 100644
    "3676d2dcea905d5c": "In einer Umgebung",
    "b41f90384de12038": ["Cloud über ", ["environment"]],
 diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
-index 6c2dfb72..d7be6662 100644
+index 6b4aca8c..594ab398 100644
 --- a/apps/mobile/src/i18n/translations/en.json
 +++ b/apps/mobile/src/i18n/translations/en.json
-@@ -6935,9 +6935,10 @@
+@@ -7095,9 +7095,10 @@
    "60558c23fb38674e": [["environment"], " has no ", ["company"], " API key. Add one under Speech API key."],
    "8bdac2b9db9ce1c8": [["environment"], " has no ", ["company"], " API key. Ask an administrator there to add one."],
    "06b1ecea7b15828d": ["Read replies aloud with ", ["name"], "?"],
@@ -445,7 +445,7 @@ index 6c2dfb72..d7be6662 100644
    "261386581f512a13": "Speech provider",
    "38a217dd7e45602f": "Unavailable environment",
    "dae732e30148d98c": "Off",
-@@ -6964,11 +6965,14 @@
+@@ -7124,11 +7125,14 @@
    "6914a3bab90407f8": "Delete the word timing model",
    "b505803356e13d70": "Download the word timing model",
    "c35628263e6e2ba7": "Speech API key",
@@ -461,10 +461,10 @@ index 6c2dfb72..d7be6662 100644
    "3676d2dcea905d5c": "On an environment",
    "b41f90384de12038": ["Cloud via ", ["environment"]],
 diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
-index f330152f..2ff9338a 100644
+index 30efc0d4..dccc80e0 100644
 --- a/apps/mobile/src/i18n/translations/es.json
 +++ b/apps/mobile/src/i18n/translations/es.json
-@@ -7423,9 +7423,10 @@
+@@ -7583,9 +7583,10 @@
    "60558c23fb38674e": [["environment"], " no tiene una clave de API de ", ["company"], ". Añade una en Clave de API de voz."],
    "8bdac2b9db9ce1c8": [["environment"], " no tiene una clave de API de ", ["company"], ". Pide a un administrador de allí que añada una."],
    "06b1ecea7b15828d": ["¿Leer las respuestas en voz alta con ", ["name"], "?"],
@@ -476,7 +476,7 @@ index f330152f..2ff9338a 100644
    "261386581f512a13": "Proveedor de voz",
    "38a217dd7e45602f": "Entorno no disponible",
    "dae732e30148d98c": "Desactivado",
-@@ -7452,11 +7453,14 @@
+@@ -7612,11 +7613,14 @@
    "6914a3bab90407f8": "Eliminar el modelo de sincronización de palabras",
    "b505803356e13d70": "Descargar el modelo de sincronización de palabras",
    "c35628263e6e2ba7": "Clave de API de voz",
@@ -492,10 +492,10 @@ index f330152f..2ff9338a 100644
    "3676d2dcea905d5c": "En un entorno",
    "b41f90384de12038": ["Nube a través de ", ["environment"]],
 diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
-index 426d4c0f..7b9ed32e 100644
+index 60a86eaa..031f4e2b 100644
 --- a/apps/mobile/src/i18n/translations/fr.json
 +++ b/apps/mobile/src/i18n/translations/fr.json
-@@ -7447,9 +7447,10 @@
+@@ -7607,9 +7607,10 @@
    "60558c23fb38674e": [["environment"], " n’a pas de clé d’API ", ["company"], ". Ajoutez-en une sous Clé d’API vocale."],
    "8bdac2b9db9ce1c8": [["environment"], " n’a pas de clé d’API ", ["company"], ". Demandez à un administrateur de cet environnement d’en ajouter une."],
    "06b1ecea7b15828d": ["Lire les réponses à voix haute avec ", ["name"], " ?"],
@@ -507,7 +507,7 @@ index 426d4c0f..7b9ed32e 100644
    "261386581f512a13": "Fournisseur vocal",
    "38a217dd7e45602f": "Environnement indisponible",
    "dae732e30148d98c": "Désactivé",
-@@ -7476,11 +7477,14 @@
+@@ -7636,11 +7637,14 @@
    "6914a3bab90407f8": "Supprimer le modèle de synchronisation des mots",
    "b505803356e13d70": "Télécharger le modèle de synchronisation des mots",
    "c35628263e6e2ba7": "Clé d’API vocale",
@@ -523,10 +523,10 @@ index 426d4c0f..7b9ed32e 100644
    "3676d2dcea905d5c": "Sur un environnement",
    "b41f90384de12038": ["Cloud via ", ["environment"]],
 diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
-index 4058d671..5c7300c6 100644
+index fe006305..669ecd58 100644
 --- a/apps/mobile/src/i18n/translations/ja.json
 +++ b/apps/mobile/src/i18n/translations/ja.json
-@@ -7437,9 +7437,10 @@
+@@ -7597,9 +7597,10 @@
    "60558c23fb38674e": [["environment"], " には ", ["company"], " の API キーがありません。「音声 API キー」で追加してください。"],
    "8bdac2b9db9ce1c8": [["environment"], " には ", ["company"], " の API キーがありません。その環境の管理者に追加を依頼してください。"],
    "06b1ecea7b15828d": [["name"], " で返信を読み上げますか？"],
@@ -538,7 +538,7 @@ index 4058d671..5c7300c6 100644
    "261386581f512a13": "音声プロバイダー",
    "38a217dd7e45602f": "利用できない環境",
    "dae732e30148d98c": "オフ",
-@@ -7466,11 +7467,14 @@
+@@ -7626,11 +7627,14 @@
    "6914a3bab90407f8": "単語タイミングのモデルを削除",
    "b505803356e13d70": "単語タイミングのモデルをダウンロード",
    "c35628263e6e2ba7": "音声 API キー",
@@ -554,10 +554,10 @@ index 4058d671..5c7300c6 100644
    "3676d2dcea905d5c": "環境上",
    "b41f90384de12038": [["environment"], " 経由のクラウド"],
 diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
-index 80caa03c..55f50ef6 100644
+index a795be74..ff093b2c 100644
 --- a/apps/mobile/src/i18n/translations/ko.json
 +++ b/apps/mobile/src/i18n/translations/ko.json
-@@ -6707,9 +6707,10 @@
+@@ -6867,9 +6867,10 @@
    "60558c23fb38674e": [["environment"], "에 ", ["company"], " API 키가 없습니다. 음성 API 키에서 추가하세요."],
    "8bdac2b9db9ce1c8": [["environment"], "에 ", ["company"], " API 키가 없습니다. 해당 환경의 관리자에게 추가를 요청하세요."],
    "06b1ecea7b15828d": [["name"], "(으)로 답변을 소리 내어 읽을까요?"],
@@ -569,7 +569,7 @@ index 80caa03c..55f50ef6 100644
    "261386581f512a13": "음성 제공자",
    "38a217dd7e45602f": "사용할 수 없는 환경",
    "dae732e30148d98c": "끔",
-@@ -6736,11 +6737,14 @@
+@@ -6896,11 +6897,14 @@
    "6914a3bab90407f8": "단어 타이밍 모델 삭제",
    "b505803356e13d70": "단어 타이밍 모델 다운로드",
    "c35628263e6e2ba7": "음성 API 키",
@@ -585,10 +585,10 @@ index 80caa03c..55f50ef6 100644
    "3676d2dcea905d5c": "환경에서",
    "b41f90384de12038": [["environment"], "을(를) 통한 클라우드"],
 diff --git a/apps/mobile/src/i18n/translations/pl.json b/apps/mobile/src/i18n/translations/pl.json
-index 48cc04de..6bb71e82 100644
+index 41535b60..0dbc4405 100644
 --- a/apps/mobile/src/i18n/translations/pl.json
 +++ b/apps/mobile/src/i18n/translations/pl.json
-@@ -7938,9 +7938,10 @@
+@@ -8109,9 +8109,10 @@
    "60558c23fb38674e": [["environment"], " nie ma klucza API ", ["company"], ". Dodaj go w sekcji Klucz API mowy."],
    "8bdac2b9db9ce1c8": [["environment"], " nie ma klucza API ", ["company"], ". Poproś administratora tego środowiska o jego dodanie."],
    "06b1ecea7b15828d": ["Czytać odpowiedzi na głos za pomocą ", ["name"], "?"],
@@ -600,7 +600,7 @@ index 48cc04de..6bb71e82 100644
    "261386581f512a13": "Dostawca mowy",
    "38a217dd7e45602f": "Niedostępne środowisko",
    "dae732e30148d98c": "Wyłączone",
-@@ -7967,11 +7968,14 @@
+@@ -8138,11 +8139,14 @@
    "6914a3bab90407f8": "Usuń model synchronizacji słów",
    "b505803356e13d70": "Pobierz model synchronizacji słów",
    "c35628263e6e2ba7": "Klucz API mowy",
@@ -616,10 +616,10 @@ index 48cc04de..6bb71e82 100644
    "3676d2dcea905d5c": "W środowisku",
    "b41f90384de12038": ["Chmura przez ", ["environment"]],
 diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
-index 0596848d..828955d0 100644
+index 6797f7eb..f57dd584 100644
 --- a/apps/mobile/src/i18n/translations/pt-BR.json
 +++ b/apps/mobile/src/i18n/translations/pt-BR.json
-@@ -7389,9 +7389,10 @@
+@@ -7549,9 +7549,10 @@
    "60558c23fb38674e": [["environment"], " não tem uma chave de API da ", ["company"], ". Adicione uma em Chave de API de voz."],
    "8bdac2b9db9ce1c8": [["environment"], " não tem uma chave de API da ", ["company"], ". Peça a um administrador desse ambiente para adicionar uma."],
    "06b1ecea7b15828d": ["Ler respostas em voz alta com ", ["name"], "?"],
@@ -631,7 +631,7 @@ index 0596848d..828955d0 100644
    "261386581f512a13": "Provedor de voz",
    "38a217dd7e45602f": "Ambiente indisponível",
    "dae732e30148d98c": "Desativado",
-@@ -7418,11 +7419,14 @@
+@@ -7578,11 +7579,14 @@
    "6914a3bab90407f8": "Excluir o modelo de sincronização de palavras",
    "b505803356e13d70": "Baixar o modelo de sincronização de palavras",
    "c35628263e6e2ba7": "Chave de API de voz",
@@ -647,10 +647,10 @@ index 0596848d..828955d0 100644
    "3676d2dcea905d5c": "Em um ambiente",
    "b41f90384de12038": ["Nuvem via ", ["environment"]],
 diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
-index 1184cc16..e0090aea 100644
+index eccb5903..403e06ed 100644
 --- a/apps/mobile/src/i18n/translations/ru.json
 +++ b/apps/mobile/src/i18n/translations/ru.json
-@@ -7795,9 +7795,10 @@
+@@ -7966,9 +7966,10 @@
    "60558c23fb38674e": ["У ", ["environment"], " нет API-ключа ", ["company"], ". Добавьте его в разделе «API-ключ для речи»."],
    "8bdac2b9db9ce1c8": ["У ", ["environment"], " нет API-ключа ", ["company"], ". Попросите администратора этого окружения добавить его."],
    "06b1ecea7b15828d": ["Читать ответы вслух с помощью ", ["name"], "?"],
@@ -662,7 +662,7 @@ index 1184cc16..e0090aea 100644
    "261386581f512a13": "Провайдер речи",
    "38a217dd7e45602f": "Недоступное окружение",
    "dae732e30148d98c": "Выкл.",
-@@ -7824,11 +7825,14 @@
+@@ -7995,11 +7996,14 @@
    "6914a3bab90407f8": "Удалить модель синхронизации слов",
    "b505803356e13d70": "Скачать модель синхронизации слов",
    "c35628263e6e2ba7": "API-ключ для речи",
@@ -678,10 +678,10 @@ index 1184cc16..e0090aea 100644
    "3676d2dcea905d5c": "В окружении",
    "b41f90384de12038": ["Облако через ", ["environment"]],
 diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
-index 63998dbb..ccd7a3b0 100644
+index 58ea9689..377011ce 100644
 --- a/apps/mobile/src/i18n/translations/sv.json
 +++ b/apps/mobile/src/i18n/translations/sv.json
-@@ -7187,9 +7187,10 @@
+@@ -7347,9 +7347,10 @@
    "60558c23fb38674e": [["environment"], " har ingen API-nyckel för ", ["company"], ". Lägg till en under API-nyckel för tal."],
    "8bdac2b9db9ce1c8": [["environment"], " har ingen API-nyckel för ", ["company"], ". Be en administratör där att lägga till en."],
    "06b1ecea7b15828d": ["Läsa upp svar med ", ["name"], "?"],
@@ -693,7 +693,7 @@ index 63998dbb..ccd7a3b0 100644
    "261386581f512a13": "Talleverantör",
    "38a217dd7e45602f": "Otillgänglig miljö",
    "dae732e30148d98c": "Av",
-@@ -7216,11 +7217,14 @@
+@@ -7376,11 +7377,14 @@
    "6914a3bab90407f8": "Ta bort modellen för ordsynkronisering",
    "b505803356e13d70": "Ladda ned modellen för ordsynkronisering",
    "c35628263e6e2ba7": "API-nyckel för tal",
@@ -709,10 +709,10 @@ index 63998dbb..ccd7a3b0 100644
    "3676d2dcea905d5c": "På en miljö",
    "b41f90384de12038": ["Moln via ", ["environment"]],
 diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
-index 9e122cf4..75b22092 100644
+index 69ad4aea..aede45b2 100644
 --- a/apps/mobile/src/i18n/translations/zh.json
 +++ b/apps/mobile/src/i18n/translations/zh.json
-@@ -6486,9 +6486,10 @@
+@@ -6646,9 +6646,10 @@
    "60558c23fb38674e": [["environment"], " 没有 ", ["company"], " API 密钥。请在“语音 API 密钥”中添加。"],
    "8bdac2b9db9ce1c8": [["environment"], " 没有 ", ["company"], " API 密钥。请让该环境的管理员添加一个。"],
    "06b1ecea7b15828d": ["使用 ", ["name"], " 朗读回复？"],
@@ -724,7 +724,7 @@ index 9e122cf4..75b22092 100644
    "261386581f512a13": "语音提供方",
    "38a217dd7e45602f": "不可用的环境",
    "dae732e30148d98c": "关闭",
-@@ -6515,11 +6516,14 @@
+@@ -6675,11 +6676,14 @@
    "6914a3bab90407f8": "删除逐词同步模型",
    "b505803356e13d70": "下载逐词同步模型",
    "c35628263e6e2ba7": "语音 API 密钥",
@@ -740,7 +740,7 @@ index 9e122cf4..75b22092 100644
    "3676d2dcea905d5c": "在环境上",
    "b41f90384de12038": ["通过 ", ["environment"], " 使用云端"],
 diff --git a/apps/server/src/serverSettings.test.ts b/apps/server/src/serverSettings.test.ts
-index 0d7e74e5..bd489a36 100644
+index e7ca1bc8..a5dd96f5 100644
 --- a/apps/server/src/serverSettings.test.ts
 +++ b/apps/server/src/serverSettings.test.ts
 @@ -1124,6 +1124,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
@@ -1570,7 +1570,7 @@ index d1039ffa..37f30d5e 100644
      <ProviderInstanceIcon
        driverKind={ProviderDriverKind.make("codex")}
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-index b2bc594f..6a5cdd94 100644
+index d0cff760..3478f088 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 @@ -22,7 +22,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -1582,7 +1582,7 @@ index b2bc594f..6a5cdd94 100644
    DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
    DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
    type EnvironmentSpeechModel,
-@@ -1472,7 +1472,7 @@ export function VoiceSettingsPanel() {
+@@ -1484,7 +1484,7 @@ export function VoiceSettingsPanel() {
      : gt`Apple Speech (unavailable)`;
    const canManageKey = useEnvironmentScope(destination.environmentId, AuthSettingsWriteScope);
    const [pendingCloud, setPendingCloud] = useState<{
@@ -1591,7 +1591,7 @@ index b2bc594f..6a5cdd94 100644
      environmentId: EnvironmentId;
    } | null>(null);
    const { environments } = useEnvironments();
-@@ -1528,7 +1528,7 @@ export function VoiceSettingsPanel() {
+@@ -1540,7 +1540,7 @@ export function VoiceSettingsPanel() {
      )
      .map((environment) => ({
        environment,
@@ -1601,10 +1601,10 @@ index b2bc594f..6a5cdd94 100644
          provider,
          value: JSON.stringify(["cloud", environment.environmentId, provider]),
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index f2e8eb8f..c3890670 100644
+index a0c9bf72..dd781c4f 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -12815,7 +12815,9 @@
+@@ -12996,7 +12996,9 @@
    "394673f8222519ae": "oder füge einen API-Schlüssel ein",
    "06b1ecea7b15828d": ["Antworten mit ", ["name"], " vorlesen?"],
    "bee4ec4cd3cfddf7": "Wenn Sie den Schlüssel aktualisieren, bleibt Vorlesen aktiviert.",
@@ -1615,10 +1615,10 @@ index f2e8eb8f..c3890670 100644
    "82c3fa468dc6423c": ["Verbinden Sie sich mit ", { "i": 1, "v": "v" }, ", um fortzufahren."],
    "b0900f4938210634": "API-Schlüssel",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 651447f5..e58c64ff 100644
+index 4c4e28e2..3ac65b5b 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -12031,7 +12031,9 @@
+@@ -12212,7 +12212,9 @@
    "394673f8222519ae": "or paste an API key",
    "06b1ecea7b15828d": ["Read replies aloud with ", ["name"], "?"],
    "bee4ec4cd3cfddf7": "Updating the key keeps read aloud on.",
@@ -1629,10 +1629,10 @@ index 651447f5..e58c64ff 100644
    "82c3fa468dc6423c": ["Connect to ", { "i": 1, "v": "v" }, " to continue."],
    "b0900f4938210634": "API key",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 85ef0ec9..f5e7c98d 100644
+index cfe1fbfa..15a62c71 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -12561,7 +12561,9 @@
+@@ -12748,7 +12748,9 @@
    "394673f8222519ae": "o pega una clave de API",
    "06b1ecea7b15828d": ["¿Leer las respuestas en voz alta con ", ["name"], "?"],
    "bee4ec4cd3cfddf7": "Actualizar la clave mantiene activada la lectura en voz alta.",
@@ -1643,10 +1643,10 @@ index 85ef0ec9..f5e7c98d 100644
    "82c3fa468dc6423c": ["Conéctate a ", { "i": 1, "v": "v" }, " para continuar."],
    "b0900f4938210634": "Clave de API",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 7ba4d3cd..60a5baf9 100644
+index 4106b83f..2578670d 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -12624,7 +12624,9 @@
+@@ -12805,7 +12805,9 @@
    "394673f8222519ae": "ou collez une clé d’API",
    "06b1ecea7b15828d": ["Lire les réponses à voix haute avec ", ["name"], " ?"],
    "bee4ec4cd3cfddf7": "La mise à jour de la clé garde la lecture à voix haute activée.",
@@ -1657,10 +1657,10 @@ index 7ba4d3cd..60a5baf9 100644
    "82c3fa468dc6423c": ["Connectez-vous à ", { "i": 1, "v": "v" }, " pour continuer."],
    "b0900f4938210634": "Clé API",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 943b0960..7e490815 100644
+index 056b2562..af82dce1 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -12641,7 +12641,9 @@
+@@ -12822,7 +12822,9 @@
    "394673f8222519ae": "または API キーを貼り付ける",
    "06b1ecea7b15828d": [["name"], " で返信を読み上げますか？"],
    "bee4ec4cd3cfddf7": "キーを更新しても読み上げはオンのままです。",
@@ -1671,10 +1671,10 @@ index 943b0960..7e490815 100644
    "82c3fa468dc6423c": ["続行するには ", { "i": 1, "v": "v" }, " に接続してください。"],
    "b0900f4938210634": "API キー",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index ea930f9f..9f012292 100644
+index 92d11fb9..4949592e 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -11805,7 +11805,9 @@
+@@ -11986,7 +11986,9 @@
    "394673f8222519ae": "또는 API 키 붙여넣기",
    "06b1ecea7b15828d": [["name"], "(으)로 답변을 소리 내어 읽을까요?"],
    "bee4ec4cd3cfddf7": "키를 업데이트해도 소리 내어 읽기는 계속 켜져 있습니다.",
@@ -1685,10 +1685,10 @@ index ea930f9f..9f012292 100644
    "82c3fa468dc6423c": ["계속하려면 ", { "i": 1, "v": "v" }, "에 연결하세요."],
    "b0900f4938210634": "API 키",
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index f8174293..7c18751d 100644
+index dc6cc0e2..8662a269 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -13302,7 +13302,9 @@
+@@ -13525,7 +13525,9 @@
    "394673f8222519ae": "lub wklej klucz API",
    "06b1ecea7b15828d": ["Czytać odpowiedzi na głos za pomocą ", ["name"], "?"],
    "bee4ec4cd3cfddf7": "Po zaktualizowaniu klucza czytanie na głos pozostanie włączone.",
@@ -1699,10 +1699,10 @@ index f8174293..7c18751d 100644
    "82c3fa468dc6423c": ["Połącz się z ", { "i": 1, "v": "v" }, ", aby kontynuować."],
    "b0900f4938210634": "Klucz API",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 6069b9e7..e0407e27 100644
+index feb34a0e..d73b6b7e 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -12523,7 +12523,9 @@
+@@ -12704,7 +12704,9 @@
    "394673f8222519ae": "ou cole uma chave de API",
    "06b1ecea7b15828d": ["Ler respostas em voz alta com ", ["name"], "?"],
    "bee4ec4cd3cfddf7": "Atualizar a chave mantém a leitura em voz alta ativada.",
@@ -1713,10 +1713,10 @@ index 6069b9e7..e0407e27 100644
    "82c3fa468dc6423c": ["Conecte-se a ", { "i": 1, "v": "v" }, " para continuar."],
    "b0900f4938210634": "Chave de API",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 23d8ea4d..47f670f2 100644
+index 130b0fd1..79963b9b 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -13274,7 +13274,9 @@
+@@ -13482,7 +13482,9 @@
    "394673f8222519ae": "или вставьте ключ API",
    "06b1ecea7b15828d": ["Читать ответы вслух с помощью ", ["name"], "?"],
    "bee4ec4cd3cfddf7": "При обновлении ключа чтение вслух остаётся включённым.",
@@ -1727,10 +1727,10 @@ index 23d8ea4d..47f670f2 100644
    "82c3fa468dc6423c": ["Подключитесь к ", { "i": 1, "v": "v" }, ", чтобы продолжить."],
    "b0900f4938210634": "API-ключ",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 55e232f9..d25efcb8 100644
+index d75cd80a..11896cf2 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -12305,7 +12305,9 @@
+@@ -12486,7 +12486,9 @@
    "394673f8222519ae": "eller klistra in en API-nyckel",
    "06b1ecea7b15828d": ["Läsa upp svar med ", ["name"], "?"],
    "bee4ec4cd3cfddf7": "Uppläsningen förblir på när du uppdaterar nyckeln.",
@@ -1741,10 +1741,10 @@ index 55e232f9..d25efcb8 100644
    "82c3fa468dc6423c": ["Anslut till ", { "i": 1, "v": "v" }, " för att fortsätta."],
    "b0900f4938210634": "API-nyckel",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 838aa0d6..78090563 100644
+index c5a74712..3a2ecf0d 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -11589,7 +11589,9 @@
+@@ -11770,7 +11770,9 @@
    "394673f8222519ae": "或粘贴 API 密钥",
    "06b1ecea7b15828d": ["使用 ", ["name"], " 朗读回复？"],
    "bee4ec4cd3cfddf7": "更新密钥后朗读仍保持开启。",
@@ -1777,10 +1777,10 @@ index d4719828..150ed9c7 100644
    readonly cloudModel?: CloudSpeechModelId | undefined;
    readonly hasAudioConsent: () => boolean;
 diff --git a/apps/web/src/speech/voiceInputSession.ts b/apps/web/src/speech/voiceInputSession.ts
-index 5421351a..064db7fe 100644
+index 19755b00..51b3f6dd 100644
 --- a/apps/web/src/speech/voiceInputSession.ts
 +++ b/apps/web/src/speech/voiceInputSession.ts
-@@ -15,12 +15,12 @@ import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
+@@ -19,12 +19,12 @@ import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
  import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
  import type {
    CloudSpeechModelId,
@@ -1792,9 +1792,9 @@ index 5421351a..064db7fe 100644
    SpeechTranscriptionOptions,
 +  CloudSpeechTranscriptionProvider,
  } from "@t3tools/contracts/speech";
- import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
+ import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
  import * as Schema from "effect/Schema";
-@@ -99,7 +99,7 @@ type SessionKey = {
+@@ -105,7 +105,7 @@ type SessionKey = {
    /** Apple Speech and attachment-only sessions don't need an environment. */
    readonly prepared: PreparedConnection | null;
    readonly grantId: string | null;
@@ -1803,7 +1803,7 @@ index 5421351a..064db7fe 100644
    readonly cloudModel: CloudSpeechModelId | undefined;
  };
  
-@@ -527,7 +527,7 @@ export function useRetainedVoiceInputSession(input: {
+@@ -550,7 +550,7 @@ export function useRetainedVoiceInputSession(input: {
    readonly prepared: PreparedConnection | null;
    readonly grantId: string | null;
    readonly onDevice?: boolean | undefined;
@@ -1834,7 +1834,7 @@ index ef9ab127..b4bc94b1 100644
    options: SpeechTranscriptionOptions,
    canSend: () => boolean,
 diff --git a/packages/contracts/src/environmentHttp.ts b/packages/contracts/src/environmentHttp.ts
-index a8677ce0..2b81c55e 100644
+index c47cb9b1..e73e90b9 100644
 --- a/packages/contracts/src/environmentHttp.ts
 +++ b/packages/contracts/src/environmentHttp.ts
 @@ -84,6 +84,7 @@ import {
@@ -1845,7 +1845,7 @@ index a8677ce0..2b81c55e 100644
    OpenRouterSignIn,
    OpenRouterSignInCode,
    OpenRouterSignInError,
-@@ -999,7 +1000,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
+@@ -1001,7 +1002,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
    .add(
      HttpApiEndpoint.post("transcribeCloud", "/api/voice/cloud/:provider/transcribe", {
        headers: OptionalBearerHeaders,
@@ -1893,10 +1893,10 @@ index 94edba70..7ffaa14b 100644
          decode: (value) => (value === "chatgpt" || value === "openai" ? ("off" as const) : value),
          encode: (value) => value,
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index 67bf8b4a..c195aec7 100644
+index 272be47e..19955544 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
-@@ -1518,6 +1518,7 @@ export const CloudSpeechCredentials = Schema.Struct({
+@@ -1532,6 +1532,7 @@ export const CloudSpeechCredentials = Schema.Struct({
    xai: CloudSpeechCredential,
    openrouter: CloudSpeechCredential,
    elevenlabs: CloudSpeechCredential,
@@ -1904,7 +1904,7 @@ index 67bf8b4a..c195aec7 100644
  });
  
  export const CodexMcpToolApproval = Schema.Struct({
-@@ -1580,7 +1581,7 @@ export const ServerSettings = Schema.Struct({
+@@ -1594,7 +1595,7 @@ export const ServerSettings = Schema.Struct({
    enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
    cloudSpeechCredentials: CloudSpeechCredentials.pipe(
      Schema.withDecodingDefault(
@@ -1913,7 +1913,7 @@ index 67bf8b4a..c195aec7 100644
      ),
    ),
    speechModelId: Schema.String.pipe(
-@@ -2400,6 +2401,7 @@ export const ServerSettingsPatch = Schema.Struct({
+@@ -2414,6 +2415,7 @@ export const ServerSettingsPatch = Schema.Struct({
        xai: Schema.optionalKey(SettingsSecretValue),
        openrouter: Schema.optionalKey(SettingsSecretValue),
        elevenlabs: Schema.optionalKey(SettingsSecretValue),

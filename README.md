@@ -134,8 +134,9 @@ known. An unreadable, missing or invalid configured file also holds them all.
 
 The server still reconciles interrupted runs and records child results so the
 parent can archive. It holds restart continuations, retries, automatic queue
-starts, child completion and linked question wakes, PR watch wakes, timed tasks
-and replay of saved webhooks. Normal API safeguards still apply.
+starts, child completion and linked question wakes, stored launch notices, PR
+watch wakes, timed tasks and their retries, and replay of saved webhooks. Normal
+API safeguards still apply.
 A workflow step that continues a fenced thread fails at once with a reason that
 names the fence, and its run stays paused until a person resumes it. A later
 automatic try could start the thread on 2 machines. There are 2 exceptions. A
