@@ -445,7 +445,8 @@ diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server
 index 2517ccf7..482a5f8a 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-@@ -8212,3 +8212,798 @@ it.layer(layerTest)("idle parent notice hold", (it) => {
+@@ -8377,4 +8377,799 @@ it.layer(layerTest)("idle parent notice hold", (it) => {
+       }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
      }),
    );
  });

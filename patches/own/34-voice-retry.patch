@@ -1294,7 +1294,8 @@ index b59e8da1..15e24007 100644
        stop: () => {
          harness.stopped++;
          harness.events.push("voice.stop");
-@@ -526,3 +588,169 @@ it("keeps typed text when a saved answer loads later", () => {
+@@ -525,4 +587,170 @@ it("keeps typed text when a saved answer loads later", () => {
+   expect(screen.input().value).toBe("typed now");
  
    screen.unmount();
  });
@@ -3247,7 +3248,10 @@ index 26b1e122..bedad3c9 100644
  it.each(["secure store", "marker"])(
    "revokes across restarts when writing the %s fails",
    async (failedStore) => {
-@@ -272,3 +294,48 @@ it("keeps the recording route stable across unrelated preference updates and aut
+@@ -269,6 +291,51 @@ it("keeps the recording route stable across unrelated preference updates and aut
+     expect(appAtomRegistry.get(voiceRouteAtom)).toBe(autoRoute);
+   } finally {
+     unmount();
      appAtomRegistry.reset();
    }
  });

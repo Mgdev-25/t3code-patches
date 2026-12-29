@@ -2180,7 +2180,7 @@ diff --git a/apps/server/stories/SteeringAndStop.story.ts b/apps/server/stories/
 index 1c625742..49c1a4b1 100644
 --- a/apps/server/stories/SteeringAndStop.story.ts
 +++ b/apps/server/stories/SteeringAndStop.story.ts
-@@ -357,30 +357,40 @@ describe("Spec: Steering & Completion Races", () => {
+@@ -394,30 +394,40 @@ describe("Spec: Steering & Completion Races", () => {
      },
    );
  
@@ -2243,7 +2243,7 @@ index 1c625742..49c1a4b1 100644
  
    it.effect("starts a selected held message once and preserves the remaining queue order", () => {
      const t1 = Thread.ref("start-selected-held");
-@@ -1008,9 +1018,9 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -1045,9 +1055,9 @@ describe("Regressions: Steering & Stop Safety", () => {
        Story.runs(target, ["running", "queued", "queued"]),
  
        Story.emit(Provider.turnCompleted(target)),
@@ -2255,7 +2255,9 @@ index 1c625742..49c1a4b1 100644
      );
    });
  
-@@ -1145,7 +1155,8 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -1180,11 +1190,12 @@ describe("Regressions: Steering & Stop Safety", () => {
+       const t1 = Thread.ref("unread-steer-order");
+       const codex = ProviderInstanceId.make("codex");
        const altModel = { instanceId: codex, model: "alt-model" };
        return story(
          Story.runningTurn(t1, "first"),
@@ -2265,7 +2267,9 @@ index 1c625742..49c1a4b1 100644
          Story.when(Thread.steer(t1, "steer")),
          Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
          Story.succeed(Provider.steerTurn),
-@@ -1154,7 +1165,7 @@ describe("Regressions: Steering & Stop Safety", () => {
+         Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+         Story.when(Thread.queue(t1, "after", { modelSelection: altModel })),
+@@ -1191,7 +1202,7 @@ describe("Regressions: Steering & Stop Safety", () => {
  
          // Turn 1 ends without consuming the steer: "before" runs first, "steer" waits behind it on its own model.
          Story.emit(Provider.turnCompleted(t1)),
