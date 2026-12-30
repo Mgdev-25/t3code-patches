@@ -759,10 +759,10 @@ index 660f94ba..232307b0 100644
                Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts
 new file mode 100644
-index 00000000..f2ab995f
+index 00000000..378cbf56
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/QueuedMessageFusion.test.ts
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,335 @@
 +import { assert, it } from "@effect/vitest";
 +import {
 +  ChatAttachmentId,
@@ -964,6 +964,62 @@ index 00000000..f2ab995f
 +  }),
 +);
 +
++it.effect("projects each queued body once and counts wider headers at ten messages", () =>
++  Effect.gen(function* () {
++    const runs = Array.from({ length: 32 }, (_, i) => run(i + 1));
++    const href = formatAssistantCitationHref({
++      version: 1,
++      environmentId: EnvironmentId.make("lab"),
++      threadId,
++      messageId: user.id,
++      text: "yes",
++      start: 0,
++      end: 3,
++      prefix: "",
++      suffix: "",
++    });
++    for (const text of ["ordinary", `[Assistant quote](${href})`]) {
++      const prompts = runs.map((r) => message(r, { text }));
++      const room = PROVIDER_SEND_TURN_MAX_INPUT_CHARS - fusedPromptCharLength(prompts.slice(0, 10));
++      for (const [padding, expected] of [
++        [0, 32],
++        [room, 10],
++        [room + 1, 9],
++      ] as const) {
++        let projections = 0;
++        const messages = prompts.map((m, i) => ({
++          ...m,
++          text: i === 9 ? m.text + "x".repeat(padding) : m.text,
++          context: {
++            version: 1 as const,
++            get records() {
++              projections++;
++              return [];
++            },
++          },
++        }));
++        const selected = yield* selectFusedQueuedBatch({
++          anchor: runs[0]!,
++          ordinal: 1,
++          providerThreadId,
++          handoff: false,
++          attached: [],
++          projection: { runs, messages, turnItems: [], providerTurns: [] },
++          selection: (r) => r.modelSelection,
++          needsOwnTurn: () => Effect.succeed(false),
++        });
++        assert.lengthOf(selected, expected - 1);
++        assert.equal(projections, Math.min(expected + 1, runs.length));
++        if (expected === 10)
++          assert.equal(
++            fusedPromptCharLength(messages.slice(0, 10)),
++            PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
++          );
++      }
++    }
++  }),
++);
++
 +it.effect("respects exact character, count, byte and duplicate boundaries", () =>
 +  Effect.gen(function* () {
 +    const room =
@@ -1044,10 +1100,10 @@ index 00000000..f2ab995f
 +});
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusion.ts b/apps/server/src/orchestration-v2/QueuedMessageFusion.ts
 new file mode 100644
-index 00000000..9c4c4de9
+index 00000000..b0286f5e
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/QueuedMessageFusion.ts
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,256 @@
 +import {
 +  type ChatAttachment,
 +  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -1157,16 +1213,21 @@ index 00000000..9c4c4de9
 +    : `agent thread ${JSON.stringify(message.senderThreadId)}`;
 +}
 +
++const fusedHeading = (count: number) =>
++  `[T3 Code: ${count} queued messages arrived while this thread was busy and are combined into this turn in queue order. Address all of them in one response.]`;
++
++const queuedPart = (message: Message, position: number, total: string, text: string) =>
++  `\n\n--- Queued message ${position}/${total} (${senderLabel(message)}, ${DateTime.formatIso(message.createdAt)}) ---\n${withMessageSenderNote(message, text)}`;
++
 +export function formatFusedQueuedMessages(messages: readonly Message[]) {
 +  const count = messages.length;
 +  if (count === 1) return formatPromptPart(messages[0]!);
-+  return [
-+    `[T3 Code: ${count} queued messages arrived while this thread was busy and are combined into this turn in arrival order. Address all of them in one response.]`,
-+    ...messages.map(
-+      (message, index) =>
-+        `--- Queued message ${index + 1}/${count} (${senderLabel(message)}, ${DateTime.formatIso(message.createdAt)}) ---\n${formatPromptPart(message)}`,
-+    ),
-+  ].join("\n\n");
++  return (
++    fusedHeading(count) +
++    messages
++      .map((message, index) => queuedPart(message, index + 1, String(count), expandedText(message)))
++      .join("")
++  );
 +}
 +
 +export const fusedPromptCharLength = (messages: readonly Message[]) =>
@@ -1252,8 +1313,9 @@ index 00000000..9c4c4de9
 +  if (index < 0 || index === queue.length - 1) return absorbed;
 +  const messages = new Map(projection.messages.map((m) => [m.id, m]));
 +  const first = messages.get(anchor.userMessageId);
-+  if (!isFusableQueuedEntry(anchor, first) || (yield* input.needsOwnTurn(expandedText(first))))
-+    return absorbed;
++  if (!isFusableQueuedEntry(anchor, first)) return absorbed;
++  const firstText = expandedText(first);
++  if (yield* input.needsOwnTurn(firstText)) return absorbed;
 +  const carried = carriedAttachments(
 +    projection,
 +    input.ordinal,
@@ -1261,28 +1323,37 @@ index 00000000..9c4c4de9
 +    input.handoff,
 +  );
 +  if (!carried) return absorbed;
-+  const batch = [first];
++  // Only the denominator of each earlier header changes as the batch grows (9 -> 10, etc.).
++  let count = 0;
++  let partsLength = 0;
++  const files = [...carried];
++  const append = (message: Message, text: string) => {
++    count++;
++    partsLength += queuedPart(message, count, "", text).length;
++    files.push(...message.attachments);
++  };
++  append(first, firstText);
 +  for (const item of attached) {
 +    const message = messages.get(item.messageId);
 +    if (!message) return absorbed;
-+    batch.push(message);
++    append(message, expandedText(message));
 +  }
-+  const files = [...carried, ...batch.flatMap((m) => m.attachments)];
 +  for (const run of queue.slice(index + 1)) {
 +    const message = messages.get(run.userMessageId);
 +    if (
 +      !isFusableQueuedEntry(run, message) ||
 +      message.createdBy !== first.createdBy ||
-+      !modelSelectionsEqual(anchor.modelSelection, input.selection(run)) ||
-+      (yield* input.needsOwnTurn(expandedText(message)))
++      !modelSelectionsEqual(anchor.modelSelection, input.selection(run))
 +    )
 +      break;
-+    files.push(...message.attachments);
-+    batch.push(message);
++    const text = expandedText(message);
++    if (yield* input.needsOwnTurn(text)) break;
++    append(message, text);
 +    if (
 +      new Set(files.map((f) => f.id)).size !== files.length ||
 +      getProviderAttachmentLimitError(files) !== undefined ||
-+      fusedPromptCharLength(batch) > PROVIDER_SEND_TURN_MAX_INPUT_CHARS
++      fusedHeading(count).length + partsLength + count * String(count).length >
++        PROVIDER_SEND_TURN_MAX_INPUT_CHARS
 +    )
 +      break;
 +    absorbed.push({ run, message });
@@ -1291,10 +1362,10 @@ index 00000000..9c4c4de9
 +});
 diff --git a/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
 new file mode 100644
-index 00000000..dfe77b05
+index 00000000..0cbbcb46
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/QueuedMessageFusionRuntime.test.ts
-@@ -0,0 +1,546 @@
+@@ -0,0 +1,547 @@
 +import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 +import { assert, it } from "@effect/vitest";
 +import { ChatAttachmentId, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
@@ -1396,9 +1467,10 @@ index 00000000..dfe77b05
 +    ),
 +);
 +
-+const queueABC = ["alpha", "beta", "gamma"].map((text, index) =>
++const queueABC = ["alpha", "beta", "gamma"].flatMap((text, index) => [
++  Story.advance("1 second"),
 +  Story.when(Thread.queue(t, text, { attachments: [image(index + 1)] })),
-+);
++]);
 +const abc = {
 +  text: /3 queued messages[\s\S]*alpha[\s\S]*beta[\s\S]*gamma$/,
 +  attachments: ["1.png", "2.png", "3.png"],
@@ -1528,7 +1600,7 @@ index 00000000..dfe77b05
 +              Story.when(Thread.reorderQueued(t, 2, 1)),
 +              Story.when(Thread.resumeQueue(t)),
 +              Story.call(Provider.startTurn, {
-+                text: /Queued message 1\/3 .*\nalpha\n\n--- Queued message 2\/3 .*\ngamma\n\n--- Queued message 3\/3 .*\nbeta$/,
++                text: /in queue order\.[^]*Queued message 1\/3 .*\nalpha\n\n--- Queued message 2\/3 .*\ngamma\n\n--- Queued message 3\/3 .*\nbeta$/,
 +                attachments: ["1.png", "3.png", "2.png"],
 +              }),
 +              accept,
@@ -2136,10 +2208,25 @@ index 6ff7697c..666922c1 100644
          Story.projection(t1, (p) => {
            const runs = p.runs.toSorted((left, right) => left.ordinal - right.ordinal);
 diff --git a/apps/server/stories/QueueAndHolds.story.ts b/apps/server/stories/QueueAndHolds.story.ts
-index aace5286..463d1e70 100644
+index aace5286..3ecc2471 100644
 --- a/apps/server/stories/QueueAndHolds.story.ts
 +++ b/apps/server/stories/QueueAndHolds.story.ts
-@@ -303,20 +303,29 @@ describe("Spec: Queue and Holds", () => {
+@@ -242,9 +242,11 @@ describe("Spec: Queue and Holds", () => {
+       Story.turnStarts(t1, "claude follow-up", { provider: claude }),
+       Story.emit(Provider.turnCompleted(t1)),
+       // Neither waits for a second send or Resume. A message that named no model follows the thread.
+-      Story.turnStarts(t1, "plain follow-up", { provider: claude }),
+-      Story.emit(Provider.turnCompleted(t1)),
+-      Story.turnStarts(t1, "fresh prompt", { provider: claude }),
++      Story.turnStarts(
++        t1,
++        /Queued message 1\/2 .*\nplain follow-up\n\n--- Queued message 2\/2 .*\nfresh prompt$/,
++        { provider: claude },
++      ),
+       Story.emit(Provider.turnCompleted(t1)),
+     );
+   });
+@@ -303,20 +305,29 @@ describe("Spec: Queue and Holds", () => {
        Story.turnStarts(t1, "continue"),
        Story.when(Thread.resumeQueue(t1)),
        Story.emit(Provider.turnCompleted(t1)),
@@ -2177,10 +2264,78 @@ index aace5286..463d1e70 100644
      );
    });
 diff --git a/apps/server/stories/SteeringAndStop.story.ts b/apps/server/stories/SteeringAndStop.story.ts
-index 68f992e8..f852625f 100644
+index 68f992e8..a6c75a14 100644
 --- a/apps/server/stories/SteeringAndStop.story.ts
 +++ b/apps/server/stories/SteeringAndStop.story.ts
-@@ -415,30 +415,40 @@ describe("Spec: Steering & Completion Races", () => {
+@@ -266,6 +266,13 @@ describe("Spec: Steering & Completion Races", () => {
+     },
+   );
+
++  const queuedInOrder = (...words: string[]) =>
++    new RegExp(
++      words
++        .map((word, i) => `--- Queued message ${i + 1}/${words.length} .*\\n${word}`)
++        .join("\\n\\n") + "$",
++    );
++
+   it.effect("returns declined promotions to their places ahead of a newer message", () => {
+     const t1 = Thread.ref("promote-declined-overlap");
+     return story(
+@@ -281,10 +288,8 @@ describe("Spec: Steering & Completion Races", () => {
+       Story.call(Provider.steerTurn, { threadId: t1, text: "one" }),
+       Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+
+-      ...["one", "two", "three"].flatMap((text) => [
+-        Story.emit(Provider.turnCompleted(t1)),
+-        Story.turnStarts(t1, text),
+-      ]),
++      Story.emit(Provider.turnCompleted(t1)),
++      Story.turnStarts(t1, queuedInOrder("one", "two", "three")),
+     );
+   });
+
+@@ -303,10 +308,8 @@ describe("Spec: Steering & Completion Races", () => {
+       Story.when(Thread.reorderQueued(t1, 1, 0)),
+       Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+
+-      ...["three", "one", "two", "four"].flatMap((text) => [
+-        Story.emit(Provider.turnCompleted(t1)),
+-        Story.turnStarts(t1, text),
+-      ]),
++      Story.emit(Provider.turnCompleted(t1)),
++      Story.turnStarts(t1, queuedInOrder("three", "one", "two", "four")),
+     );
+   });
+
+@@ -324,10 +327,10 @@ describe("Spec: Steering & Completion Races", () => {
+       Story.when(Thread.promoteQueued(t1, 1)),
+       Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+
+-      ...["/help", "one", "two"].flatMap((text) => [
+-        Story.emit(Provider.turnCompleted(t1)),
+-        Story.turnStarts(t1, text),
+-      ]),
++      Story.emit(Provider.turnCompleted(t1)),
++      Story.turnStarts(t1, "/help"),
++      Story.emit(Provider.turnCompleted(t1)),
++      Story.turnStarts(t1, queuedInOrder("one", "two")),
+     );
+   });
+
+@@ -346,10 +349,8 @@ describe("Spec: Steering & Completion Races", () => {
+         Story.when(Thread.reorderQueued(t1, 2, 1)),
+         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+
+-        ...["one", "steer", "three", "two"].flatMap((text) => [
+-          Story.emit(Provider.turnCompleted(t1)),
+-          Story.turnStarts(t1, text),
+-        ]),
++        Story.emit(Provider.turnCompleted(t1)),
++        Story.turnStarts(t1, queuedInOrder("one", "steer", "three", "two")),
+       );
+     },
+   );
+@@ -415,30 +416,40 @@ describe("Spec: Steering & Completion Races", () => {
      },
    );
  
@@ -2243,7 +2398,7 @@ index 68f992e8..f852625f 100644
  
    it.effect("starts a selected held message once and preserves the remaining queue order", () => {
      const t1 = Thread.ref("start-selected-held");
-@@ -1066,9 +1076,9 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -1066,9 +1077,9 @@ describe("Regressions: Steering & Stop Safety", () => {
        Story.runs(target, ["running", "queued", "queued"]),
  
        Story.emit(Provider.turnCompleted(target)),
@@ -2255,7 +2410,7 @@ index 68f992e8..f852625f 100644
      );
    });
  
-@@ -1201,11 +1211,12 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -1201,11 +1212,12 @@ describe("Regressions: Steering & Stop Safety", () => {
        const t1 = Thread.ref("unread-steer-order");
        const codex = ProviderInstanceId.make("codex");
        const altModel = { instanceId: codex, model: "alt-model" };
@@ -2269,7 +2424,7 @@ index 68f992e8..f852625f 100644
          Story.succeed(Provider.steerTurn),
          Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
          Story.when(Thread.queue(t1, "after", { modelSelection: altModel })),
-@@ -1212,7 +1223,7 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -1212,7 +1224,7 @@ describe("Regressions: Steering & Stop Safety", () => {
  
          // Turn 1 ends without consuming the steer: "before" runs first, "steer" waits behind it on its own model.
          Story.emit(Provider.turnCompleted(t1)),
@@ -2278,3 +2433,48 @@ index 68f992e8..f852625f 100644
          Story.projection(t1, (p) => {
            const queued = p.runs
              .filter((run) => run.status === "queued")
+diff --git a/apps/server/stories/RestartAndRecovery.story.ts b/apps/server/stories/RestartAndRecovery.story.ts
+index 2ff9697a..16a65ada 100644
+--- a/apps/server/stories/RestartAndRecovery.story.ts
++++ b/apps/server/stories/RestartAndRecovery.story.ts
+@@ -163,9 +163,10 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
+           );
+         }),
+         Story.emit(Provider.turnCompleted(thread)),
+-        Story.turnStarts(thread, "first"),
+-        Story.emit(Provider.turnCompleted(thread)),
+-        Story.turnStarts(thread, "second"),
++        Story.turnStarts(
++          thread,
++          /2 queued messages[^]*\nfirst\n\n--- Queued message 2\/2 [^]*\nsecond$/,
++        ),
+       );
+     },
+   );
+@@ -259,7 +260,7 @@ describe("Spec: Provider Runtime Recovery", () => {
+       Story.when(Thread.queue(t1, "last")),
+       Story.emit(Provider.approvalRequest(t1, { id: "background", background: true })),
+       Story.emit(Provider.turnCompleted(t1)),
+-      Story.turnStarts(t1, "next"),
++      Story.turnStarts(t1, /2 queued messages[^]*\nnext\n\n--- Queued message 2\/2 [^]*\nlast$/),
+       Story.projection(t1, (p) => {
+         assert.equal(p.runtimeRequests[0]?.status, "pending");
+         // Clients drop a new item that sorts before the history they loaded, and a queued run's
+@@ -267,11 +268,14 @@ describe("Spec: Provider Runtime Recovery", () => {
+         const order = p.turnItems.flatMap((item) =>
+           item.type === "user_message" || item.type === "approval_request" ? [item.type] : [],
+         );
+-        assert.deepEqual(order, ["user_message", "approval_request", "user_message"]);
++        assert.deepEqual(order, [
++          "user_message",
++          "approval_request",
++          "user_message",
++          "user_message",
++        ]);
+       }),
+       Story.emit(Provider.turnCompleted(t1)),
+-      Story.turnStarts(t1, "last"),
+-      Story.emit(Provider.turnCompleted(t1)),
+
+       Story.reconcile("startup"),
+       Story.projection(t1, (p) => {

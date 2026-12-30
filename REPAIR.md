@@ -39,6 +39,15 @@ each with its Shell issue, its check and a `dropWhen` line. The feature
 exceptions that Morgan allowed are listed in `README.md`. Rebase them like a
 bug fix, and add no other feature.
 
+## Child notices and queued messages
+
+When repairing 1456 or 115, run both story files in `apps/server` with
+`vp test run stories/DelegatedTasks.story.ts stories/RestartAndRecovery.story.ts`.
+Check failures by scenario, even when the count matches a prior run. The idle
+parent stays asleep through second 599 and receives one wake at second 600
+while a sibling runs. The background approval stays pending ahead of both
+queued messages in one turn, then closes on restart.
+
 ## Interrupted nightly replacement
 
 The publish step uploads and checks a private draft first. It stops on a tag

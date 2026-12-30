@@ -401,7 +401,7 @@ index 430f5362..208d93ed 100644
      </div>
    );
 diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
-index 21e57c63..0d54d8ba 100644
+index 8759fb0e..bbfcae8c 100644
 --- a/packages/shared/src/usageLimits.test.ts
 +++ b/packages/shared/src/usageLimits.test.ts
 @@ -17,6 +17,7 @@ import {
@@ -412,7 +412,7 @@ index 21e57c63..0d54d8ba 100644
    paceOf,
    paceRemainingPercent,
    usageLimitDisplayPercent,
-@@ -1329,6 +1330,276 @@ describe("sameUsageLimitCommandCoverage", () => {
+@@ -1325,6 +1326,307 @@ describe("sameUsageLimitCommandCoverage", () => {
      expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
      expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
    });
@@ -538,6 +538,37 @@ index 21e57c63..0d54d8ba 100644
 +        limitAccountDuplicateQualifier(account, sameHostSeparate, "Antigravity"),
 +      ),
 +    ).toEqual(["antigravity", "antigravity-work"]);
++
++    const crossField = ["personal", "work"].map((instance, i): LimitAccount => ({
++      ...sameHostSeparate[i]!,
++      key: `account:${instance}`,
++      plan: i === 0 ? "work" : undefined,
++      email: undefined,
++      redeem: {
++        environmentId: EnvironmentId.make("env-laptop"),
++        input: { instanceId: ProviderInstanceId.make(instance) },
++      },
++    }));
++    for (const peers of [crossField, crossField.toReversed()]) {
++      expect(crossField.map((account) => limitAccountDuplicateQualifier(account, peers))).toEqual([
++        "work · #1",
++        "work · #2",
++      ]);
++    }
++    const reserved = [
++      ...crossField,
++      { ...crossField[0]!, key: "account:third", plan: "work · #1" },
++    ];
++    expect(reserved.map((account) => limitAccountDuplicateQualifier(account, reserved))).toEqual([
++      "work · #2",
++      "work · #3",
++      "work · #1",
++    ]);
++    const samePlan = crossField.map((account) => ({ ...account, plan: "work" }));
++    expect(samePlan.map((account) => limitAccountDuplicateQualifier(account, samePlan))).toEqual([
++      "personal",
++      "work",
++    ]);
 +
 +    const distinctNames = collectLimitAccounts(
 +      new Map([
@@ -690,10 +721,10 @@ index 21e57c63..0d54d8ba 100644
  
  describe("external usage links", () => {
 diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
-index ecd4b173..efe6c4f9 100644
+index 70757b1b..6a277398 100644
 --- a/packages/shared/src/usageLimits.ts
 +++ b/packages/shared/src/usageLimits.ts
-@@ -777,6 +777,97 @@ function accountSortName(account: LimitAccount): string {
+@@ -773,6 +773,117 @@ function accountSortName(account: LimitAccount): string {
    return (account.displayName ?? account.email ?? account.key).toLowerCase();
  }
  
@@ -755,13 +786,33 @@ index ecd4b173..efe6c4f9 100644
 +  const base = limitAccountBaseLabel(account, fallbackLabel);
 +  if (!base) return null;
 +  const baseKey = base.toLowerCase();
-+  let remaining = peers.filter(
++  const remaining = peers.filter(
 +    (peer) =>
 +      peer.driver === account.driver &&
 +      limitAccountBaseLabel(peer, fallbackLabel)?.toLowerCase() === baseKey,
 +  );
 +  if (remaining.length < 2) return null;
 +
++  // A plan and an instance can each be unique in their own field yet render the same text.
++  const labels = remaining.map((peer) => accountQualifier(peer, remaining));
++  const index = remaining.findIndex((peer) => peer.key === account.key);
++  const label = labels[index];
++  if (!label) return null;
++  const normalized = labels.map((value) => value?.toLowerCase());
++  const collisions = remaining.filter((_, i) => normalized[i] === normalized[index]);
++  if (collisions.length === 1) return label;
++
++  // Rank by account key, skipping suffixes already used by an unrelated qualifier.
++  let rank = collisions.filter((peer) => peer.key < account.key).length;
++  for (let n = 1; ; n++) {
++    const candidate = `${label} · #${n}`;
++    if (normalized.includes(candidate.toLowerCase())) continue;
++    if (rank-- === 0) return candidate;
++  }
++}
++
++function accountQualifier(account: LimitAccount, peers: readonly LimitAccount[]) {
++  let remaining = peers;
 +  const parts: string[] = [];
 +  const seenParts = new Set<string>();
 +  for (const extract of DUPLICATE_QUALIFIER_EXTRACTORS) {
@@ -781,8 +832,8 @@ index ecd4b173..efe6c4f9 100644
 +  }
 +
 +  if (remaining.length >= 2) {
-+    const index = remaining.findIndex((peer) => peer === account || peer.key === account.key);
-+    parts.push(`#${index >= 0 ? index + 1 : 1}`);
++    const rank = remaining.filter((peer) => peer.key < account.key).length;
++    parts.push(`#${rank + 1}`);
 +  }
 +
 +  return parts.length > 0 ? parts.join(" · ") : null;
