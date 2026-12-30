@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 1f954453..159048aa 100644
+index ed0a592747..54d0d33653 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -165,6 +165,7 @@ import * as Deferred from "effect/Deferred";
+@@ -166,6 +166,7 @@ import * as Deferred from "effect/Deferred";
  import * as Duration from "effect/Duration";
  import * as Effect from "effect/Effect";
  import * as Exit from "effect/Exit";
@@ -10,7 +10,7 @@ index 1f954453..159048aa 100644
  import * as FiberMap from "effect/FiberMap";
  import * as FiberSet from "effect/FiberSet";
  import * as FileSystem from "effect/FileSystem";
-@@ -269,6 +270,7 @@ import {
+@@ -270,6 +271,7 @@ import {
    ProjectionStoreThreadNotFoundError,
    ProjectionStoreV2,
    type ProjectionRecordField,
@@ -18,7 +18,7 @@ index 1f954453..159048aa 100644
    type ProjectionTimelinePage,
    type ProjectionTimelinePageOptions,
    type ProjectionRecordFilter,
-@@ -1338,6 +1340,9 @@ function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]
+@@ -1377,6 +1379,9 @@ function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]
    );
  }
  
@@ -28,7 +28,7 @@ index 1f954453..159048aa 100644
  function delegatedTaskTerminalStatus(
    status: OrchestrationV2Run["status"],
  ): OrchestrationV2Subagent["status"] | null {
-@@ -2216,6 +2221,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2252,6 +2257,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    >();
    const messageIntake = yield* KeyedLock.make<ThreadId>();
    const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
@@ -45,7 +45,7 @@ index 1f954453..159048aa 100644
    // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
    const { managedPolicy } = serverSettings;
    const runtimeModeCeiling: RuntimeModeCeiling | undefined =
-@@ -2755,9 +2770,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2791,9 +2806,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      >
    >();
  
@@ -80,7 +80,7 @@ index 1f954453..159048aa 100644
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -2792,9 +2831,112 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2828,9 +2867,114 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
            return;
        }
@@ -131,6 +131,8 @@ index 1f954453..159048aa 100644
 +        if (
 +          siblings.length > 0 &&
 +          !hasAdverseSibling &&
++          // A linked task's completion can carry a question it left open.
++          !subagents.some((task) => task.openQuestionRequestIds?.length) &&
 +          siblings.every((task) => task.status !== "waiting")
 +        ) {
 +          const fiber =
@@ -193,7 +195,7 @@ index 1f954453..159048aa 100644
        const providerThread =
          parentRun.providerThreadId === null
            ? undefined
-@@ -2819,6 +2961,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2855,6 +2999,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        });
      });
  
@@ -217,7 +219,7 @@ index 1f954453..159048aa 100644
    const offerDelegatedCompletionDeliveries =
      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
      Effect.fnUntraced(function* (threadId: ThreadId) {
-@@ -19074,6 +19233,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19243,6 +19404,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                  },
                ]),
          ]);
@@ -226,7 +228,7 @@ index 1f954453..159048aa 100644
          return;
        }
        // A follow-up ends with the work it awaits, as the original task does. A cancelled task
-@@ -19354,8 +19515,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19523,8 +19686,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
        yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
  
@@ -246,7 +248,7 @@ index 1f954453..159048aa 100644
        }
      },
    );
-@@ -21053,13 +21223,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -21223,13 +21395,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      ) {
        yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.threadId));
      }
@@ -289,7 +291,7 @@ index 1f954453..159048aa 100644
        // Resolving the last task of a steered wake can reserve a new one for a sibling.
        ((command.type === "delegated_task.completion-delivery.acknowledge" ||
          command.type === "delegated_task.completion-delivery.dispose") &&
-@@ -21821,6 +22016,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -22020,6 +22217,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      }
    });
  
@@ -340,7 +342,7 @@ index 1f954453..159048aa 100644
      // Settle unread steers first. Stop can discard one without another run update to notify the parent.
      yield* projectionStore.getRecoveryThreadIds("unread-steers").pipe(
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index a5afe9ba..eeaf929c 100644
+index be2173f6cf..a707c85165 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -55,6 +55,7 @@ import type {
@@ -360,7 +362,7 @@ index a5afe9ba..eeaf929c 100644
  import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
  
  const layerProjectSetupScriptRunnerNoScript = Layer.succeed(
-@@ -7169,3 +7172,1185 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
+@@ -7296,3 +7299,1234 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
      );
    },
  );
@@ -1379,6 +1381,55 @@ index a5afe9ba..eeaf929c 100644
 +        // The other run's notice keeps its own deadline.
 +        yield* TestClock.adjust("600 seconds");
 +        assert.deepEqual(offeredRunIds(test), [test.runId, secondRunId]);
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }),
++  );
++
++  it.effect("releases a held notice when a remote child ends with an open question", () =>
++    Effect.gen(function* () {
++      const key = "notice-hold-remote-open-question";
++      const test = yield* seedNoticeHold(key, 2);
++      yield* Effect.gen(function* () {
++        const parent = yield* test.orchestrator.getThreadProjection(test.threadId);
++        const remoteTaskId = NodeId.make(`node:${key}-remote`);
++        yield* test.sink.write({
++          commandId: reconcileCommandId(key),
++          events: [
++            {
++              id: EventId.make(`event:${key}`),
++              type: "subagent.updated",
++              threadId: test.threadId,
++              runId: test.runId,
++              nodeId: remoteTaskId,
++              occurredAt: test.now,
++              payload: {
++                ...parent.subagents.find((task) => task.id === test.children[0]!.taskId)!,
++                id: remoteTaskId,
++                childThreadId: null,
++                remoteChild: {
++                  environmentId: EnvironmentId.make("remote"),
++                  threadId: ThreadId.make(`thread:${key}-remote`),
++                  label: "Remote",
++                },
++              },
++            },
++          ],
++        });
++        yield* test.complete(0);
++        assert.lengthOf(noticeOffers(test), 0);
++        // The other local child still runs.
++        yield* test.orchestrator.dispatch({
++          type: "delegated_task.remote.complete",
++          commandId: CommandId.make(`command:${key}`),
++          parentThreadId: test.threadId,
++          taskId: remoteTaskId,
++          status: "completed",
++          result: "Which Node version?",
++          stoppedThere: "ran-out",
++          openQuestionRequestIds: [RuntimeRequestId.make(`request:${key}`)],
++        });
++        assert.lengthOf(noticeOffers(test), 1);
++        assert.sameMembers([...(yield* test.deliver)], [test.children[0]!.taskId, remoteTaskId]);
 +      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
 +    }),
 +  );
