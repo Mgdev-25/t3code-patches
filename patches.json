@@ -111,15 +111,6 @@
       "dropWhen": "Upstream agentScope orders transient agent scopes before T3_BOOT_SERVICE_UNIT on reboot, ProviderSessionManager drops late exit cancellations during programmatic server shutdown, and RestartBackgroundNote, ProjectionStore, and Orchestrator block continuations and queued runs while a pending user_input form waits in message mode."
     },
     {
-      "id": "48-android-navigation-config-changes",
-      "bug": 48,
-      "file": "patches/own/48-android-navigation-config-changes.patch",
-      "title": "Android navigation configChanges",
-      "summary": "Keeps the open chat when a Bluetooth remote changes Android navigation hardware state.",
-      "check": "Run vp test run plugins/withAndroidNavigationConfigChanges.test.mjs in apps/mobile: MainActivity android:configChanges includes navigation without dropping existing entries or duplicating on repeated prebuild. On Android with a Bluetooth HID remote (PRC-1), connecting or disconnecting the remote keeps the open chat instead of recreating MainActivity and returning to Home. Tracked in t3code-patches issue 48.",
-      "dropWhen": "Upstream MainActivity android:configChanges in AndroidManifest.xml already includes navigation."
-    },
-    {
       "id": "50-antigravity-unknown-model-key",
       "bug": 50,
       "file": "patches/own/50-antigravity-unknown-model-key.patch",

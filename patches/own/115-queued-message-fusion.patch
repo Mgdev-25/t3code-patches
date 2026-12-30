@@ -38,10 +38,10 @@ index 3411d7ab..20e6530e 100644
            const storedEvents = yield* eventStore.append({
              commandId: input.commandId,
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index e102134c..56a42126 100644
+index b7c52d29..36bec10e 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -295,6 +295,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
+@@ -296,6 +296,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
  import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
  import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
  import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
@@ -49,7 +49,7 @@ index e102134c..56a42126 100644
  import {
    isAutomaticCompletionRun,
    lastQueuePosition,
-@@ -3466,6 +3467,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3481,6 +3482,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        : { ...thread, lastResultAt: previous.completedAt };
    });
  
@@ -71,7 +71,7 @@ index e102134c..56a42126 100644
    const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
      function* (
        threadId: ThreadId,
-@@ -3549,6 +3565,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3569,6 +3585,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          projection = yield* readCommandProjection(threadId, recentRuns);
          storedQueuedRun = projection.runs.find((run) => run.id === runId);
        }
@@ -85,7 +85,7 @@ index e102134c..56a42126 100644
        if (storedQueuedRun === undefined) {
          return;
        }
-@@ -4083,6 +4106,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4103,6 +4126,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                )
            : null;
        const activeHandoff = handoff ?? legacyImportRecoveryHandoff;
@@ -114,7 +114,7 @@ index e102134c..56a42126 100644
        const mapQueuedStartError = Effect.mapError(
          (cause: unknown) =>
            new OrchestratorDispatchError({
-@@ -4186,48 +4231,88 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4206,48 +4251,88 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            queueDelivery,
          ),
        };
@@ -236,7 +236,7 @@ index e102134c..56a42126 100644
        const handoffTurnItem: OrchestrationV2TurnItem | null =
          activeHandoff === null
            ? null
-@@ -4462,6 +4547,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4482,6 +4567,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                yield* notificationTasks(threadId, queuedMessage, projection.subagents),
              ),
            },
@@ -244,7 +244,7 @@ index e102134c..56a42126 100644
            {
              type: "run.updated",
              threadId,
-@@ -20960,6 +21046,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -21105,6 +21191,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        ),
      );
      if (command.type === "queue.resume" || command.type === "queued-run.start") {
@@ -252,7 +252,7 @@ index e102134c..56a42126 100644
        yield* mapDispatchError(command)(
          startNextQueuedRun(command.threadId, {
            userStarted: true,
-@@ -21332,6 +21419,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -21481,6 +21568,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          );
        }
      }
@@ -260,7 +260,7 @@ index e102134c..56a42126 100644
      const cancelledMessageQuestion =
        (command.type === "thread.user-input.dismiss" ||
          (command.type === "runtime-request.respond" &&
-@@ -21357,6 +21445,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -21506,6 +21594,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        );
      }
      if (command.type === "queued-message.promote-to-steer" && plan.startsQueuedRun === true) {
@@ -269,7 +269,7 @@ index e102134c..56a42126 100644
          startNextQueuedRun(command.threadId, {
            userStarted: true,
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index 8e84a3a8..90bbabf7 100644
+index 3282cd71..61654375 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
 @@ -187,6 +187,7 @@ import {
@@ -280,7 +280,7 @@ index 8e84a3a8..90bbabf7 100644
  import { routineSpan } from "@t3tools/shared/observability";
  
  export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
-@@ -8623,18 +8624,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -8661,18 +8662,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
              const { runs, attempts, providerTurns, omittedCompletedRuns } = needsHistory
                ? yield* turnStartRecords(threadId, runId, undefined, contextHandoffs)
                : recent;
@@ -336,7 +336,7 @@ index 8e84a3a8..90bbabf7 100644
                      (left, right) =>
                        left.ordinal - right.ordinal ||
                        (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
-@@ -8646,15 +8681,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -8684,15 +8719,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                WHERE bindings.thread_id = ${threadId}
                ORDER BY sessions.updated_at ASC, sessions.provider_session_id ASC
              `.pipe(Effect.flatMap(decodeRows(decodeProviderSessionPayload, threadId)));
@@ -353,7 +353,7 @@ index 8e84a3a8..90bbabf7 100644
                SELECT payload_json FROM orchestration_v2_projection_messages
                WHERE +thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
 diff --git a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
-index 6ced796c..4284824f 100644
+index b17ac2a2..09f087e1 100644
 --- a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
 @@ -44,6 +44,7 @@ import {
@@ -362,9 +362,9 @@ index 6ced796c..4284824f 100644
  } from "./NotificationMailbox.ts";
 +import { attachedQueuedItems, hasSteeringRestart } from "./QueuedMessageFusion.ts";
  import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+ import { isStepNodeItem, STEP_NODE_ITEM_TYPES } from "./threadHistoryPaging.ts";
  import {
-   endOrphanedNativeSubagent,
-@@ -701,34 +702,110 @@ export const make = Effect.gen(function* () {
+@@ -752,34 +753,110 @@ export const make = Effect.gen(function* () {
            },
          });
        }
@@ -489,7 +489,7 @@ index 6ced796c..4284824f 100644
              inputIntent: "queued_turn",
              status: "pending",
              startedAt: null,
-@@ -739,7 +816,12 @@ export const make = Effect.gen(function* () {
+@@ -790,7 +867,12 @@ export const make = Effect.gen(function* () {
        }
        runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
        const heldRuns = [
@@ -503,7 +503,7 @@ index 6ced796c..4284824f 100644
          ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
        ];
        for (const [index, run] of heldRuns.entries()) {
-@@ -758,6 +840,7 @@ export const make = Effect.gen(function* () {
+@@ -809,6 +891,7 @@ export const make = Effect.gen(function* () {
            payload: {
              ...run,
              status: "queued",
@@ -511,7 +511,7 @@ index 6ced796c..4284824f 100644
              queueHeld: true,
              ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
            },
-@@ -1299,6 +1382,7 @@ export const make = Effect.gen(function* () {
+@@ -1378,6 +1461,7 @@ export const make = Effect.gen(function* () {
                effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
                reason: detail,
              },
@@ -520,10 +520,10 @@ index 6ced796c..4284824f 100644
            .pipe(
              Effect.mapError(
 diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
-index 74197311..31fba385 100644
+index 660f94ba..232307b0 100644
 --- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
-@@ -131,6 +131,11 @@ import {
+@@ -135,6 +135,11 @@ import {
    stoppedDelegatedTasksNote,
    stoppedPullRequestWatchesNote,
  } from "./RestartBackgroundNote.ts";
@@ -535,7 +535,7 @@ index 74197311..31fba385 100644
  
  export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
    "ProviderTurnStartError",
-@@ -221,7 +226,7 @@ function nextProviderTurnOrdinal(
+@@ -225,7 +230,7 @@ function nextProviderTurnOrdinal(
  
  /**
   * The run whose ready end checkpoint is still the baseline before `run`: the last run, when every
@@ -544,7 +544,7 @@ index 74197311..31fba385 100644
   */
  export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(function* (
    runs: ReadonlyArray<OrchestrationV2Run>,
-@@ -240,7 +245,11 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
+@@ -244,7 +249,11 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
        previous.status === "cancelled" && previous.checkpointId === null
          ? yield* readPrompt(previous.userMessageId)
          : null;
@@ -557,7 +557,7 @@ index 74197311..31fba385 100644
        owners.push(prompt.runId);
        continue;
      }
-@@ -1352,6 +1361,17 @@ export const layer: Layer.Layer<
+@@ -1458,6 +1467,17 @@ export const layer: Layer.Layer<
            ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
            : undefined;
        const providerMessage = unsentResumeMessage ?? message;
@@ -575,7 +575,7 @@ index 74197311..31fba385 100644
        const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
          function* (failed: {
            readonly signal: string;
-@@ -1384,8 +1404,9 @@ export const layer: Layer.Layer<
+@@ -1490,8 +1510,9 @@ export const layer: Layer.Layer<
          },
        );
        if (
@@ -587,7 +587,7 @@ index 74197311..31fba385 100644
        ) {
          yield* writeBeforeStart({
            run,
-@@ -1409,6 +1430,7 @@ export const layer: Layer.Layer<
+@@ -1515,6 +1536,7 @@ export const layer: Layer.Layer<
          return;
        }
        if (
@@ -595,7 +595,7 @@ index 74197311..31fba385 100644
          providerMessage.attachments.length === 0 &&
          providerMessage.text.trimStart().startsWith("/")
        ) {
-@@ -1513,6 +1535,7 @@ export const layer: Layer.Layer<
+@@ -1619,6 +1641,7 @@ export const layer: Layer.Layer<
        // removed; the next message recreates it. Automatic compactions restore it as before, so
        // a finished thread never gets this error without anyone asking to compact.
        if (
@@ -603,7 +603,7 @@ index 74197311..31fba385 100644
          isCompactionCommandMessage(providerMessage) &&
          idleCompactionOf(providerMessage) === undefined &&
          Option.isSome(yield* findRemovedWorktree(projection.thread))
-@@ -1858,6 +1881,7 @@ export const layer: Layer.Layer<
+@@ -1964,6 +1987,7 @@ export const layer: Layer.Layer<
        // session holds none of the conversation: compacting it would summarize nothing.
        if (
          session.injectHistory === undefined &&
@@ -611,7 +611,7 @@ index 74197311..31fba385 100644
          providerMessage.attachments.length === 0 &&
          providerMessage.text.trim().toLowerCase() === "/compact" &&
          (handoffs.some(
-@@ -2027,11 +2051,12 @@ export const layer: Layer.Layer<
+@@ -2133,11 +2157,12 @@ export const layer: Layer.Layer<
              Effect.undefined
            ),
            blocked: session.preparedCompactionBlocked?.(providerThread) ?? Effect.succeed(false),
@@ -629,7 +629,7 @@ index 74197311..31fba385 100644
            run,
            rootNode,
            attempt,
-@@ -2062,36 +2087,33 @@ export const layer: Layer.Layer<
+@@ -2168,36 +2193,33 @@ export const layer: Layer.Layer<
        });
        let effectiveHandoffs = handoffs;
        let resumeFellBack = false;
@@ -682,7 +682,7 @@ index 74197311..31fba385 100644
          manualResume,
          session,
        }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
-@@ -2102,8 +2124,8 @@ export const layer: Layer.Layer<
+@@ -2208,8 +2230,8 @@ export const layer: Layer.Layer<
            : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
        // A scheduled side session can leave the last visible answer outside the conversation we resume.
        // An undelivered send stays in the retry handoff until a prompt reaches the provider.
@@ -693,7 +693,7 @@ index 74197311..31fba385 100644
        let previous = earlierRuns.pop();
        while (
          previous !== undefined &&
-@@ -2144,9 +2166,9 @@ export const layer: Layer.Layer<
+@@ -2250,9 +2272,9 @@ export const layer: Layer.Layer<
          previous.completedAt !== null &&
          DateTime.isGreaterThanOrEqualTo(firstSend.requestedAt, previous.completedAt) &&
          !run.freshContext &&
@@ -705,7 +705,7 @@ index 74197311..31fba385 100644
          attempt.reason !== "steering_restart" &&
          eligibleReply(providerMessage) &&
          (previous.freshContext === true ||
-@@ -2158,7 +2180,7 @@ export const layer: Layer.Layer<
+@@ -2264,7 +2286,7 @@ export const layer: Layer.Layer<
            turnItemTypes: ["user_message", "assistant_message"],
          });
          const original =
@@ -714,7 +714,7 @@ index 74197311..31fba385 100644
              ? providerMessage
              : yield* projectionStore.getRunMessage(threadId, firstSend.id);
          if (
-@@ -2429,12 +2451,33 @@ export const layer: Layer.Layer<
+@@ -2584,12 +2606,33 @@ export const layer: Layer.Layer<
        const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
          function* (context: ReturnType<typeof handoffContextForThread>) {
            const { missedRunIds, isCovered, missedRuns, acceptedAttempts } = context;
@@ -749,7 +749,7 @@ index 74197311..31fba385 100644
            const missedItems = missedHistory.filter(
              (item) => !isCovered(item) && ("unread" in item || historicalMessage(item) !== null),
            );
-@@ -3921,6 +3964,7 @@ export const layer: Layer.Layer<
+@@ -4095,6 +4138,7 @@ export const layer: Layer.Layer<
                providerMessage,
                promptText: userText,
                attachments: promptAttachments,
@@ -1875,7 +1875,7 @@ index d7256832..2752b4c1 100644
            ...(runOrdinal === undefined ? {} : { runOrdinal }),
            // A request that belongs to no run, its reply, and a failed delivery of that reply are
 diff --git a/apps/server/src/orchestration-v2/TurnStartReads.test.ts b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
-index d591159e..bfde7376 100644
+index 33cd1d51..e0450283 100644
 --- a/apps/server/src/orchestration-v2/TurnStartReads.test.ts
 +++ b/apps/server/src/orchestration-v2/TurnStartReads.test.ts
 @@ -25,10 +25,20 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -1899,7 +1899,7 @@ index d591159e..bfde7376 100644
  import * as SqlitePersistence from "../persistence/Sqlite.ts";
  import * as ProjectionStore from "./ProjectionStore.ts";
  
-@@ -859,3 +869,111 @@ it.effect(
+@@ -851,3 +861,111 @@ it.effect(
        assert.strictEqual(again.runs[0], first.runs[0]);
      }).pipe(Effect.provide(layerDatabase)),
  );
@@ -2136,7 +2136,7 @@ index 6ff7697c..666922c1 100644
          Story.projection(t1, (p) => {
            const runs = p.runs.toSorted((left, right) => left.ordinal - right.ordinal);
 diff --git a/apps/server/stories/QueueAndHolds.story.ts b/apps/server/stories/QueueAndHolds.story.ts
-index c0da8abe..3d0e91fb 100644
+index aace5286..463d1e70 100644
 --- a/apps/server/stories/QueueAndHolds.story.ts
 +++ b/apps/server/stories/QueueAndHolds.story.ts
 @@ -303,20 +303,29 @@ describe("Spec: Queue and Holds", () => {
@@ -2177,10 +2177,10 @@ index c0da8abe..3d0e91fb 100644
      );
    });
 diff --git a/apps/server/stories/SteeringAndStop.story.ts b/apps/server/stories/SteeringAndStop.story.ts
-index 1c625742..49c1a4b1 100644
+index 68f992e8..f852625f 100644
 --- a/apps/server/stories/SteeringAndStop.story.ts
 +++ b/apps/server/stories/SteeringAndStop.story.ts
-@@ -394,30 +394,40 @@ describe("Spec: Steering & Completion Races", () => {
+@@ -415,30 +415,40 @@ describe("Spec: Steering & Completion Races", () => {
      },
    );
  
@@ -2243,7 +2243,7 @@ index 1c625742..49c1a4b1 100644
  
    it.effect("starts a selected held message once and preserves the remaining queue order", () => {
      const t1 = Thread.ref("start-selected-held");
-@@ -1045,9 +1055,9 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -1066,9 +1076,9 @@ describe("Regressions: Steering & Stop Safety", () => {
        Story.runs(target, ["running", "queued", "queued"]),
  
        Story.emit(Provider.turnCompleted(target)),
@@ -2255,7 +2255,7 @@ index 1c625742..49c1a4b1 100644
      );
    });
  
-@@ -1180,11 +1190,12 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -1201,11 +1211,12 @@ describe("Regressions: Steering & Stop Safety", () => {
        const t1 = Thread.ref("unread-steer-order");
        const codex = ProviderInstanceId.make("codex");
        const altModel = { instanceId: codex, model: "alt-model" };
@@ -2269,7 +2269,7 @@ index 1c625742..49c1a4b1 100644
          Story.succeed(Provider.steerTurn),
          Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
          Story.when(Thread.queue(t1, "after", { modelSelection: altModel })),
-@@ -1191,7 +1202,7 @@ describe("Regressions: Steering & Stop Safety", () => {
+@@ -1212,7 +1223,7 @@ describe("Regressions: Steering & Stop Safety", () => {
  
          // Turn 1 ends without consuming the steer: "before" runs first, "steer" waits behind it on its own model.
          Story.emit(Provider.turnCompleted(t1)),
