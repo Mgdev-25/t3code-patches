@@ -1,9 +1,9 @@
 // Patch store for T3 Code. One script with no model, run by .github/workflows/nightly.yml.
 //
 // Commands:
-//   plan    --out <file> [--tag <tag>] [--replace]   pick the upstream nightly to publish
+//   plan    --out <file> [--tag <tag>] [--replace] [--skip a,b]   pick the upstream nightly to publish
 //   sync    --tag <tag> --notices <file>             drop merged PRs from patches.json
-//   apply   --src <dir> --out <file> [--skip a,b]    apply the list to an upstream checkout
+//   apply   --src <dir> --out <file> [--skip a,b] [--notices <file>]    apply the list to an upstream checkout
 //   marker  --archive <file> --report <file>         put PATCHES.json in a built server archive
 //   desktop-state  --server <result> --desktop <result>  the desktop state from the 2 job results
 //   desktop-source --tag <tag>                       the store release whose desktop files to keep
@@ -168,12 +168,19 @@ export function validateList(list: PatchList): ReadonlyArray<string> {
   return errors;
 }
 
-/** The paths that a unified diff changes, from its `diff --git a/x b/y` lines. */
+/** A space is legal in either path. Refuse quoted or ambiguous separators rather than guess. */
+function diffPaths(header: string): [string, string] {
+  const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(header);
+  if (!match || match[2]!.includes(" b/")) {
+    throw new Error("unsupported Git diff header (expected unquoted a/ and b/ paths): " + header);
+  }
+  return [match[1]!, match[2]!];
+}
+
 export function patchPaths(patch: string): ReadonlyArray<string> {
   const paths = new Set<string>();
-  for (const match of patch.matchAll(/^diff --git a\/(\S+) b\/(\S+)$/gm)) {
-    paths.add(match[1]!);
-    paths.add(match[2]!);
+  for (const [header] of patch.matchAll(/^diff --git .*$/gm)) {
+    for (const path of diffPaths(header)) paths.add(path);
   }
   return [...paths];
 }
@@ -194,10 +201,8 @@ export function movedHunks(patch: string, verbose: string): MovedHunk[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (line.startsWith("diff --git ")) {
-      const paths = /^diff --git a\/(.+) b\/(.+)$/.exec(Buffer.from(line, "latin1").toString("utf8"));
-      if (!paths) throw new Error("cannot identify patch paths: " + line);
-      const file = paths[1]!;
-      for (const path of new Set([file, paths[2]!])) {
+      const [file, destination] = diffPaths(Buffer.from(line, "latin1").toString("utf8"));
+      for (const path of new Set([file, destination])) {
         if (seen.has(path)) throw new Error(`multiple patch sections for ${path}`);
         seen.add(path);
       }
@@ -297,19 +302,22 @@ export function refusalOf(paths: ReadonlyArray<string>): string | undefined {
  */
 export function selectTarget(input: {
   readonly upstream: ReadonlyArray<Release>;
+  readonly lookup?: (tag: string) => Release;
   readonly store: ReadonlyArray<Release>;
   readonly tag?: string;
   readonly replace?: boolean;
 }): Plan {
   const nightlies = input.upstream
-    .filter((release) => !release.isDraft && NIGHTLY_TAG.test(release.tagName))
+    .filter((release) => !release.isDraft && release.publishedAt && NIGHTLY_TAG.test(release.tagName))
     .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
-  const newest = nightlies[0];
-  if (newest === undefined) throw new Error("upstream has no published nightly");
-  const tag = input.tag?.trim() || newest.tagName;
+  const newest = nightlies[0]?.tagName;
+  const tag = input.tag?.trim() || newest;
+  if (!tag) throw new Error("upstream has no published nightly");
   const version = NIGHTLY_TAG.exec(tag)?.[1];
   if (version === undefined) throw new Error(`${tag} is not a nightly tag`);
-  if (!nightlies.some((release) => release.tagName === tag)) {
+  // An exact lookup can confirm an older manual choice, but must never promote it to latest.
+  const selected = nightlies.find((release) => release.tagName === tag) ?? input.lookup?.(tag);
+  if (selected?.tagName !== tag || selected.isDraft || !selected.publishedAt) {
     throw new Error(`upstream has no published release ${tag}`);
   }
   const published = input.store.some((release) => release.tagName === tag);
@@ -320,7 +328,7 @@ export function selectTarget(input: {
     needed: !published || input.replace === true,
     tag,
     version,
-    latest: tag === newest.tagName && !newerInStore,
+    latest: tag === newest && !newerInStore,
   };
 }
 
@@ -961,13 +969,15 @@ function storeRepo(): string {
   return repo;
 }
 
+const RELEASE_FIELDS = "{tagName: .tag_name, publishedAt: .published_at, isDraft: .draft}";
+
 function listReleases(repo: string): ReadonlyArray<Release> {
   const out = run("gh", [
     "api",
     "--paginate",
     `repos/${repo}/releases?per_page=100`,
     "--jq",
-    ".[] | {tagName: .tag_name, publishedAt: .published_at, isDraft: .draft}",
+    `.[] | ${RELEASE_FIELDS}`,
   ]);
   return out
     .split("\n")
@@ -1000,7 +1010,7 @@ function upstreamNightlies(): ReadonlyArray<Release> {
     "api",
     `repos/${UPSTREAM}/releases?per_page=30`,
     "--jq",
-    ".[] | {tagName: .tag_name, publishedAt: .published_at, isDraft: .draft}",
+    `.[] | ${RELEASE_FIELDS}`,
   ]);
   return out
     .split("\n")
@@ -1035,6 +1045,16 @@ export function parseSkipInput(raw?: string): ReadonlySet<string> {
   );
 }
 
+function checkSkip(list: PatchList, skip: ReadonlySet<string>, notices: readonly Notice[] = []) {
+  const known = new Set(applyOrder(list).map(entryId));
+  // Sync can retire a PR between the manual request and the first apply.
+  for (const notice of notices) if (notice.kind === "merged") known.add(`pr-${notice.pr}`);
+  const unknown = [...skip].filter((id) => id !== "all" && !known.has(id));
+  if (unknown.length) {
+    throw new Error(`Unknown --skip patch IDs: ${unknown.join(", ")}. Use IDs from patches.json or "all".`);
+  }
+}
+
 export function formatApplyFailureSummary(failed: ReadonlyArray<Skipped>): string {
   const noun = failed.length === 1 ? "patch" : "patches";
   return [
@@ -1046,8 +1066,18 @@ export function formatApplyFailureSummary(failed: ReadonlyArray<Skipped>): strin
   ].join("\n");
 }
 
-function applyList(src: string, skip: ReadonlySet<string>): ApplyResult {
-  const list = loadList();
+// A skipped or retired patch may have a header we cannot classify. Its parts are optional.
+function optionalParts(file: string) {
+  if (!existsSync(file)) return undefined;
+  const patch = readFileSync(file, "utf8");
+  try {
+    return partsOf(patchPaths(patch));
+  } catch {
+    return undefined;
+  }
+}
+
+function applyList(list: PatchList, src: string, skip: ReadonlySet<string>): ApplyResult {
   const applied: Applied[] = [];
   const skipped: Skipped[] = [];
   const failed: Skipped[] = [];
@@ -1056,7 +1086,7 @@ function applyList(src: string, skip: ReadonlySet<string>): ApplyResult {
     const patchFile = join(process.cwd(), entry.file);
     const meta = { title: entry.title.trim(), summary: entry.summary.trim() };
     if (skip.has(id) || skip.has("all")) {
-      const parts = existsSync(patchFile) ? partsOf(patchPaths(readFileSync(patchFile, "utf8"))) : undefined;
+      const parts = optionalParts(patchFile);
       skipped.push({ id, reason: "left out by the run input", ...(parts !== undefined ? { parts } : {}), ...meta });
       continue;
     }
@@ -1065,7 +1095,13 @@ function applyList(src: string, skip: ReadonlySet<string>): ApplyResult {
       continue;
     }
     const content = readFileSync(patchFile);
-    const paths = patchPaths(content.toString("utf8"));
+    let paths: ReadonlyArray<string>;
+    try {
+      paths = patchPaths(content.toString("utf8"));
+    } catch (error) {
+      failed.push({ id, reason: error instanceof Error ? error.message : String(error), ...meta });
+      continue;
+    }
     const parts = partsOf(paths);
     const refusal = refusalOf(paths);
     if (refusal !== undefined) {
@@ -1125,10 +1161,13 @@ function main(argv: ReadonlyArray<string>) {
       return;
     }
     case "plan": {
-      const errors = validateList(loadList());
+      const list = loadList();
+      const errors = validateList(list);
       if (errors.length > 0) throw new Error(errors.join("; "));
+      checkSkip(list, parseSkipInput(argValue(args, "--skip")));
       const plan = selectTarget({
         upstream: upstreamNightlies(),
+        lookup: (tag) => JSON.parse(run("gh", ["api", `repos/${UPSTREAM}/releases/tags/${tag}`, "--jq", RELEASE_FIELDS])),
         store: listReleases(storeRepo()),
         tag: argValue(args, "--tag"),
         replace: args.includes("--replace"),
@@ -1146,8 +1185,7 @@ function main(argv: ReadonlyArray<string>) {
         states,
         inTag: (commit) => tagHolds(tag, commit),
         tag,
-        partsOfEntry: (entry) =>
-          existsSync(entry.file) ? partsOf(patchPaths(readFileSync(entry.file, "utf8"))) : undefined,
+        partsOfEntry: (entry) => optionalParts(entry.file),
       });
       for (const entry of list.upstream) {
         if (!keep.includes(entry) && existsSync(entry.file)) unlinkSync(entry.file);
@@ -1159,7 +1197,10 @@ function main(argv: ReadonlyArray<string>) {
     }
     case "apply": {
       const skip = parseSkipInput(argValue(args, "--skip"));
-      const result = applyList(required(args, "--src"), skip);
+      const list = loadList();
+      const notices = argValue(args, "--notices");
+      checkSkip(list, skip, notices ? readJson<Notice[]>(notices) : []);
+      const result = applyList(list, required(args, "--src"), skip);
       writeJson(required(args, "--out"), result);
       console.log(JSON.stringify(result));
       const failed = result.failed ?? [];

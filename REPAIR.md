@@ -38,3 +38,26 @@ Write nothing to pingdotgg/t3code. Own patches stay at most 30, bug fixes only,
 each with its Shell issue, its check and a `dropWhen` line. The feature
 exceptions that Morgan allowed are listed in `README.md`. Rebase them like a
 bug fix, and add no other feature.
+
+## Interrupted nightly replacement
+
+The publish step uploads and checks a private draft first. It stops on a tag
+whose commit differs from the planned store commit. Never force-move that tag.
+After verification it gives the old release a public `recovery-…` tag and
+promotes the draft. The original Git tag stays in place. The normal nightly
+picker and pruning job ignore recovery releases.
+
+If promotion fails, the workflow tries to restore the prior release. A killed
+runner may leave it under the recovery tag. Check the original release first.
+If it is already published, leave it alone, even if the run reported failure.
+Otherwise the complete previous files and notes are available at
+`/releases/tag/<recovery-tag>` on this repo. The publish log records the
+recovery tag, release ID and previous latest setting before the switch.
+
+For an interrupted switch, pause competing runs and get Morgan's approval
+before changing a release. Verify that the recovery release ID matches the log,
+that the original Git tag still points to the planned store commit and that
+the original release is still absent. To restore, edit the recovery release
+back to the original tag, clear the prerelease flag and restore the logged
+latest setting. Keep its title, notes and assets unchanged. Check the restored
+downloads against `SHA256SUMS`. Never publish a leftover `stage-…` draft by hand.

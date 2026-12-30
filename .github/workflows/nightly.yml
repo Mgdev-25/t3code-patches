@@ -63,16 +63,19 @@ jobs:
         with:
           node-version: 24
 
-      - name: Test the store script
-        run: node --test scripts/*.test.ts
+      - name: Test the store and publication scripts
+        run: |
+          node --test scripts/*.test.ts
+          python3 scripts/test_publish.py
 
       - id: plan
         name: Pick the nightly
         env:
           TAG: ${{ inputs.tag }}
+          SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
           REPLACE: ${{ inputs.replace && '--replace' || '' }}
         run: |
-          node scripts/store.ts plan --out "$RUNNER_TEMP/plan.json" ${TAG:+--tag "$TAG"} $REPLACE
+          node scripts/store.ts plan --out "$RUNNER_TEMP/plan.json" --skip "$SKIP" ${TAG:+--tag "$TAG"} $REPLACE
           jq -r '"needed=\(.needed)", "tag=\(.tag)", "version=\(.version)"' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
 
       - name: Drop merged PRs from the list
@@ -115,7 +118,7 @@ jobs:
         env:
           SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
-          node scripts/store.ts apply --src "$RUNNER_TEMP/upstream" --out "$RUNNER_TEMP/apply.json" --skip "$SKIP"
+          node scripts/store.ts apply --src "$RUNNER_TEMP/upstream" --out "$RUNNER_TEMP/apply.json" --skip "$SKIP" --notices "$RUNNER_TEMP/notices.json"
           jq -r '"server=\(.server)", "mobile=\(.mobile)"' "$RUNNER_TEMP/apply.json" >> "$GITHUB_OUTPUT"
 
       - name: Save the plan
@@ -167,7 +170,7 @@ jobs:
         env:
           SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
-          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-server.json" --skip "$SKIP"
+          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-server.json" --skip "$SKIP" --notices "$RUNNER_TEMP/plan/notices.json"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-server.json")
 
       - name: Upload patch apply verification
@@ -303,7 +306,7 @@ jobs:
         env:
           SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
-          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-server-arm64.json" --skip "$SKIP"
+          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-server-arm64.json" --skip "$SKIP" --notices "$RUNNER_TEMP/plan/notices.json"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-server-arm64.json")
 
       - name: Upload patch apply verification
@@ -426,7 +429,7 @@ jobs:
         env:
           SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
-          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-desktop.json" --skip "$SKIP"
+          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-desktop.json" --skip "$SKIP" --notices "$RUNNER_TEMP/plan/notices.json"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-desktop.json")
 
       - name: Upload patch apply verification
@@ -545,7 +548,7 @@ jobs:
         env:
           SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
-          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-android.json" --skip "$SKIP"
+          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-android.json" --skip "$SKIP" --notices "$RUNNER_TEMP/plan/notices.json"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-android.json")
 
       - name: Upload patch apply verification
@@ -673,6 +676,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          pattern: "{plan,apply-ok-*,server,server-arm64,desktop,android}"
           path: ${{ runner.temp }}/in
 
       - name: Verify build-stage patch apply
@@ -823,6 +827,7 @@ jobs:
 
       - name: Publish the release
         env:
+          STORE_SHA: ${{ needs.plan.outputs.store_sha }}
           REPLACE: ${{ inputs.replace }}
           SERVER_STATE: ${{ steps.server.outputs.state }}
           SERVER_ARM64_STATE: ${{ steps.server.outputs.arm64_state }}
@@ -830,9 +835,35 @@ jobs:
           DESKTOP_STATE: ${{ steps.desktop.outputs.state }}
           DESKTOP_FROM: ${{ steps.desktop.outputs.from }}
         run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$STORE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::missing planned store commit"; exit 1; }
           latest="$(jq -r .latest "$RUNNER_TEMP/in/plan/plan.json")"
-          if [ "$REPLACE" = true ] && gh release view "$TAG" >/dev/null 2>&1; then
-            # Pre-delete gate: a failed or incomplete build never deletes a working release.
+          releases="repos/$GITHUB_REPOSITORY/releases"
+
+          # GitHub ignores target_commitish for an existing tag. Peel annotated tags too.
+          check_tag() {
+            local target
+            target="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" |
+              awk '/\^\{\}$/ {peeled=$1} END {print peeled ? peeled : $1}')"
+            # A first publication can create the tag, but it must exist afterward.
+            if [ -z "$target" ] && [ "${1:-}" != required ]; then return 0; fi
+            if [ "$target" != "$STORE_SHA" ]; then
+              echo "::error::$TAG points at ${target:-no commit}, expected planned store commit $STORE_SHA"
+              exit 1
+            fi
+          }
+          # A failed lookup must not look like permission to create a release.
+          current_release() {
+            gh api --paginate "$releases?per_page=100" | jq -r --arg tag "$TAG" '
+              .[] | select(.tag_name == $tag) | if .draft then error("existing draft for " + $tag) else .id end'
+          }
+
+          check_tag
+          prior="$(current_release)"
+          if [ -n "$prior" ]; then
+            [ "$REPLACE" = true ] || { echo "::error::$TAG already has a release"; exit 1; }
+            # A failed or incomplete build never displaces a working release.
             if [ "$SERVER_STATE" = failed ] || [ "$SERVER_ARM64_STATE" = failed ] || [ "$DESKTOP_STATE" = failed ] || { [ "$ANDROID_RESULT" != success ] && [ "$ANDROID_RESULT" != skipped ]; }; then
               echo "::error::server=$SERVER_STATE server_arm64=$SERVER_ARM64_STATE desktop=$DESKTOP_STATE android=$ANDROID_RESULT: existing $TAG release stays"
               exit 1
@@ -847,12 +878,50 @@ jobs:
             fi
             jq -e . out/PATCHES.json >/dev/null || { echo "::error::invalid out/PATCHES.json"; exit 1; }
             (cd out && sha256sum -c SHA256SUMS) || { echo "::error::SHA256SUMS verification failed"; exit 1; }
-            gh release delete "$TAG" --yes --cleanup-tag
           fi
-          # With files, gh creates a draft, uploads every file, then publishes it. So no updater sees
-          # nightly-linux.yml before the AppImage is there.
-          gh release create "$TAG" --title "$VERSION" --notes-file out/notes.md --latest="$latest" --target main \
-            $(find out -maxdepth 1 -type f ! -name notes.md | sort)
+
+          # Upload under a unique draft name. Keep the prior downloads intact until every
+          # asset, including the report, update manifest and checksums, matches GitHub's digest.
+          suffix="$TAG-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          stage="stage-$suffix"
+          find out -maxdepth 1 -type f ! -name notes.md -printf '%f\n' | sort > "$RUNNER_TEMP/release-files"
+          mapfile -t files < "$RUNNER_TEMP/release-files"
+          (cd out && sha256sum "${files[@]}") > "$RUNNER_TEMP/expected"
+          gh release create "$stage" --draft --target "$STORE_SHA" --title "$VERSION" \
+            --notes-file out/notes.md "${files[@]/#/out/}"
+          draft="$(gh release view "$stage" --json databaseId --jq .databaseId)"
+          gh api "$releases/$draft" | jq -er --arg stage "$stage" --arg sha "$STORE_SHA" '
+            select(.draft and .tag_name == $stage and .target_commitish == $sha)
+            | .assets | sort_by(.name) | .[]
+            | if .state != "uploaded" then error(.name) else (.digest | ltrimstr("sha256:")) + "  " + .name end
+          ' > "$RUNNER_TEMP/uploaded"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/uploaded"
+
+          # Switch whole releases by ID, never delete or move the source Git ref.
+          set_release() {
+            gh api --silent --method PATCH "$releases/$1" -f tag_name="$2" -f target_commitish="$STORE_SHA" \
+              -F draft=false -F prerelease="$3" -f make_latest="$4"
+          }
+          if [ -n "$prior" ]; then
+            backup="recovery-$suffix"
+            was_latest=false
+            latest_id="$(gh api "$releases/latest" --jq .id)"
+            if [ "$latest_id" = "$prior" ]; then was_latest=true; fi
+            check_tag
+            echo "Prior downloads: $backup (release $prior). If interrupted, see REPAIR.md to restore $TAG (latest=$was_latest)."
+            set_release "$prior" "$backup" true false
+          fi
+          check_tag
+          if ! set_release "$draft" "$TAG" false "$latest"; then
+            # A lost response can mean promotion already succeeded. Never undo that success.
+            current="$(current_release)"
+            if [ -n "$prior" ] && [ -z "$current" ]; then
+              check_tag
+              set_release "$prior" "$TAG" false "$was_latest"
+            fi
+            exit 1
+          fi
+          check_tag required
 
       - name: Delete old releases
         run: node scripts/store.ts prune
