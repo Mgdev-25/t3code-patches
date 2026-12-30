@@ -1260,8 +1260,38 @@ index db3467f3..27b033bf 100644
                                  onProviderModelSelect={onProviderModelSelectStable}
                                  onOpenProviderSetup={openProviderSetupStable}
                                  getModelDisabledReason={getModelDisabledReason}
+diff --git a/apps/web/src/components/ChatView.questionVoice.browser.test.tsx b/apps/web/src/components/ChatView.questionVoice.browser.test.tsx
+index 1171f511..a795baa4 100644
+--- a/apps/web/src/components/ChatView.questionVoice.browser.test.tsx
++++ b/apps/web/src/components/ChatView.questionVoice.browser.test.tsx
+@@ -129,3 +129,25 @@ it("keeps a recording on the original question after stopping from another threa
+     .element(page.getByRole("button", { name: recording.name, exact: true }))
+     .toBeVisible();
+ });
++
++it("blocks Insert during ordinary question dictation and allows Append afterwards", async () => {
++  chooseAudioDestination({ kind: "device" });
++  const thread = questionThread("voice-insert");
++  using _environment = installFakeEnvironment([thread]);
++  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
++  const store = useComposerDraftStore.getState();
++  store.setPrompt(threadRef, "Unsent draft");
++  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
++  const insert = page.getByRole("button", { name: "Insert", exact: true });
++  await expect.element(insert).toBeEnabled();
++  await page.getByRole("button", { name: "Start voice input" }).click();
++  const stop = page.getByRole("button", { name: "Stop voice input" });
++  await expect.element(stop).toBeVisible();
++  await expect.element(insert).toBeDisabled();
++  expect(store.getComposerDraft(threadRef)?.prompt).toBe("Unsent draft");
++  await stop.click();
++  const editor = page.getByTestId("composer-editor");
++  await expect.element(editor).toHaveTextContent("dictated");
++  await page.getByRole("button", { name: "Append", exact: true }).click();
++  await expect.poll(() => editor.element().textContent).toMatch(/dictated\s*Unsent draft/);
++});
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 9a2d4868..426f55da 100644
+index fb98c2cc..327b1ded 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
 @@ -276,6 +276,7 @@ import { droppedThreadContextRecord } from "./threadContextDrop.logic";
@@ -1297,10 +1327,11 @@ index 9a2d4868..426f55da 100644
    const composerDraftTargetKeyRef = useRef("");
    const committedComposerDraftTargetRef = useRef(composerDraftTarget);
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed draft target to refs read by async handlers
-@@ -5122,6 +5127,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5127,6 +5132,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      : shortcutLabelForCommand(keybindings, "thread.stop", {
          context: { composerEmpty: true, turnRunning: true },
        });
++  const insertDraftDisabled = speechInput.freezesEditor || voiceInputActive;
 +  const onInsertUnsentComposerDraft = (
 +    questionId: string,
 +    transferableText: string,
@@ -1311,8 +1342,7 @@ index 9a2d4868..426f55da 100644
 +      !activeQuestion ||
 +      activeQuestion.id !== questionId ||
 +      activeQuestion.allowCustomAnswer === false ||
-+      speechInput.freezesEditor ||
-+      rawAudioQuestionActive
++      insertDraftDisabled
 +    ) {
 +      return;
 +    }
@@ -1341,16 +1371,16 @@ index 9a2d4868..426f55da 100644
    const composerForm = (
      <form
        ref={composerFormRef}
-@@ -5208,6 +5250,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5213,6 +5255,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        cwd={gitCwd ?? undefined}
                        threadRef={routeThreadRef}
                        disabled={!canOperateThread || rawAudioQuestionActive}
-+                      insertDraftDisabled={speechInput.freezesEditor || rawAudioQuestionActive}
++                      insertDraftDisabled={insertDraftDisabled}
 +                      unsentComposerDraft={threadOwnComposerDraft.prompt}
                        respondingRequestIds={
                          activePendingIsResponding && activePendingUserInput
                            ? [...respondingRequestIds, activePendingUserInput.requestId]
-@@ -5218,6 +5262,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5223,6 +5267,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        onToggleOption={onSelectActivePendingUserInputOption}
                        onAdvance={onAdvanceActivePendingUserInput}
                        onDismiss={onDismissActivePendingUserInput}
