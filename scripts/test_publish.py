@@ -80,9 +80,15 @@ def fake_gh(args):
         tag = values["tag_name"]
         if key == "2" and failure == "promote":
             sys.exit(1)
+        if key == "1" and failure == "tag moved during backup":
+            state["tag"] = MAIN
         if tag == TAG:
+            # GitHub ignores target_commitish if the Git ref already exists.
             state["tag"] = state["tag"] or values["target_commitish"]
-            assert state["tag"] == PLANNED
+            if failure == "tag moved during promotion":
+                state["tag"] = MAIN
+            if failure == "missing published tag":
+                state["tag"] = None
         releases[key].update(tag_name=tag, draft=False, prerelease=values["prerelease"] == "true")
         state["latest"] = values["make_latest"] == "true"
         save()
@@ -191,6 +197,30 @@ fi
             {"DESKTOP_STATE": "built"},
         ]:
             self.assertEqual(self.publish(**inputs)["releases"], {"1": PRIOR})
+
+    def test_partial_file_listing_fails_before_upload(self):
+        for tool in ("find", "sort"):
+            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as overrides:
+                stub = Path(overrides) / tool
+                stub.write_text("#!/bin/sh\nprintf '%s\\n' PATCHES.json SHA256SUMS\nexit 1\n")
+                stub.chmod(0o755)
+                state = self.publish(PATH=f"{overrides}:{self.root}")
+                self.assertEqual(state["releases"], {"1": PRIOR})
+
+    def test_tag_move_during_backup_blocks_promotion(self):
+        state = self.publish(fail="tag moved during backup")
+        self.assertEqual(state["tag"], MAIN)
+        self.assertEqual(
+            state["releases"]["1"], dict(PRIOR, tag_name=f"recovery-{TAG}-12-3", prerelease=True)
+        )
+        self.assertTrue(state["releases"]["2"]["draft"])
+
+    def test_publication_requires_a_matching_tag_after_promotion(self):
+        for failure, target in [("tag moved during promotion", MAIN), ("missing published tag", None)]:
+            with self.subTest(failure=failure):
+                state = self.publish(existing=False, tag=None, fail=failure)
+                self.assertEqual(state["tag"], target)
+                self.assertFalse(state["releases"]["2"]["draft"])
 
     def test_interrupted_or_unverified_upload_leaves_public_release_in_place(self):
         for fail in ["upload", "bad digest", "missing", "tag moved"]:

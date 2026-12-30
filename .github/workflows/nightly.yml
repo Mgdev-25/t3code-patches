@@ -846,8 +846,10 @@ jobs:
             local target
             target="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" |
               awk '/\^\{\}$/ {peeled=$1} END {print peeled ? peeled : $1}')"
-            if [ -n "$target" ] && [ "$target" != "$STORE_SHA" ]; then
-              echo "::error::$TAG points at $target, expected planned store commit $STORE_SHA"
+            # A first publication can create the tag, but it must exist afterward.
+            if [ -z "$target" ] && [ "${1:-}" != required ]; then return 0; fi
+            if [ "$target" != "$STORE_SHA" ]; then
+              echo "::error::$TAG points at ${target:-no commit}, expected planned store commit $STORE_SHA"
               exit 1
             fi
           }
@@ -882,7 +884,8 @@ jobs:
           # asset, including the report, update manifest and checksums, matches GitHub's digest.
           suffix="$TAG-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           stage="stage-$suffix"
-          mapfile -t files < <(find out -maxdepth 1 -type f ! -name notes.md -printf '%f\n' | sort)
+          find out -maxdepth 1 -type f ! -name notes.md -printf '%f\n' | sort > "$RUNNER_TEMP/release-files"
+          mapfile -t files < "$RUNNER_TEMP/release-files"
           (cd out && sha256sum "${files[@]}") > "$RUNNER_TEMP/expected"
           gh release create "$stage" --draft --target "$STORE_SHA" --title "$VERSION" \
             --notes-file out/notes.md "${files[@]/#/out/}"
@@ -899,15 +902,16 @@ jobs:
             gh api --silent --method PATCH "$releases/$1" -f tag_name="$2" -f target_commitish="$STORE_SHA" \
               -F draft=false -F prerelease="$3" -f make_latest="$4"
           }
-          check_tag
           if [ -n "$prior" ]; then
             backup="recovery-$suffix"
             was_latest=false
             latest_id="$(gh api "$releases/latest" --jq .id)"
             if [ "$latest_id" = "$prior" ]; then was_latest=true; fi
+            check_tag
             echo "Prior downloads: $backup (release $prior). If interrupted, see REPAIR.md to restore $TAG (latest=$was_latest)."
             set_release "$prior" "$backup" true false
           fi
+          check_tag
           if ! set_release "$draft" "$TAG" false "$latest"; then
             # A lost response can mean promotion already succeeded. Never undo that success.
             current="$(current_release)"
@@ -917,6 +921,7 @@ jobs:
             fi
             exit 1
           fi
+          check_tag required
 
       - name: Delete old releases
         run: node scripts/store.ts prune
