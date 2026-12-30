@@ -1081,11 +1081,148 @@ index fbbdac91..06bc8336 100644
    "src/features/threads/NewTaskDraftRouteScreen.test.tsx",
    "src/native/NativeHeaderToolbar.test.tsx",
    "src/components/ComposerEditor.ios.test.tsx",
+diff --git a/apps/web/src/components/ChatView.questionVoice.browser.test.tsx b/apps/web/src/components/ChatView.questionVoice.browser.test.tsx
+new file mode 100644
+index 00000000..1171f511
+--- /dev/null
++++ b/apps/web/src/components/ChatView.questionVoice.browser.test.tsx
+@@ -0,0 +1,131 @@
++import { scopeThreadRef } from "@t3tools/client-runtime/environment";
++import { NodeId, RuntimeRequestId, TurnItemId } from "@t3tools/contracts/baseSchemas";
++import { encodeSpeechWav } from "@t3tools/shared/speech";
++import type * as Context from "effect/Context";
++import { afterEach, expect, it, vi } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import "~/components/ChatView";
++import { useComposerDraftStore } from "~/composerDraftStore";
++import { forgetVoiceRecording } from "~/lib/voiceRecordingStore";
++import { questionAttachmentDraftId } from "~/questionAttachments";
++import { chooseAudioDestination } from "~/speech/voiceConsent";
++import { backgroundVoiceInput } from "~/speech/voiceInputSession";
++import {
++  CODEX_PROVIDER,
++  ENVIRONMENT_ID,
++  installFakeEnvironment,
++  threadWithHistory,
++  type FakeDriver,
++  type FakeThread,
++} from "../../test/fakeEnvironment";
++import { openApp } from "../../test/openApp";
++
++vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
++  const [actual, { fakeDriver }, Layer] = await Promise.all([
++    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++    import("../../test/fakeEnvironment"),
++    import("effect/Layer"),
++  ]);
++  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++});
++
++const samples = Float32Array.of(0.5, -0.5);
++vi.mock("~/speech/appleSpeech", () => ({ useAppleSpeechLocales: () => ["en-US"] }));
++vi.mock("~/speech/browserVoiceInput", () => ({
++  createAppleSpeechVoiceInputPlatform: () => {
++    const uri = URL.createObjectURL(new Blob([samples.buffer]));
++    return {
++      recorder: { uri, prepareToRecordAsync: async () => {}, record() {}, stop: async () => {} },
++      transcriber: {
++        prepare: async () => ({ locale: "en", transcribe: async () => "dictated" }),
++      },
++      cancelRecording() {},
++      deleteRecording: () => URL.revokeObjectURL(uri),
++    };
++  },
++}));
++
++const rawKey = "t3code:voice-raw-audio:v1";
++afterEach(() => {
++  localStorage.removeItem(rawKey);
++  chooseAudioDestination(null);
++});
++
++const requestId = RuntimeRequestId.make("voice-request");
++function questionThread(name: string): FakeThread {
++  const history = threadWithHistory(name, 1);
++  const item = history.items.find((entry) => entry.type === "assistant_message")!;
++  const nodeId = NodeId.make("voice-node");
++  return {
++    ...history,
++    runtimeRequests: [
++      {
++        id: requestId,
++        nodeId,
++        kind: "user_input",
++        status: "pending",
++        providerTurnId: null,
++        nativeRequestRef: null,
++        responseCapability: { type: "message" },
++        createdAt: item.updatedAt,
++        resolvedAt: null,
++      },
++    ],
++    items: [
++      ...history.items,
++      {
++        ...item,
++        id: TurnItemId.make("voice-item"),
++        nodeId,
++        ordinal: 2,
++        type: "user_input_request",
++        requestId,
++        responseMode: "message",
++        questions: [{ id: "answer", header: "Plan", question: "What next?", options: [] }],
++      },
++    ],
++  };
++}
++
++it("keeps a recording on the original question after stopping from another thread", async () => {
++  localStorage.setItem(rawKey, "true");
++  const thread = questionThread("voice-original");
++  const other = threadWithHistory("voice-other", 1);
++  using _environment = installFakeEnvironment([thread, other], {
++    providers: [
++      {
++        ...CODEX_PROVIDER,
++        models: CODEX_PROVIDER.models.map((model) => ({ ...model, supportsAudioInput: true })),
++      },
++    ],
++  });
++  const key = questionAttachmentDraftId(ENVIRONMENT_ID, thread.id, requestId, "answer");
++  const store = useComposerDraftStore.getState();
++  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
++  await expect.element(page.getByText("What next?").last()).toBeVisible();
++  await page.getByRole("button", { name: "Record audio" }).click();
++  const stop = page.getByRole("button", { name: "Stop voice input" });
++  await expect.element(stop).toBeVisible();
++  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
++  const session = await vi.waitFor(() => {
++    const active = backgroundVoiceInput();
++    expect(active?.ownerKey).toBe(key);
++    return active!;
++  });
++  await stop.click();
++  await vi.waitFor(() => expect(["idle", "error"]).toContain(session.state.phase));
++  expect(session.state.error).toBeNull();
++  const draft = store.getComposerDraft(key);
++  expect(draft?.files).toHaveLength(1);
++  const recording = draft!.files[0]!;
++  using _cleanup = { [Symbol.dispose]: () => forgetVoiceRecording(recording.name) };
++  expect(recording.mimeType).toBe("audio/wav");
++  expect(new Uint8Array(await recording.file!.arrayBuffer())).toEqual(encodeSpeechWav(samples));
++  expect(draft?.prompt).toBe("");
++  expect(store.getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, other.id))?.files ?? []).toEqual([]);
++  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` });
++  await expect
++    .element(page.getByRole("button", { name: recording.name, exact: true }))
++    .toBeVisible();
++});
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index b3e87773..c87757d0 100644
+index 65126d6f..fb98c2cc 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -2421,7 +2421,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2428,13 +2428,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
          })
        : undefined;
    const acceptsAudio =
@@ -1095,7 +1232,58 @@ index b3e87773..c87757d0 100644
      fileStagingLimit !== null &&
      multipleModelSelections === null &&
      selectedProviderStatus !== null &&
-@@ -2496,6 +2497,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     selectedProviderStatus.models.some(
+       (model) => model.slug === selectedModel && model.supportsAudioInput === true,
+     );
++  const attachStoredAudio: VoiceInputPersistentDraft["attachStoredAudio"] = (wav, addition) => {
++    // The original editor may be gone, so read the limit now instead of from its last render.
++    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
++    const attached = attachStoredVoiceRecording({
++      target: attachmentDraftTarget,
++      questionAttachmentCount: questionAttachmentTarget ? countReservedAttachments() : undefined,
++      wav,
++      addition,
++      fileStagingLimit: fileAttachmentStagingLimit({
++        attachmentUploadsCapabilityKnown: config !== null,
++        supportsAttachmentUploads: config !== null,
++        ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
++      }),
++      pendingImports: pendingThreadImportsRef.current,
++    });
++    if (!attached) throw new Error(gt`Could not finish voice recording.`);
++  };
+   const speechInput = useEnvironmentSpeechInput({
+     acceptsAudio,
+     attachAudio: async (wav, addition) => {
+@@ -2455,25 +2473,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     offerSetup: false,
+     inlineSetup: true,
+     persistentDraft: questionAttachmentTarget
+-      ? questionVoicePersistentDraft
++      ? questionVoicePersistentDraft && { ...questionVoicePersistentDraft, attachStoredAudio }
+       : {
+           readStoredText: () => readComposerDraftPrompt(composerDraftTarget),
+-          attachStoredAudio: (wav, addition) => {
+-            // The original editor may be gone, so read the limit now instead of from its last render.
+-            const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+-            const attached = attachStoredVoiceRecording({
+-              target: composerDraftTarget,
+-              wav,
+-              addition,
+-              fileStagingLimit: fileAttachmentStagingLimit({
+-                attachmentUploadsCapabilityKnown: config !== null,
+-                supportsAttachmentUploads: config !== null,
+-                ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
+-              }),
+-              pendingImports: pendingThreadImportsRef.current,
+-            });
+-            if (!attached) throw new Error(gt`Could not finish voice recording.`);
+-          },
++          attachStoredAudio,
+           commitStoredText: (text) => {
+             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
+             if (live !== null) setComposerDraftPrompt(live, text);
+@@ -2503,6 +2506,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      },
    });
    const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
@@ -1105,7 +1293,7 @@ index b3e87773..c87757d0 100644
    // Another question in the same card may still be recording or transcribing while on the last question.
    const otherQuestionVoiceActive =
      speechInput.busyElsewhere &&
-@@ -2515,9 +2519,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2522,9 +2528,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
            activePendingProgress.canAdvance &&
            !attachmentBlockReason &&
            !(questionPreparations[attachmentTargetKey] ?? 0) &&
@@ -1119,7 +1307,7 @@ index b3e87773..c87757d0 100644
        }
      : null;
    const citationVoiceDraft = createComposerCitationVoiceDraft({
-@@ -2559,7 +2565,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2566,7 +2574,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    // The pending Submit button follows the answer's own blockers, matching submitComposer.
    const primaryActionSendDisabledReason =
      (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
@@ -1132,7 +1320,7 @@ index b3e87773..c87757d0 100644
    const primaryActionEnvironmentUnavailable =
      environmentUnavailable !== null ||
      (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
-@@ -3050,6 +3060,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3057,6 +3069,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      },
    ) => {
      const sendIntent = options?.staysInThread ? "foreground" : submissionIntent;
@@ -1143,7 +1331,7 @@ index b3e87773..c87757d0 100644
      if (voiceInputActive && !options?.afterDictation) {
        event?.preventDefault();
        if (speechInput.freezesEditor) return false;
-@@ -3221,7 +3235,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3228,7 +3244,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        submitComposerStable(undefined, mode, intent, options);
    }, [submitComposerRef, submitComposerStable]);
    useDictationSubmissionShortcut({
@@ -1152,7 +1340,7 @@ index b3e87773..c87757d0 100644
      onKeyDown: (event) => {
        const intent = composerSubmissionIntentForKey({
          event,
-@@ -5192,7 +5206,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5196,7 +5212,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        pendingUserInputs={pendingUserInputs}
                        cwd={gitCwd ?? undefined}
                        threadRef={routeThreadRef}
@@ -1161,7 +1349,7 @@ index b3e87773..c87757d0 100644
                        respondingRequestIds={
                          activePendingIsResponding && activePendingUserInput
                            ? [...respondingRequestIds, activePendingUserInput.requestId]
-@@ -5532,7 +5546,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5536,7 +5552,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        isPreparingWorktree={false}
                        hasSendableContent={false}
                        preserveComposerFocusOnPointerDown
@@ -1172,7 +1360,7 @@ index b3e87773..c87757d0 100644
                        onInterrupt={handleInterruptPrimaryActionStable}
                      />
                    </div>
-@@ -5615,7 +5631,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5619,7 +5637,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      canSteer={canSteer}
                      alternateShortcutLabel={alternateSendShortcutLabel}
                      stopShortcutLabel={stopShortcutLabel}
@@ -1181,7 +1369,7 @@ index b3e87773..c87757d0 100644
                      isSendBusy={isSendBusy}
                      isSendHeld={composerSendHeld}
                      sendDisabledReason={primaryActionSendDisabledReason}
-@@ -5627,7 +5643,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5631,7 +5649,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      isEditingQueuedMessage={isEditingQueuedMessage}
                      onSubmitMessage={handleSubmitMessageStable}
                      onResume={onResume}
@@ -1192,6 +1380,49 @@ index b3e87773..c87757d0 100644
                      onInterrupt={handleInterruptPrimaryActionStable}
                      stopRef={footerStopRef}
                      compactBeforeSendTokens={props.resumeCompactionTokens}
+diff --git a/apps/web/src/components/chat/attachStoredVoiceRecording.ts b/apps/web/src/components/chat/attachStoredVoiceRecording.ts
+index c2d0a663..77cee179 100644
+--- a/apps/web/src/components/chat/attachStoredVoiceRecording.ts
++++ b/apps/web/src/components/chat/attachStoredVoiceRecording.ts
+@@ -17,9 +17,13 @@ export function attachStoredVoiceRecording(input: {
+   readonly wav: Uint8Array<ArrayBuffer>;
+   readonly addition: AttachmentAddition;
+   readonly fileStagingLimit: number | null;
++  readonly questionAttachmentCount?: number | undefined;
+   readonly pendingImports: ReadonlyMap<string, number>;
+ }): boolean {
+-  const target = resolveLiveComposerDraftTarget(input.target);
++  // A pending question can receive its first attachment before it has a composer draft.
++  // The voice session already checked that the original request is still open.
++  const question = input.questionAttachmentCount !== undefined;
++  const target = question ? input.target : resolveLiveComposerDraftTarget(input.target);
+   if (target === null) return false;
+   const file = recordingFile(input.wav);
+   if (input.fileStagingLimit === null || file.size > input.fileStagingLimit) return false;
+@@ -27,10 +31,11 @@ export function attachStoredVoiceRecording(input: {
+   const key = composerTargetKey(target);
+   const draft = store.getComposerDraft(target);
+   const reserved =
++    input.questionAttachmentCount ??
+     (draft?.images.length ?? 0) +
+-    (draft?.files.length ?? 0) +
+-    countPreparingComposerImages(key) +
+-    (input.pendingImports.get(key) ?? 0);
++      (draft?.files.length ?? 0) +
++      countPreparingComposerImages(key) +
++      (input.pendingImports.get(key) ?? 0);
+   if (reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return false;
+
+   const { committedIds } = store.addFiles(
+@@ -45,7 +50,7 @@ export function attachStoredVoiceRecording(input: {
+         file,
+       },
+     ],
+-    { addition: input.addition, appendReference: true },
++    { addition: input.addition, appendReference: !question },
+   );
+   if (committedIds.length === 0) return false;
+   saveVoiceRecording(file);
 diff --git a/apps/web/src/components/chat/ComposerFooterControls.tsx b/apps/web/src/components/chat/ComposerFooterControls.tsx
 index 190a1e1b..d051101f 100644
 --- a/apps/web/src/components/chat/ComposerFooterControls.tsx
