@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index ed0a592747..54d0d33653 100644
+index ed0a592747..4a30e4a061 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
 @@ -166,6 +166,7 @@ import * as Deferred from "effect/Deferred";
@@ -80,11 +80,14 @@ index ed0a592747..54d0d33653 100644
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -2828,9 +2867,114 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2828,9 +2867,135 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
            return;
        }
-+      if (message === undefined && !releaseHold) {
++      // Only this reservation's own timer may bypass its hold at expiry.
++      const timer = heldCompletionDeliveries.get(delivery.messageId)?.fiber;
++      const expired = timer === (yield* Effect.fiber);
++      if (message === undefined && !releaseHold && !expired) {
 +        // A waiting run has ended its turn. Only queued and live runs prevent an idle hold.
 +        const { runs, subagents } = yield* projectionStore.getThreadRecords(
 +          threadId,
@@ -94,18 +97,21 @@ index ed0a592747..54d0d33653 100644
 +            subagentIds: delivery.taskIds,
 +          },
 +        );
-+        // The cap counts from the first result. The reserved delivery and the finish times
-+        // survive a restart.
++        // A future finish time after clock rollback counts as now on recovery.
++        // Once armed, the timer owns the deadline regardless of further wall-clock changes.
 +        const now = DateTime.toEpochMillis(yield* DateTime.now);
++        const limitMs = 600_000;
 +        const remaining = Math.min(
++          limitMs,
 +          ...delivery.taskIds.map((taskId) => {
 +            const completedAt = subagents.find((task) => task.id === taskId)?.completedAt;
-+            return completedAt == null ? 0 : DateTime.toEpochMillis(completedAt) + 600_000 - now;
++            return completedAt == null ? 0 : DateTime.toEpochMillis(completedAt) + limitMs - now;
 +          }),
 +        );
-+        // Completed tasks stay unread, so a long history costs nothing.
++        // A recovery probe can precede a sibling's final update during a deadline retry.
++        // Leave the offer to that update or the timer so the probe cannot offer it twice.
 +        const unfinishedTasks =
-+          runs.length === 0 && remaining > 0
++          runs.length === 0 && (remaining > 0 || timer !== undefined)
 +            ? (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
 +                subagentRunIds: [parentRunId],
 +                subagentStatuses: [
@@ -135,17 +141,32 @@ index ed0a592747..54d0d33653 100644
 +          !subagents.some((task) => task.openQuestionRequestIds?.length) &&
 +          siblings.every((task) => task.status !== "waiting")
 +        ) {
++          const expire = threadDispatch.withLock(
++            threadId,
++            Effect.gen(function* () {
++              if (!heldCompletionDeliveries.has(delivery.messageId)) return;
++              yield* offerDelegatedCompletionDelivery(threadId, parentRunId);
++            }),
++          );
 +          const fiber =
-+            heldCompletionDeliveries.get(delivery.messageId)?.fiber ??
++            timer ??
 +            (yield* Effect.sleep(`${remaining} millis`).pipe(
++              // A failed read precedes the continuation worker's retry. Back off outside the lock.
 +              Effect.andThen(
-+                threadDispatch.withLock(
-+                  threadId,
-+                  Effect.gen(function* () {
-+                    if (!heldCompletionDeliveries.delete(delivery.messageId)) return;
-+                    yield* offerDelegatedCompletionDelivery(threadId, parentRunId);
++                expire.pipe(
++                  Effect.retry({
++                    while: (error) => error._tag === "ProjectionStoreReadError",
++                    schedule: Schedule.exponential("100 millis"),
++                    times: 3,
 +                  }),
 +                ),
++              ),
++              Effect.ensuring(
++                Effect.sync(() => {
++                  const held = heldCompletionDeliveries.get(delivery.messageId);
++                  if (held?.fiber === Fiber.getCurrent())
++                    heldCompletionDeliveries.delete(delivery.messageId);
++                }),
 +              ),
 +              Effect.catchCause((cause) =>
 +                Effect.logWarning("Failed to deliver held delegated completion", {
@@ -191,11 +212,11 @@ index ed0a592747..54d0d33653 100644
 +      // After the last read that can fail, so a failed release keeps its timer.
 +      const heldDelivery = heldCompletionDeliveries.get(delivery.messageId);
 +      heldCompletionDeliveries.delete(delivery.messageId);
-+      if (heldDelivery !== undefined) yield* Fiber.interrupt(heldDelivery.fiber);
++      if (heldDelivery !== undefined && !expired) yield* Fiber.interrupt(heldDelivery.fiber);
        const providerThread =
          parentRun.providerThreadId === null
            ? undefined
-@@ -2855,6 +2999,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2855,6 +3020,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        });
      });
  
@@ -219,7 +240,7 @@ index ed0a592747..54d0d33653 100644
    const offerDelegatedCompletionDeliveries =
      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
      Effect.fnUntraced(function* (threadId: ThreadId) {
-@@ -19243,6 +19404,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19243,6 +19425,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                  },
                ]),
          ]);
@@ -228,7 +249,7 @@ index ed0a592747..54d0d33653 100644
          return;
        }
        // A follow-up ends with the work it awaits, as the original task does. A cancelled task
-@@ -19523,8 +19686,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19523,8 +19707,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
        yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
  
@@ -248,7 +269,7 @@ index ed0a592747..54d0d33653 100644
        }
      },
    );
-@@ -21223,13 +21395,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -21223,13 +21416,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      ) {
        yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.threadId));
      }
@@ -291,7 +312,7 @@ index ed0a592747..54d0d33653 100644
        // Resolving the last task of a steered wake can reserve a new one for a sibling.
        ((command.type === "delegated_task.completion-delivery.acknowledge" ||
          command.type === "delegated_task.completion-delivery.dispose") &&
-@@ -22020,6 +22217,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -22020,6 +22238,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      }
    });
  
@@ -342,7 +363,7 @@ index ed0a592747..54d0d33653 100644
      // Settle unread steers first. Stop can discard one without another run update to notify the parent.
      yield* projectionStore.getRecoveryThreadIds("unread-steers").pipe(
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index be2173f6cf..a707c85165 100644
+index be2173f6cf..d51323dd0d 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -55,6 +55,7 @@ import type {
@@ -362,7 +383,7 @@ index be2173f6cf..a707c85165 100644
  import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
  
  const layerProjectSetupScriptRunnerNoScript = Layer.succeed(
-@@ -7296,3 +7299,1234 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
+@@ -7296,3 +7299,1278 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
      );
    },
  );
@@ -691,6 +712,23 @@ index be2173f6cf..a707c85165 100644
 +  test.offer.mock.calls.flatMap(([request]) =>
 +    request.threadId === test.threadId ? [request] : [],
 +  );
++
++const failNoticeDeadlineRead = (test: NoticeHoldTest) =>
++  Effect.gen(function* () {
++    const store = yield* ProjectionStore.ProjectionStoreV2;
++    const read = vi
++      .spyOn(store, "getThreadRecords")
++      .mockReturnValueOnce(
++        Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId: test.threadId })),
++      );
++    try {
++      yield* TestClock.adjust("1 second");
++      assert.equal(read.mock.calls[0]?.[0], test.threadId);
++      assert.lengthOf(noticeOffers(test), 0);
++    } finally {
++      read.mockRestore();
++    }
++  });
 +
 +const offeredRunIds = (test: Pick<NoticeHoldTest, "offer" | "threadId">) =>
 +  noticeOffers(test).map((request) => request.delegatedCompletion?.parentRunId);
@@ -1127,12 +1165,13 @@ index be2173f6cf..a707c85165 100644
 +  );
 +
 +  it.effect.each([
++    { elapsed: 0, finished: 1, future: true },
 +    { elapsed: 30, finished: 1 },
 +    { elapsed: 610, finished: 1 },
 +    { elapsed: 30, finished: 2 },
 +  ])(
 +    "restores the saved hold after a restart at $elapsed seconds with $finished finished",
-+    ({ elapsed, finished }) =>
++    ({ elapsed, finished, future }) =>
 +      Effect.gen(function* () {
 +        const key = `notice-hold-restart-${elapsed}-${finished}`;
 +        const test = yield* seedNoticeHold(key, finished + 1);
@@ -1155,7 +1194,7 @@ index be2173f6cf..a707c85165 100644
 +                  ...parent.subagents.find((task) => task.id === taskId)!,
 +                  status: "completed" as const,
 +                  result: "Finished before restart.",
-+                  completedAt: DateTime.add(test.now, { seconds: index * 20 }),
++                  completedAt: DateTime.add(test.now, { seconds: future ? 300 : index * 20 }),
 +                  completionDelivery: { state: "claimed" as const, observedByRunId: null },
 +                },
 +              })),
@@ -1187,9 +1226,16 @@ index be2173f6cf..a707c85165 100644
 +            assert.lengthOf(noticeOffers(test), 0);
 +            yield* TestClock.adjust(`${599 - elapsed} seconds`);
 +            assert.lengthOf(noticeOffers(test), 0);
-+            yield* TestClock.adjust("1 second");
++            if (future) {
++              yield* failNoticeDeadlineRead(test);
++              yield* TestClock.adjust("100 millis");
++            } else {
++              yield* TestClock.adjust("1 second");
++            }
 +          }
++          assert.lengthOf(noticeOffers(test), 1);
 +          assert.deepEqual(yield* test.deliver, taskIds);
++          if (future) yield* TestClock.adjust("600 seconds");
 +          assert.lengthOf(noticeOffers(test), 1);
 +        }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
 +      }),
@@ -1582,6 +1628,25 @@ index be2173f6cf..a707c85165 100644
 +    }),
 +  );
 +
++  it.effect("releases a failed sibling during deadline retry without a duplicate offer", () =>
++    Effect.gen(function* () {
++      const test = yield* seedNoticeHold("notice-hold-retry-sibling", 3);
++      yield* Effect.gen(function* () {
++        yield* test.complete(0);
++        yield* TestClock.adjust("599 seconds");
++        yield* failNoticeDeadlineRead(test);
++        yield* test.complete(1, "failed");
++        assert.lengthOf(noticeOffers(test), 1);
++        yield* TestClock.adjust("1 second");
++        assert.lengthOf(noticeOffers(test), 1);
++        assert.deepEqual(
++          yield* test.deliver,
++          test.children.slice(0, 2).map((child) => child.taskId),
++        );
++      }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
++    }),
++  );
++
 +  it.effect("delivers at 600 seconds while another child still runs", () =>
 +    Effect.gen(function* () {
 +      const test = yield* seedNoticeHold("notice-hold-limit", 2);
@@ -1597,3 +1662,120 @@ index be2173f6cf..a707c85165 100644
 +    }),
 +  );
 +});
+diff --git a/apps/server/stories/DelegatedTasks.story.ts b/apps/server/stories/DelegatedTasks.story.ts
+index 3d14f93f5e..a8db837e8e 100644
+--- a/apps/server/stories/DelegatedTasks.story.ts
++++ b/apps/server/stories/DelegatedTasks.story.ts
+@@ -7,14 +7,24 @@ import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+
+ const remoteChild = {
+   environmentId: EnvironmentId.make("box"),
+   threadId: Thread.ref("remote"),
+   label: "Box",
+ };
+
++// A running sibling keeps the idle parent asleep until the first result is ten minutes old.
++const waitForHeldWake = (parent: ReturnType<typeof Thread.ref>, priorRuns: number) => [
++  Story.advance("599 seconds"),
++  Story.runs(
++    parent,
++    Array.from({ length: priorRuns }, () => "completed" as const),
++  ),
++  Story.advance("1 second"),
++];
++
+ const askQuestion = (thread: Parameters<typeof Provider.userInputRequest>[0], id: string) => {
+   const request = Provider.userInputRequest(thread, { id, responseMode: "message" });
+   const questions = [{ id, header: id, question: `Which ${id}?`, options: [] }];
+   return Story.emit({
+     ...request,
+     build: (turn, ctx) =>
+       Effect.map(request.build(turn, ctx), (built) => ({
+@@ -399,15 +409,17 @@ describe("Spec: Delegated Completion Delivery", () => {
+         Story.runningTurn(parent, "ask about docs and build"),
+         Story.when(Thread.delegate(parent, "docs", { remoteChild })),
+         Story.when(Thread.delegate(parent, "build", { remoteChild })),
+         Story.emit(Provider.turnCompleted(parent)),
+         Story.when(
+           Thread.completeRemoteDelegated(parent, 1, RunId.make("run:build"), "BUILD_DONE"),
+         ),
++        waitForHeldWake(parent, 1),
+         Story.turnStarts(parent, /BUILD_DONE/),
++        Story.runs(parent, ["completed", "running"]),
+         Story.when(Thread.delegate(parent, "tests", { remoteChild })),
+
+         // The wake's own follow-up claims the reply that the first run also waits for.
+         Story.when(Thread.completeRemoteDelegated(parent, 2, answer, "BOTH_DONE")),
+         Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+         Story.when(Thread.completeRemoteDelegated(parent, 0, answer, "BOTH_DONE")),
+@@ -647,15 +659,17 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
+         Story.emit(Provider.assistantMessage(child, "INTERIM")),
+         Story.emit(Provider.turnCompleted(child)),
+
+         Story.when(Thread.send(child, "one more note")),
+         Story.turnStarts(child, "one more note"),
+         Story.emit(Provider.assistantMessage(child, "NOTED")),
+         Story.emit(Provider.turnCompleted(child)),
++        waitForHeldWake(parent, 2),
+         Story.turnStarts(parent, /NOTED/),
++        Story.runs(parent, ["completed", "completed", "running"]),
+         Story.emit(Provider.turnCompleted(parent)),
+
+         Story.reconcile("startup"),
+         Story.turnStarts(child, /build/),
+         Story.projection(parent, (p) => {
+           assert.deepEqual(
+             p.subagents.map((task) => task.result),
+@@ -693,15 +707,17 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
+         Story.emit(Provider.assistantMessage(child, "INTERIM")),
+         Story.emit(Provider.turnCompleted(child)),
+
+         Story.when(Thread.send(child, "one more note")),
+         Story.turnStarts(child, "one more note"),
+         Story.emit(Provider.assistantMessage(child, "NOTED")),
+         Story.emit(Provider.turnCompleted(child)),
++        waitForHeldWake(parent, 2),
+         Story.turnStarts(parent, /NOTED/),
++        Story.runs(parent, ["completed", "completed", "running"]),
+         Story.emit(Provider.turnCompleted(parent)),
+
+         loseBackgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
+         Story.turnStarts(child, /build/),
+         Story.projection(parent, (p) => {
+           assert.deepEqual(
+             p.subagents.map((task) => task.result),
+@@ -746,15 +762,17 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
+
+         Story.when(
+           Thread.send(child, "one more note", second === undefined ? {} : { outputSchema: second }),
+         ),
+         Story.turnStarts(child, /one more note/),
+         Story.emit(Provider.assistantMessage(child, "NOTED")),
+         Story.emit(Provider.turnCompleted(child)),
++        waitForHeldWake(parent, 2),
+         Story.turnStarts(parent, /NOTED/),
++        Story.runs(parent, ["completed", "completed", "running"]),
+         Story.emit(Provider.turnCompleted(parent)),
+
+         Story.reconcile("startup"),
+         Story.turnStarts(child, /build/),
+         Story.projection(child, (p) => {
+           const rerun = p.runs.find((run) => run.restartContinuationOfRunId !== undefined);
+           assert.isDefined(rerun);
+@@ -1166,14 +1184,15 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
+             ]
+           : []),
+         Story.emit(Provider.backgroundTasks(parent, [{ taskId: "build", kind: "command" }])),
+         Story.emit(Provider.turnCompleted(parent)),
+         Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+         Story.emit(Provider.turnCompleted(child)),
+
++        ...(release === "sibling-finishes" ? waitForHeldWake(parent, 1) : []),
+         ...refuseWake,
+         Story.advance("5 seconds"),
+         ...(release === "refusal-clears"
+           ? // A restored setting lets the live process take the wake while its work still runs.
+             [Story.turnStarts(parent, /CHECKS_PASSED/)]
+           : release === "work-ends"
+             ? [
