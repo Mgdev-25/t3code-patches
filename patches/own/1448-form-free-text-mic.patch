@@ -62,7 +62,7 @@ index 9bebe0d1..3f677718 100644
            </View>
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx
 new file mode 100644
-index 00000000..ef829bef
+index 00000000..0c6bcf62
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.voice.test.tsx
 @@ -0,0 +1,221 @@
@@ -157,7 +157,7 @@ index 00000000..ef829bef
 +    </p>
 +  ),
 +}));
-+vi.mock("../../state/entities", () => ({
++vi.mock("./useLiveThreadLinkLabels", () => ({
 +  useLiveThreadLinkLabels: (markdown: string) => markdown,
 +}));
 +vi.mock("../../native/useOpenPullRequest", () => ({
