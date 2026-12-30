@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, matchesGlob, resolve } from "node:path";
 
 import {
   ambiguousHunk,
@@ -1109,5 +1109,102 @@ test("apply allows explicit manual --skip override while still failing closed on
     assert.equal(skipAllResult.mobile, false);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("plan looks up the 31st nightly by exact tag and never promotes it to latest", (t) => {
+  const { root, store } = createApplyFixture([]);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const tag = "v0.1.10-nightly.20261101.1";
+  const page = Array.from({ length: 30 }, (_, i) =>
+    release(`v0.1.10-nightly.20261101.${31 - i}`, `2026-11-01T10:00:${String(31 - i).padStart(2, "0")}Z`),
+  );
+  writeFileSync(join(root, "page"), page.map((item) => JSON.stringify(item)).join("\n"));
+  writeFileSync(join(root, "gh"), `#!/bin/sh
+case "$*" in
+  "api repos/pingdotgg/t3code/releases?per_page=30 "*) cat ../page ;;
+  "api repos/pingdotgg/t3code/releases/tags/${tag} "*) cat ../exact ;;
+  "api --paginate repos/test/store/releases?per_page=100 "*) ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o755 });
+  const plan = (requested: string) => spawnSync(process.execPath, [STORE_SCRIPT, "plan", "--tag", requested, "--out", "plan.json"], {
+    cwd: store, encoding: "utf8", env: { PATH: `${root}:/usr/bin`, GITHUB_REPOSITORY: "test/store" },
+  });
+
+  // No fallback for the default or a page-one match. A real lookup error must fail closed.
+  assert.equal(JSON.parse(plan("").stdout).latest, true);
+  assert.equal(JSON.parse(plan(page[1]!.tagName).stdout).latest, false);
+  assert.equal(plan(tag).status, 1);
+  const old = release(tag, "2026-11-01T10:00:01Z");
+  for (const invalid of [{ ...old, isDraft: true }, { ...old, publishedAt: null }, page[0]]) {
+    writeFileSync(join(root, "exact"), JSON.stringify(invalid));
+    assert.match(plan(tag).stderr, /upstream has no published release/);
+  }
+  writeFileSync(join(root, "exact"), JSON.stringify(old));
+  assert.deepEqual(JSON.parse(plan(tag).stdout), { needed: true, tag, version: tag.slice(1), latest: false });
+});
+
+test("unknown exclusions fail before planning or applying, except PRs retired in this sync", (t) => {
+  const { root, src, store } = createApplyFixture([
+    { id: "1-clean", file: "patches/own/1-clean.patch", diff: CLEAN_SERVER_DIFF },
+  ]);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const run = (...args: string[]) => spawnSync(process.execPath, [STORE_SCRIPT, ...args, "--out", "result.json"], {
+    cwd: store, encoding: "utf8", env: { PATH: root },
+  });
+  for (const skip of ["1-cleen", "1-clean, 1-cleen, bad", "all,1-cleen"]) {
+    const plan = run("plan", "--skip", skip);
+    assert.equal(plan.status, 1);
+    assert.match(plan.stderr, /Unknown --skip patch IDs: 1-cleen/);
+    if (skip.includes("bad")) assert.match(plan.stderr, /1-cleen, bad/);
+  }
+  const apply = (...args: string[]) => run("apply", "--src", src, ...args);
+  assert.match(apply("--skip", "1-cleen").stderr, /Unknown --skip patch IDs: 1-cleen/);
+  assert.equal(readFileSync(join(src, "apps/server/src/app.ts"), "utf8"), "export const value = 1;\n");
+  writeFileSync(join(store, "notices.json"), JSON.stringify([{ kind: "merged", pr: 42 }, { kind: "closed", pr: 41 }]));
+  assert.match(apply("--skip", "pr-41", "--notices", "notices.json").stderr, /Unknown --skip patch IDs: pr-41/);
+  const retired = apply("--skip", "pr-42,1-clean", "--notices", "notices.json");
+  assert.equal(retired.status, 0, retired.stderr);
+  assert.deepEqual(JSON.parse(retired.stdout).skipped.map((item: { id: string }) => item.id), ["1-clean"]);
+});
+
+test("a spaced mobile filename selects its build alone and alongside a server patch", (t) => {
+  const path = "apps/mobile/src/New Panel.tsx";
+  const mobile = `diff --git a/${path} b/${path}
+new file mode 100644
+--- /dev/null
++++ b/${path}
+@@ -0,0 +1 @@
++export const panel = true;
+`;
+  for (const server of [false, true]) {
+    const diff = server ? CLEAN_SERVER_DIFF + mobile : mobile;
+    const { root, store, src } = createApplyFixture([{ id: "panel", file: "patches/own/panel.patch", diff }]);
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const result = JSON.parse(execFileSync(process.execPath, [STORE_SCRIPT, "apply", "--src", src, "--out", "apply.json"], {
+      cwd: store, encoding: "utf8", env: cleanEnv(),
+    }));
+    assert.equal(result.mobile, true);
+    assert.equal(result.server, server);
+    assert.equal(readFileSync(join(src, path), "utf8"), "export const panel = true;\n");
+  }
+  assert.deepEqual(partsOf(patchPaths("diff --git a/docs/old guide.md b/docs/new guide.md\n")), []);
+  assert.throws(() => patchPaths(mobile + 'diff --git "a/x" "b/x"\n'), /unsupported Git diff header/);
+  assert.throws(() => patchPaths("diff --git a/b b/x b/y\n"), /unsupported Git diff header/);
+});
+
+test("publish downloads the plan, apply receipts and final products without the desktop input", () => {
+  const workflow = readFileSync(NIGHTLY_WORKFLOW, "utf8");
+  const publish = workflow.slice(workflow.indexOf("\n  publish:"));
+  const pattern = /actions\/download-artifact@v4\s+with:\s+pattern: "(.+)"/.exec(publish)?.[1];
+  assert.ok(pattern);
+  assert.match(workflow, /actions\/download-artifact@v4\s+with:\s+name: desktop-bundle/);
+  const server = ["server", "server-arm64", "desktop", "apply-ok-server", "apply-ok-server-arm64", "apply-ok-desktop"];
+  const phone = ["android", "apply-ok-android"];
+  for (const products of [[...server, ...phone], server, phone, ["apply-ok-server"], []]) {
+    const required = ["plan", ...products];
+    const uploaded = products.includes("server") ? [...required, "desktop-bundle"] : required;
+    assert.deepEqual(uploaded.filter((name) => matchesGlob(name, pattern)), required);
   }
 });

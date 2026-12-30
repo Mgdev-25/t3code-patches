@@ -70,9 +70,10 @@ jobs:
         name: Pick the nightly
         env:
           TAG: ${{ inputs.tag }}
+          SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
           REPLACE: ${{ inputs.replace && '--replace' || '' }}
         run: |
-          node scripts/store.ts plan --out "$RUNNER_TEMP/plan.json" ${TAG:+--tag "$TAG"} $REPLACE
+          node scripts/store.ts plan --out "$RUNNER_TEMP/plan.json" --skip "$SKIP" ${TAG:+--tag "$TAG"} $REPLACE
           jq -r '"needed=\(.needed)", "tag=\(.tag)", "version=\(.version)"' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
 
       - name: Drop merged PRs from the list
@@ -115,7 +116,7 @@ jobs:
         env:
           SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
-          node scripts/store.ts apply --src "$RUNNER_TEMP/upstream" --out "$RUNNER_TEMP/apply.json" --skip "$SKIP"
+          node scripts/store.ts apply --src "$RUNNER_TEMP/upstream" --out "$RUNNER_TEMP/apply.json" --skip "$SKIP" --notices "$RUNNER_TEMP/notices.json"
           jq -r '"server=\(.server)", "mobile=\(.mobile)"' "$RUNNER_TEMP/apply.json" >> "$GITHUB_OUTPUT"
 
       - name: Save the plan
@@ -167,7 +168,7 @@ jobs:
         env:
           SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
-          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-server.json" --skip "$SKIP"
+          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-server.json" --skip "$SKIP" --notices "$RUNNER_TEMP/plan/notices.json"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-server.json")
 
       - name: Upload patch apply verification
@@ -303,7 +304,7 @@ jobs:
         env:
           SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
-          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-server-arm64.json" --skip "$SKIP"
+          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-server-arm64.json" --skip "$SKIP" --notices "$RUNNER_TEMP/plan/notices.json"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-server-arm64.json")
 
       - name: Upload patch apply verification
@@ -426,7 +427,7 @@ jobs:
         env:
           SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
-          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-desktop.json" --skip "$SKIP"
+          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-desktop.json" --skip "$SKIP" --notices "$RUNNER_TEMP/plan/notices.json"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-desktop.json")
 
       - name: Upload patch apply verification
@@ -545,7 +546,7 @@ jobs:
         env:
           SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
         run: |
-          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-android.json" --skip "$SKIP"
+          node scripts/store.ts apply --src "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/apply-android.json" --skip "$SKIP" --notices "$RUNNER_TEMP/plan/notices.json"
           diff <(jq -S .applied "$RUNNER_TEMP/plan/apply.json") <(jq -S .applied "$RUNNER_TEMP/apply-android.json")
 
       - name: Upload patch apply verification
@@ -673,6 +674,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          pattern: "{plan,apply-ok-*,server,server-arm64,desktop,android}"
           path: ${{ runner.temp }}/in
 
       - name: Verify build-stage patch apply
