@@ -19,13 +19,12 @@ Shell issue 1407.
  create mode 100644 apps/mobile/plugins/withAndroidNewIntentLink.test.mjs
 
 diff --git a/apps/mobile/app.config.ts b/apps/mobile/app.config.ts
-index 97fe5cf977..74af45cfa5 100644
+index f87c0b02..f46abbad 100644
 --- a/apps/mobile/app.config.ts
 +++ b/apps/mobile/app.config.ts
-@@ -473,7 +473,8 @@ const config: ExpoConfig = {
-     // MainActivity mods run in reverse order; extend the tablet-orientation override.
-     "./plugins/withAndroidWindowDisplayMetrics.cjs",
+@@ -494,6 +494,7 @@ const config: ExpoConfig = {
      "./plugins/withAndroidTabletOrientation.cjs",
+     "./plugins/withAndroidHardwareKeyboard.cjs",
      "./plugins/withAndroidFreshLaunchIntent.cjs",
 +    "./plugins/withAndroidNewIntentLink.cjs",
      ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
