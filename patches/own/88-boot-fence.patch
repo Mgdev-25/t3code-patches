@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/mcp/LaunchNotices.test.ts b/apps/server/src/mcp/LaunchNotices.test.ts
-index f9de1c51996..488441191df 100644
+index f9de1c5199..488441191d 100644
 --- a/apps/server/src/mcp/LaunchNotices.test.ts
 +++ b/apps/server/src/mcp/LaunchNotices.test.ts
 @@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
@@ -51,7 +51,7 @@ index f9de1c51996..488441191df 100644
      }).pipe(
        Effect.provide(
 diff --git a/apps/server/src/mcp/LaunchNotices.ts b/apps/server/src/mcp/LaunchNotices.ts
-index 5d82bb2256c..7dec7b91223 100644
+index 5d82bb2256..7dec7b9122 100644
 --- a/apps/server/src/mcp/LaunchNotices.ts
 +++ b/apps/server/src/mcp/LaunchNotices.ts
 @@ -18,6 +18,7 @@ import * as Scope from "effect/Scope";
@@ -84,7 +84,7 @@ index 5d82bb2256c..7dec7b91223 100644
      const key = noticeKey(notice);
 diff --git a/apps/server/src/orchestration-v2/BootFence.test.ts b/apps/server/src/orchestration-v2/BootFence.test.ts
 new file mode 100644
-index 00000000000..f0265b9276e
+index 0000000000..f0265b9276
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/BootFence.test.ts
 @@ -0,0 +1,29 @@
@@ -119,7 +119,7 @@ index 00000000000..f0265b9276e
 +);
 diff --git a/apps/server/src/orchestration-v2/BootFence.ts b/apps/server/src/orchestration-v2/BootFence.ts
 new file mode 100644
-index 00000000000..1169e3e5223
+index 0000000000..1169e3e522
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/BootFence.ts
 @@ -0,0 +1,29 @@
@@ -153,7 +153,7 @@ index 00000000000..1169e3e5223
 +export const isBootFenced = (threadId: string | null) =>
 +  Effect.map(readBootFence, (fenced) => fenced(threadId));
 diff --git a/apps/server/src/orchestration-v2/EffectWorker.test.ts b/apps/server/src/orchestration-v2/EffectWorker.test.ts
-index dfb5bb37633..b98087bbe32 100644
+index dfb5bb3763..b98087bbe3 100644
 --- a/apps/server/src/orchestration-v2/EffectWorker.test.ts
 +++ b/apps/server/src/orchestration-v2/EffectWorker.test.ts
 @@ -44,6 +44,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
@@ -177,7 +177,7 @@ index dfb5bb37633..b98087bbe32 100644
          Exit.isFailure(yield* Effect.exit(executor.execute(effect, { willRetry: true }))),
        );
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 4820009dd60..dc0ebaffc8e 100644
+index c23629d362..8e43eeddfa 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
 @@ -185,6 +185,7 @@ import {
@@ -188,7 +188,7 @@ index 4820009dd60..dc0ebaffc8e 100644
  import { CheckpointServiceV2 } from "./CheckpointService.ts";
  import {
    CanRememberProjectApproval,
-@@ -2800,6 +2801,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2803,6 +2804,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        delayMs?: number,
        releaseHold = false,
      ): Effect.fn.Return<void, ProjectionStoreV2Error> {
@@ -197,7 +197,7 @@ index 4820009dd60..dc0ebaffc8e 100644
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -3482,6 +3485,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3485,6 +3488,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        },
      ) {
        if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
@@ -205,7 +205,7 @@ index 4820009dd60..dc0ebaffc8e 100644
        const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
          omitOlderCompletedRuns: true,
          keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
-@@ -4884,6 +4888,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -4887,6 +4891,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      });
      const unread = turnItems.filter((item) => item.type === "notification" || isUnreadSteer(item));
      if (unread.length === 0) return;
@@ -213,7 +213,7 @@ index 4820009dd60..dc0ebaffc8e 100644
      // Notification items keep the message's derived item id but omit the message id.
      const projection = yield* projectionStore.getThreadRecords(
        threadId,
-@@ -5058,8 +5063,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -5061,8 +5066,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
  
    const resumeQueuedRuns = Effect.gen(function* () {
      const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
@@ -225,7 +225,7 @@ index 4820009dd60..dc0ebaffc8e 100644
          if (!(yield* projectionStore.canStartQueuedRun(threadId))) return false;
          yield* threadDispatch.withLock(threadId, startNextQueuedRun(threadId));
 diff --git a/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts b/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
-index 3df0045b565..43819c19fa0 100644
+index 5588766795..d8ccdb692a 100644
 --- a/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
 @@ -37,6 +37,7 @@ import * as SqlClient from "effect/sql/SqlClient";
@@ -236,7 +236,7 @@ index 3df0045b565..43819c19fa0 100644
  import * as SqlitePersistence from "../persistence/Sqlite.ts";
  import * as ServerSettings from "../serverSettings.ts";
  import * as DelegateLaunches from "./DelegateLaunches.ts";
-@@ -1424,8 +1425,9 @@ it.effect("bounds runtime provider-thread reads by ownership and preserves recov
+@@ -1430,8 +1431,9 @@ it.effect("bounds runtime provider-thread reads by ownership and preserves recov
  );
  
  it.effect.each([
@@ -248,7 +248,7 @@ index 3df0045b565..43819c19fa0 100644
    Effect.gen(function* () {
      const projections = yield* ProjectionStore.ProjectionStoreV2;
      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
-@@ -1455,11 +1457,11 @@ it.effect.each([
+@@ -1461,11 +1463,11 @@ it.effect.each([
        },
      });
      const settledRun = yield* createRun(threadId, "completed", { providerThreadId });
@@ -262,7 +262,7 @@ index 3df0045b565..43819c19fa0 100644
      });
      yield* projections.apply({
        id: EventId.make(`event:${threadId}:roster`),
-@@ -1490,12 +1492,17 @@ it.effect.each([
+@@ -1496,12 +1498,17 @@ it.effect.each([
        },
      });
  
@@ -283,7 +283,7 @@ index 3df0045b565..43819c19fa0 100644
      assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
        { kind: "subagent", label: "sleep 150 (subagent agent)", id: "agent" },
 diff --git a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
-index cb7609fab04..31c79073172 100644
+index cb7609fab0..31c7907317 100644
 --- a/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts
 @@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
@@ -328,7 +328,7 @@ index cb7609fab04..31c79073172 100644
          Effect.gen(function* () {
            const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
-index fa0a7687cb7..3fd6e6022cb 100644
+index fa0a7687cb..3fd6e6022c 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts
 @@ -40,6 +40,7 @@ import * as Orchestrator from "./Orchestrator.ts";
@@ -355,7 +355,7 @@ index fa0a7687cb7..3fd6e6022cb 100644
        assert.deepEqual(yield* summaries, ["#12: checks passed"]);
  
 diff --git a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-index b59618d4d28..72cbcb10a72 100644
+index b59618d4d2..72cbcb10a7 100644
 --- a/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
 @@ -50,6 +50,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -377,7 +377,7 @@ index b59618d4d28..72cbcb10a72 100644
        const key = `${target.thread.projectId} ${threadPullRequestKeyOf(target.link)}`;
        if (trigger === "checks") {
 diff --git a/apps/server/src/orchestration-v2/RestartContinuation.ts b/apps/server/src/orchestration-v2/RestartContinuation.ts
-index 6626b1832fd..cf61810e0bb 100644
+index 6626b1832f..cf61810e0b 100644
 --- a/apps/server/src/orchestration-v2/RestartContinuation.ts
 +++ b/apps/server/src/orchestration-v2/RestartContinuation.ts
 @@ -17,6 +17,7 @@ import type {
@@ -397,7 +397,7 @@ index 6626b1832fd..cf61810e0bb 100644
      const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
      if (!enabled) return yield* skip("settings-unavailable");
 diff --git a/apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts b/apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts
-index 90842906e16..621e4340cf0 100644
+index 90842906e1..621e4340cf 100644
 --- a/apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts
 +++ b/apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts
 @@ -7,6 +7,7 @@ import * as DueHint from "../scheduling/DueHint.ts";
@@ -419,7 +419,7 @@ index 90842906e16..621e4340cf0 100644
          if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
            yield* orchestrator.autoArmLimitRecovery({
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 6ff13d2e84a..256c1f013a0 100644
+index 6ff13d2e84..256c1f013a 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -79,6 +79,8 @@ import { createAttachmentId } from "../attachmentStore.ts";
@@ -590,7 +590,7 @@ index 6ff13d2e84a..256c1f013a0 100644
    it.effect("groups two child ends 30 seconds apart into one notice run", () =>
      Effect.gen(function* () {
 diff --git a/apps/server/src/peer/RemoteDelegation.test.ts b/apps/server/src/peer/RemoteDelegation.test.ts
-index aa1bddff259..e4590f42283 100644
+index 2be121ed27..4120769064 100644
 --- a/apps/server/src/peer/RemoteDelegation.test.ts
 +++ b/apps/server/src/peer/RemoteDelegation.test.ts
 @@ -45,12 +45,14 @@ import * as Result from "effect/Result";
@@ -608,7 +608,7 @@ index aa1bddff259..e4590f42283 100644
  import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
  import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
  import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-@@ -2349,7 +2351,12 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
+@@ -2355,7 +2357,12 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
  it.effect("a linked question wakes its parent once and an answer withdraws the queued wake", () =>
    Effect.scoped(
      Effect.gen(function* () {
@@ -622,7 +622,7 @@ index aa1bddff259..e4590f42283 100644
        const run = (yield* a.orchestrator.getThreadProjection(remoteThreadId)).runs[0]!;
        const now = yield* DateTime.now;
        const request = {
-@@ -2375,6 +2382,17 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
+@@ -2381,6 +2388,17 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
          payload: request,
        } as const;
        yield* a.sink.write({ events: [event] });
@@ -641,7 +641,7 @@ index aa1bddff259..e4590f42283 100644
          threadId: parentThreadId,
          afterSequence: 0,
 diff --git a/apps/server/src/peer/RemoteDelegation.ts b/apps/server/src/peer/RemoteDelegation.ts
-index b5d47ccc883..b5baef56aae 100644
+index b5d47ccc88..b5baef56aa 100644
 --- a/apps/server/src/peer/RemoteDelegation.ts
 +++ b/apps/server/src/peer/RemoteDelegation.ts
 @@ -51,6 +51,7 @@ import {
@@ -663,7 +663,7 @@ index b5d47ccc883..b5baef56aae 100644
      const remote = task?.remoteChild;
      if (remote === undefined || task?.result !== null) return;
 diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts
-index 4c109057f8c..4e16815e5d8 100644
+index 4c109057f8..4e16815e5d 100644
 --- a/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts
 +++ b/apps/server/src/scheduledTasks/ScheduledTaskService.test.ts
 @@ -51,6 +51,7 @@ import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
@@ -758,7 +758,7 @@ index 4c109057f8c..4e16815e5d8 100644
  );
  
 diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.ts
-index fe95224ab2f..b2fb79e070e 100644
+index fe95224ab2..b2fb79e070 100644
 --- a/apps/server/src/scheduledTasks/ScheduledTaskService.ts
 +++ b/apps/server/src/scheduledTasks/ScheduledTaskService.ts
 @@ -65,6 +65,7 @@ import * as Semaphore from "effect/Semaphore";
@@ -805,7 +805,7 @@ index fe95224ab2f..b2fb79e070e 100644
                  yield* markDeliveryFailed(entry.delivery_id, PROMPT_TOO_LONG);
                  yield* releaseFailedDelivery(entry.delivery_id);
 diff --git a/apps/server/src/scheduledTasks/ScheduledTaskService.webhook.test.ts b/apps/server/src/scheduledTasks/ScheduledTaskService.webhook.test.ts
-index 312469efaef..8bf175ae4b9 100644
+index 312469efae..8bf175ae4b 100644
 --- a/apps/server/src/scheduledTasks/ScheduledTaskService.webhook.test.ts
 +++ b/apps/server/src/scheduledTasks/ScheduledTaskService.webhook.test.ts
 @@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
@@ -841,7 +841,7 @@ index 312469efaef..8bf175ae4b9 100644
          );
        }),
 diff --git a/apps/server/src/workflows/WorkflowAgentThreads.ts b/apps/server/src/workflows/WorkflowAgentThreads.ts
-index 6d881582bfb..836ba3d2338 100644
+index 6d881582bf..836ba3d233 100644
 --- a/apps/server/src/workflows/WorkflowAgentThreads.ts
 +++ b/apps/server/src/workflows/WorkflowAgentThreads.ts
 @@ -25,6 +25,7 @@ import * as Option from "effect/Option";
@@ -867,7 +867,7 @@ index 6d881582bfb..836ba3d2338 100644
            .sendToThread({
              projectId: shell.projectId,
 diff --git a/apps/server/src/workflows/WorkflowAgents.ts b/apps/server/src/workflows/WorkflowAgents.ts
-index 49d44fd90e2..13398df35b7 100644
+index 49d44fd90e..13398df35b 100644
 --- a/apps/server/src/workflows/WorkflowAgents.ts
 +++ b/apps/server/src/workflows/WorkflowAgents.ts
 @@ -19,6 +19,8 @@ export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()
@@ -880,7 +880,7 @@ index 49d44fd90e2..13398df35b7 100644
  ) {
    override get message(): string {
 diff --git a/apps/server/src/workflows/Workflows.test.ts b/apps/server/src/workflows/Workflows.test.ts
-index ea9edc28899..df2ee284351 100644
+index ea9edc2889..df2ee28435 100644
 --- a/apps/server/src/workflows/Workflows.test.ts
 +++ b/apps/server/src/workflows/Workflows.test.ts
 @@ -651,6 +651,7 @@ const fakeAgents = () => {
@@ -953,7 +953,7 @@ index ea9edc28899..df2ee284351 100644
    Effect.gen(function* () {
      const { boot, agents } = yield* harness();
 diff --git a/apps/server/src/workflows/workflow.ts b/apps/server/src/workflows/workflow.ts
-index 3a364e42d03..33f011f5988 100644
+index bc335b8618..9c7032901e 100644
 --- a/apps/server/src/workflows/workflow.ts
 +++ b/apps/server/src/workflows/workflow.ts
 @@ -34,7 +34,7 @@ import {
@@ -1015,7 +1015,7 @@ index 3a364e42d03..33f011f5988 100644
        (attempt) => Effect.andThen(unlessPaused, attempt),
 diff --git a/apps/server/testkit/BootFence.ts b/apps/server/testkit/BootFence.ts
 new file mode 100644
-index 00000000000..074908eadc0
+index 0000000000..074908eadc
 --- /dev/null
 +++ b/apps/server/testkit/BootFence.ts
 @@ -0,0 +1,14 @@
