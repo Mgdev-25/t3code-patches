@@ -1,7 +1,7 @@
 // Patch store for T3 Code. One script with no model, run by .github/workflows/nightly.yml.
 //
 // Commands:
-//   plan    --out <file> [--tag <tag>] [--replace] [--skip a,b]   pick the upstream nightly to publish
+//   plan    --out <file> [--tag <tag> [--replace] | --fix] [--skip a,b]   pick the upstream base to publish
 //   sync    --tag <tag> --notices <file>             drop merged PRs from patches.json
 //   apply   --src <dir> --out <file> [--skip a,b] [--notices <file>]    apply the list to an upstream checkout
 //   marker  --archive <file> --report <file>         put PATCHES.json in a built server archive
@@ -12,7 +12,8 @@
 //   report  --plan <f> --apply <f> --notices <f> --server <state> [--server-arm64 <state>]
 //           --android <state> --desktop <state> [--desktop-from <tag>] [--upstream-notes <f>]
 //           [--prev-report <f>] --out <dir>
-//   prune   --keep-days <n>                          delete store releases older than n days
+//   version-code --version <v>                       the Android versionCode of a store version
+//   prune   --keep-days <n>                          delete old store releases, keep the last stable bases
 //
 // Each command prints one JSON line. The pure functions below have tests in store.test.ts.
 
@@ -36,6 +37,17 @@ import { pathToFileURL } from "node:url";
 export const UPSTREAM = "pingdotgg/t3code";
 export const MAX_OWN_PATCHES = 30;
 export const NIGHTLY_TAG = /^v(\d+\.\d+\.\d+-nightly\.\d{8}\.\d+)$/;
+export const STABLE_TAG = /^v\d+\.\d+\.\d+$/;
+/**
+ * The store tag of a fix build: the upstream tag of its base plus 2 digits, so …7100 gives …710001.
+ * Upstream builds have 4 or 5 digits. This form is no longer clear when they reach 100000.
+ */
+const FIX_TAG = /^(v\d+\.\d+\.\d+-nightly\.\d{8}\.\d{4,})(0[1-9]|[1-9]\d)$/;
+const MAX_FIXES = 99;
+/** The stable bases whose releases and fixes stay, whatever their age. */
+const KEEP_STABLE_BASES = 2;
+const UPSTREAM_PAGES = 5;
+const FULL_SHA = /^[0-9a-f]{40}$/;
 const MIGRATIONS_DIR = "apps/server/src/persistence/Migrations/";
 
 export interface UpstreamEntry {
@@ -94,13 +106,22 @@ export interface Release {
   readonly tagName: string;
   readonly publishedAt: string;
   readonly isDraft?: boolean;
+  /** The target commit. Upstream always sets the full SHA on its stables and nightlies. */
+  readonly commit?: string;
 }
 
+/**
+ * A build has 2 identities. `tag` is the upstream tag: the source, upstream's archives and the merged
+ * PRs. `version` is the store version: our release tag `v<version>`, packages and archives. They differ
+ * only for a fix build.
+ */
 export interface Plan {
   readonly needed: boolean;
   readonly tag: string;
   readonly version: string;
   readonly latest: boolean;
+  /** Why no build is needed. */
+  readonly reason?: string;
 }
 
 export interface PrState {
@@ -296,52 +317,150 @@ export function refusalOf(paths: ReadonlyArray<string>): string | undefined {
     : undefined;
 }
 
+/** The upstream tag and the fix number of a store tag. A base build has fix 0. */
+export function splitStoreTag(tag: string): { readonly upstreamTag: string; readonly fix: number } {
+  const match = FIX_TAG.exec(tag);
+  return match === null ? { upstreamTag: tag, fix: 0 } : { upstreamTag: match[1]!, fix: Number(match[2]) };
+}
+
+/** The Android versionCode: base build x 100 + fix number. Android refuses a lower one. */
+export function androidVersionCode(version: string): number {
+  if (!NIGHTLY_TAG.test(`v${version}`)) throw new Error(`${version} is not a store version`);
+  const { upstreamTag, fix } = splitStoreTag(`v${version}`);
+  return nightlyKey(upstreamTag)[4]! * 100 + fix;
+}
+
+const isPublished = (release: Release): boolean => !release.isDraft && Boolean(release.publishedAt);
+
+const isStableTwin = (nightly: Release, upstream: ReadonlyArray<Release>): boolean =>
+  FULL_SHA.test(nightly.commit ?? "") &&
+  upstream.some(
+    (release) => STABLE_TAG.test(release.tagName) && isPublished(release) && release.commit === nightly.commit,
+  );
+
+/** The newest stable of upstream, or an error. A bad read must never look like "no twin". */
+function checkedStable(stable: Release | undefined): Release {
+  if (stable === undefined || !STABLE_TAG.test(stable.tagName) || !isPublished(stable)) {
+    throw new Error(`upstream's latest release ${stable?.tagName ?? "(none)"} is not a published stable`);
+  }
+  if (!FULL_SHA.test(stable.commit ?? "")) throw new Error(`${stable.tagName} names no commit`);
+  return stable;
+}
+
+/** The highest nightly with the commit of a stable, or undefined. */
+const twinOf = (stable: Release, nightlies: ReadonlyArray<Release>): string | undefined =>
+  nightlies
+    .filter((release) => release.commit === stable.commit)
+    .map((release) => release.tagName)
+    .sort(compareNightly)
+    .at(-1);
+
 /**
- * The nightly to publish. With no `tag`, the newest published upstream nightly. It is needed
- * when the store has no release of it yet, or when `replace` asks to publish it again.
+ * The upstream build to publish.
+ * - Default: the nightly with the commit of the newest stable. It is needed only when it is higher than
+ *   each store version, because an installed app never goes back.
+ * - `tag`: a manual choice of one nightly. `replace` publishes it again.
+ * - `fix`: the base of the highest store version again, with the patches of today and a higher version.
  */
 export function selectTarget(input: {
   readonly upstream: ReadonlyArray<Release>;
+  readonly stable?: Release;
   readonly lookup?: (tag: string) => Release;
   readonly store: ReadonlyArray<Release>;
   readonly tag?: string;
   readonly replace?: boolean;
+  readonly fix?: boolean;
 }): Plan {
   const nightlies = input.upstream
-    .filter((release) => !release.isDraft && release.publishedAt && NIGHTLY_TAG.test(release.tagName))
+    .filter((release) => isPublished(release) && NIGHTLY_TAG.test(release.tagName))
     .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
-  const newest = nightlies[0]?.tagName;
-  const tag = input.tag?.trim() || newest;
-  if (!tag) throw new Error("upstream has no published nightly");
-  const version = NIGHTLY_TAG.exec(tag)?.[1];
-  if (version === undefined) throw new Error(`${tag} is not a nightly tag`);
-  // An exact lookup can confirm an older manual choice, but must never promote it to latest.
-  const selected = nightlies.find((release) => release.tagName === tag) ?? input.lookup?.(tag);
-  if (selected?.tagName !== tag || selected.isDraft || !selected.publishedAt) {
-    throw new Error(`upstream has no published release ${tag}`);
+  if (nightlies.length === 0) throw new Error("upstream has no published nightly");
+  const highest = input.store
+    .map((release) => release.tagName)
+    .filter((tag) => NIGHTLY_TAG.test(tag))
+    .sort(compareNightly)
+    .at(-1);
+  const upstreamRelease = (tag: string): Release => {
+    // An exact lookup can confirm an older manual choice, but must never promote it to latest.
+    const release = nightlies.find((item) => item.tagName === tag) ?? input.lookup?.(tag);
+    if (release?.tagName !== tag || !isPublished(release)) {
+      throw new Error(`upstream has no published release ${tag}`);
+    }
+    return release;
+  };
+  const wanted = input.tag?.trim();
+
+  if (input.fix) {
+    if (wanted || input.replace) throw new Error("a fix build takes no tag and no replace");
+    if (highest === undefined) throw new Error("the store has no release to fix");
+    const { upstreamTag, fix } = splitStoreTag(highest);
+    if (fix >= MAX_FIXES) throw new Error(`${upstreamTag} already has ${MAX_FIXES} fixes`);
+    const tag = `${upstreamTag}${String(fix + 1).padStart(2, "0")}`;
+    if (splitStoreTag(tag).upstreamTag !== upstreamTag || compareNightly(tag, highest) <= 0) {
+      throw new Error(`${tag} is not a fix version higher than ${highest}`);
+    }
+    // A fix is higher than each nightly of its own date. So it would hide a stable that upstream
+    // still cuts from one of them. A later nightly rules that out.
+    const date = nightlyKey(upstreamTag)[3]!;
+    if (
+      !isStableTwin(upstreamRelease(upstreamTag), input.upstream) &&
+      !nightlies.some((release) => nightlyKey(release.tagName)[3]! > date)
+    ) {
+      throw new Error(`a fix of ${upstreamTag} must wait until upstream has a nightly with a later date`);
+    }
+    // The newest stable can already be out, on a nightly of that date, with no store build yet.
+    const twin = twinOf(checkedStable(input.stable), nightlies);
+    if (twin !== undefined && compareNightly(twin, highest) > 0 && compareNightly(tag, twin) > 0) {
+      throw new Error(`${tag} would hide the stable ${input.stable!.tagName}. Build ${twin} first`);
+    }
+    return { needed: true, tag: upstreamTag, version: tag.slice(1), latest: true };
   }
-  const published = input.store.some((release) => release.tagName === tag);
-  const newerInStore = input.store.some(
-    (release) => NIGHTLY_TAG.test(release.tagName) && compareNightly(release.tagName, tag) > 0,
-  );
+
+  if (wanted) {
+    const version = NIGHTLY_TAG.exec(wanted)?.[1];
+    if (version === undefined) throw new Error(`${wanted} is not a nightly tag`);
+    const release = upstreamRelease(wanted);
+    const needed = input.replace === true || !input.store.some((item) => item.tagName === wanted);
+    return {
+      needed,
+      tag: wanted,
+      version,
+      latest:
+        (wanted === nightlies[0]!.tagName || isStableTwin(release, input.upstream)) &&
+        (highest === undefined || compareNightly(highest, wanted) <= 0),
+      ...(needed ? {} : { reason: `not needed: the store has ${wanted}` }),
+    };
+  }
+
+  if (input.replace) throw new Error("replace needs a tag");
+  const stable = checkedStable(input.stable);
+  if (highest === undefined) throw new Error("the store release list has no release");
+  const twin = twinOf(stable, nightlies);
+  if (twin === undefined) {
+    const reason = `not needed: stable ${stable.tagName} has no nightly of the same commit`;
+    return { needed: false, tag: "", version: "", latest: false, reason };
+  }
+  const needed = compareNightly(twin, highest) > 0;
   return {
-    needed: !published || input.replace === true,
-    tag,
-    version,
-    latest: tag === newest && !newerInStore,
+    needed,
+    tag: twin,
+    version: twin.slice(1),
+    latest: needed,
+    ...(needed ? {} : { reason: `not needed: the store has ${highest}` }),
   };
 }
 
-/** Orders 2 nightly tags by date, then by build number. */
+/** Version core, date and build number of a nightly tag, in the order that compares. */
+function nightlyKey(tag: string): ReadonlyArray<number> {
+  const match = /^v(\d+)\.(\d+)\.(\d+)-nightly\.(\d{8})\.(\d+)$/.exec(tag);
+  if (match === null) throw new Error(`${tag} is not a nightly tag`);
+  return match.slice(1).map(Number);
+}
+
+/** Orders 2 nightly tags by version core, then by date, then by build number, as each updater does. */
 export function compareNightly(a: string, b: string): number {
-  const key = (tag: string) => {
-    const match = /-nightly\.(\d{8})\.(\d+)$/.exec(tag);
-    if (match === null) throw new Error(`${tag} is not a nightly tag`);
-    return [Number(match[1]), Number(match[2])] as const;
-  };
-  const [dateA, buildA] = key(a);
-  const [dateB, buildB] = key(b);
-  return dateA - dateB || buildA - buildB;
+  const keyB = nightlyKey(b);
+  return nightlyKey(a).map((part, index) => part - keyB[index]!).find((difference) => difference !== 0) ?? 0;
 }
 
 /**
@@ -388,18 +507,31 @@ export function syncEntries(input: {
   return { keep, notices };
 }
 
-/** Store releases to delete: nightlies older than `keepDays`, never the newest one. */
+/**
+ * Store releases to delete: those older than `keepDays`. The newest one always stays, and so does each
+ * release of the last 2 stable bases with their fixes. `upstream` tells which bases are stable.
+ */
 export function releasesToPrune(
   releases: ReadonlyArray<Release>,
   now: Date,
   keepDays: number,
+  upstream: ReadonlyArray<Release>,
 ): ReadonlyArray<string> {
   const nightlies = releases
     .filter((release) => NIGHTLY_TAG.test(release.tagName))
     .sort((a, b) => compareNightly(b.tagName, a.tagName));
   const cutoff = now.getTime() - keepDays * 24 * 60 * 60 * 1000;
+  const baseOf = (release: Release) => splitStoreTag(release.tagName).upstreamTag;
+  const twins = new Set(
+    upstream
+      .filter((release) => NIGHTLY_TAG.test(release.tagName) && isStableTwin(release, upstream))
+      .map((release) => release.tagName),
+  );
+  const stableBases = [...new Set(nightlies.map(baseOf))].filter((tag) => twins.has(tag));
+  const kept = new Set(stableBases.slice(0, KEEP_STABLE_BASES));
   return nightlies
     .slice(1)
+    .filter((release) => !kept.has(baseOf(release)))
     .filter((release) => Date.parse(release.publishedAt) < cutoff)
     .map((release) => release.tagName);
 }
@@ -511,6 +643,7 @@ export function checkAppUpdateYml(text: string, repo: string): ReadonlyArray<str
   return errors;
 }
 
+/** `version` is the store version and `upstreamTag` its base. They differ for a fix build. */
 export interface Report {
   readonly version: string;
   readonly upstreamTag: string;
@@ -969,7 +1102,7 @@ function storeRepo(): string {
   return repo;
 }
 
-const RELEASE_FIELDS = "{tagName: .tag_name, publishedAt: .published_at, isDraft: .draft}";
+const RELEASE_FIELDS = "{tagName: .tag_name, publishedAt: .published_at, isDraft: .draft, commit: .target_commitish}";
 
 function listReleases(repo: string): ReadonlyArray<Release> {
   const out = run("gh", [
@@ -1005,17 +1138,17 @@ function fileDigest(file: string): { readonly sha512: string; readonly size: num
   return { sha512: createHash("sha512").update(readFileSync(file)).digest("base64"), size: statSync(file).size };
 }
 
-function upstreamNightlies(): ReadonlyArray<Release> {
-  const out = run("gh", [
-    "api",
-    `repos/${UPSTREAM}/releases?per_page=30`,
-    "--jq",
-    `.[] | ${RELEASE_FIELDS}`,
-  ]);
-  return out
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .map((line) => JSON.parse(line) as Release);
+const readRelease = (path: string): Release =>
+  JSON.parse(run("gh", ["api", `repos/${UPSTREAM}/releases/${path}`, "--jq", RELEASE_FIELDS])) as Release;
+
+/** The newest 500 upstream releases. Upstream has more, so an empty page is a failed read, not the end. */
+function upstreamReleases(): ReadonlyArray<Release> {
+  return Array.from({ length: UPSTREAM_PAGES }, (_, index) => {
+    const path = `repos/${UPSTREAM}/releases?per_page=100&page=${index + 1}`;
+    const page = JSON.parse(run("gh", ["api", path, "--jq", `[.[] | ${RELEASE_FIELDS}]`])) as Release[];
+    if (page.length === 0) throw new Error(`read of ${path} gave no release`);
+    return page;
+  }).flat();
 }
 
 function prState(pr: number): PrState {
@@ -1165,12 +1298,16 @@ function main(argv: ReadonlyArray<string>) {
       const errors = validateList(list);
       if (errors.length > 0) throw new Error(errors.join("; "));
       checkSkip(list, parseSkipInput(argValue(args, "--skip")));
+      const tag = argValue(args, "--tag");
+      const fix = args.includes("--fix");
       const plan = selectTarget({
-        upstream: upstreamNightlies(),
-        lookup: (tag) => JSON.parse(run("gh", ["api", `repos/${UPSTREAM}/releases/tags/${tag}`, "--jq", RELEASE_FIELDS])),
+        upstream: upstreamReleases(),
+        ...(tag?.trim() ? {} : { stable: readRelease("latest") }),
+        lookup: (name) => readRelease(`tags/${name}`),
         store: listReleases(storeRepo()),
-        tag: argValue(args, "--tag"),
+        tag,
         replace: args.includes("--replace"),
+        fix,
       });
       writeJson(required(args, "--out"), plan);
       console.log(JSON.stringify(plan));
@@ -1330,10 +1467,14 @@ function main(argv: ReadonlyArray<string>) {
       console.log(JSON.stringify(report));
       return;
     }
+    case "version-code": {
+      console.log(androidVersionCode(required(args, "--version")));
+      return;
+    }
     case "prune": {
       const repo = storeRepo();
       const keepDays = Number(argValue(args, "--keep-days") ?? loadList().keepDays);
-      const tags = releasesToPrune(listReleases(repo), new Date(), keepDays);
+      const tags = releasesToPrune(listReleases(repo), new Date(), keepDays, upstreamReleases());
       for (const tag of tags) run("gh", ["release", "delete", tag, "--repo", repo, "--yes", "--cleanup-tag"]);
       console.log(JSON.stringify({ deleted: tags }));
       return;

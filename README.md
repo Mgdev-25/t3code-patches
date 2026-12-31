@@ -1,9 +1,10 @@
 # T3 Code patches
 
 Morgan's T3 server, his T3 desktop app on Linux and his second T3 Android app
-run each upstream T3 Code nightly plus a short list of chosen fixes. Shell issue
+run each upstream T3 Code stable plus a short list of chosen fixes. Shell issue
 [1411](https://github.com/Mgdev-25/shell/issues/1411) holds the plan and the
-decisions.
+decisions. Shell issue [2605](https://github.com/Mgdev-25/shell/issues/2605)
+holds the change from nightlies to stables.
 
 ## How it works
 
@@ -76,8 +77,9 @@ decisions.
     [t3code-patches issue 177](https://github.com/Mgdev-25/t3code-patches/issues/177).
 - `.github/workflows/nightly.yml` runs with no model. Its cron asks for a run
   every 30 minutes, but GitHub drops most of these runs. So the Shell timer
-  `patch-store-gate` on Morgan's PC also starts it for each new nightly with no
-  release. For each new upstream nightly it publishes the release `v<version>`:
+  `patch-store-gate` on Morgan's PC also starts it for each new stable with no
+  release. For each new upstream stable it publishes the release `v<version>`
+  of its base, as "Which build" below says:
   - the Linux x64 and arm64 server archives and `SHA256SUMS`. When a server patch applies,
     each is a native build with `PATCHES.json` in the top folder of the archive. Else it
     is a verified byte-for-byte copy of upstream's archive.
@@ -97,12 +99,51 @@ decisions.
 - Any active patch that fails to apply (or is refused) fails closed in the
   `plan` job so no degraded release is built or published. Only an explicit
   manual `workflow_dispatch` `skip` input leaves a patch out (still recorded in
-  `PATCHES.json`). When a nightly is blocked, `patch-store-gate` detects the
+  `PATCHES.json`). When a base is blocked, `patch-store-gate` detects the
   missing release after the grace period and wakes one repair chat following
   `REPAIR.md`.
-- A PR that upstream merged into the nightly leaves the list by itself. A PR
+- A PR that upstream merged into the base leaves the list by itself. A PR
   with a new head keeps its pin. A closed PR stays until Morgan decides.
-- Releases older than 10 days are deleted. The newest one stays.
+- Releases older than 10 days are deleted. The newest one stays, and so does
+  each release of the last 2 stable bases with their fixes.
+
+### Which build
+
+- **Base.** Upstream cuts a stable from the commit of a published nightly. The
+  store builds that nightly and keeps its version form, for example
+  `0.1.18-nightly.20261226.6805` for stable 0.1.18. A new base is built only when
+  it is higher than each version in the store, because an installed app never
+  goes back. The version core compares first, then the date, then the build.
+- **No twin.** A stable with no nightly of the same commit gets no build. The
+  run ends green with "not needed", and `patch-store-gate` wakes one chat. A
+  failed or empty read of a release list is an error, never "no twin".
+- **Fix build.** The person or chat that merges a patch change between 2 stables
+  starts it. It builds the base of the highest store version again, with the
+  patches of `main`:
+
+  ```bash
+  gh workflow run nightly.yml --repo Mgdev-25/t3code-patches -f fix=true
+  ```
+
+  - It has 2 identities. The upstream tag `…7100` serves the source, upstream's
+    archives and the merged-PR check. The store version `…710001`, then
+    `…710002`, serves the release tag, the packages, our archives and the update
+    manifest. `PATCHES.json` holds both, as `upstreamTag` and `version`.
+  - It is refused when its base is not the nightly of a stable and upstream has
+    no nightly with a later date yet. Its high build number would hide a stable
+    that upstream still cuts from a nightly of the same date.
+    It is also refused when it would hide a stable that is out and has no store
+    build yet. Build that stable first.
+  - It is published only when each of its jobs succeeds, and it is then the
+    latest release. A base takes at most 99 fixes.
+- **Manual base build.** The `tag` input builds one nightly that you name:
+
+  ```bash
+  gh workflow run nightly.yml --repo Mgdev-25/t3code-patches -f tag=v<version>
+  ```
+
+- **Android.** The `versionCode` is the base build x 100 plus the fix number:
+  710000 for base 7100, 710001 for its first fix.
 
 ### Antigravity steer and ACP recovery (Shell issue 1578)
 
@@ -176,7 +217,7 @@ does not clear the fence. Clearing does not replay a skipped restart continuatio
 
 ## Limits
 
-- An update click in the 10 to 60 minutes after a new upstream nightly can fail
+- An update click in the 10 to 60 minutes after a new upstream release can fail
   with HTTP 404. The server keeps its version. A later click works.
 - A `t3 update` from a shell without the variable installs the plain upstream
   build.
@@ -187,4 +228,9 @@ does not clear the fence. Clearing does not replay a skipped restart continuatio
 
 ```bash
 node --test scripts/*.test.ts
+python3 scripts/test_publish.py
 ```
+
+`scripts/fixtures/releases-2026-12-31.json` holds the real release lists of that
+day. The tests of `patch-store-gate` in Shell hold the same file, so the gate and
+`store.ts` choose the same base from the same data.
