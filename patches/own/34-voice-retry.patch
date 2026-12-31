@@ -1,6 +1,6 @@
 diff --git a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/FileVoiceRecorder.kt b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/FileVoiceRecorder.kt
 new file mode 100644
-index 00000000..c9e9e3ff
+index 00000000000..c9e9e3ffde2
 --- /dev/null
 +++ b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/FileVoiceRecorder.kt
 @@ -0,0 +1,478 @@
@@ -483,7 +483,7 @@ index 00000000..c9e9e3ff
 +  }
 +}
 diff --git a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt
-index 8daf10cc..56dfc557 100644
+index 45232f7cd03..17d3e3a083b 100644
 --- a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt
 +++ b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt
 @@ -25,6 +25,7 @@ class T3VoiceTranscriptionModule : Module() {
@@ -494,7 +494,7 @@ index 8daf10cc..56dfc557 100644
  
    override fun definition() = ModuleDefinition {
      Name("T3VoiceTranscription")
-@@ -90,6 +91,7 @@ class T3VoiceTranscriptionModule : Module() {
+@@ -98,6 +99,7 @@ class T3VoiceTranscriptionModule : Module() {
  
      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
        defineLiveRecorder()
@@ -502,7 +502,7 @@ index 8daf10cc..56dfc557 100644
      }
  
      AsyncFunction("cancel") { id: Int, promise: Promise ->
-@@ -100,8 +102,13 @@ class T3VoiceTranscriptionModule : Module() {
+@@ -108,8 +110,13 @@ class T3VoiceTranscriptionModule : Module() {
        }
      }
  
@@ -516,7 +516,7 @@ index 8daf10cc..56dfc557 100644
        scope.cancel()
      }
    }
-@@ -110,8 +117,48 @@ class T3VoiceTranscriptionModule : Module() {
+@@ -118,8 +125,48 @@ class T3VoiceTranscriptionModule : Module() {
      AsyncFunction("decodeRecording").Coroutine { uri: String ->
        val context = requireNotNull(appContext.reactContext)
        withContext(Dispatchers.IO) {
@@ -569,7 +569,7 @@ index 8daf10cc..56dfc557 100644
    }
 diff --git a/apps/mobile/modules/t3-voice-transcription/android/src/test/java/expo/modules/t3voicetranscription/FileVoiceRecorderTest.kt b/apps/mobile/modules/t3-voice-transcription/android/src/test/java/expo/modules/t3voicetranscription/FileVoiceRecorderTest.kt
 new file mode 100644
-index 00000000..3f6f5e07
+index 00000000000..3f6f5e07575
 --- /dev/null
 +++ b/apps/mobile/modules/t3-voice-transcription/android/src/test/java/expo/modules/t3voicetranscription/FileVoiceRecorderTest.kt
 @@ -0,0 +1,224 @@
@@ -798,7 +798,7 @@ index 00000000..3f6f5e07
 +  }
 +}
 diff --git a/apps/mobile/src/features/issues/IssueCommentComposer.tsx b/apps/mobile/src/features/issues/IssueCommentComposer.tsx
-index 9f7963bb..8b34c1b1 100644
+index 9f7963bb7a9..8b34c1b1493 100644
 --- a/apps/mobile/src/features/issues/IssueCommentComposer.tsx
 +++ b/apps/mobile/src/features/issues/IssueCommentComposer.tsx
 @@ -8,7 +8,7 @@ import {
@@ -871,7 +871,7 @@ index 9f7963bb..8b34c1b1 100644
                />
                {props.audiences ? (
 diff --git a/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
-index 966753e4..1579a378 100644
+index 7305c17aaa2..020b5b5963f 100644
 --- a/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
 +++ b/apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
 @@ -521,7 +521,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
@@ -901,7 +901,7 @@ index 966753e4..1579a378 100644
      disabled: saving,
    });
 diff --git a/apps/mobile/src/features/settings/components/ScheduledTaskPromptField.tsx b/apps/mobile/src/features/settings/components/ScheduledTaskPromptField.tsx
-index 66b4c1c7..f0decab0 100644
+index 66b4c1c709e..f0decab0a74 100644
 --- a/apps/mobile/src/features/settings/components/ScheduledTaskPromptField.tsx
 +++ b/apps/mobile/src/features/settings/components/ScheduledTaskPromptField.tsx
 @@ -90,6 +90,9 @@ export function ScheduledTaskPromptField(props: {
@@ -915,7 +915,7 @@ index 66b4c1c7..f0decab0 100644
        />
      </View>
 diff --git a/apps/mobile/src/features/settings/scheduled-task-editor-state.test.ts b/apps/mobile/src/features/settings/scheduled-task-editor-state.test.ts
-index 8c0c1dc5..10c81d63 100644
+index 8c0c1dc5008..10c81d639da 100644
 --- a/apps/mobile/src/features/settings/scheduled-task-editor-state.test.ts
 +++ b/apps/mobile/src/features/settings/scheduled-task-editor-state.test.ts
 @@ -2,8 +2,10 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -962,7 +962,7 @@ index 8c0c1dc5..10c81d63 100644
  
  describe("new scheduled task link", () => {
 diff --git a/apps/mobile/src/features/settings/scheduled-task-editor-state.ts b/apps/mobile/src/features/settings/scheduled-task-editor-state.ts
-index 0937031f..8f7e8060 100644
+index 0937031fd3b..8f7e8060867 100644
 --- a/apps/mobile/src/features/settings/scheduled-task-editor-state.ts
 +++ b/apps/mobile/src/features/settings/scheduled-task-editor-state.ts
 @@ -7,6 +7,7 @@ import * as Atom from "effect/reactivity/Atom";
@@ -1025,7 +1025,7 @@ index 0937031f..8f7e8060 100644
    }
    startScheduledTaskEditor(null);
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.tsx b/apps/mobile/src/features/threads/QuestionAttachments.tsx
-index 15ce2ef9..749e38d5 100644
+index 15ce2ef92d8..749e38d5463 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.tsx
 @@ -46,8 +46,13 @@ import {
@@ -1160,7 +1160,7 @@ index 15ce2ef9..749e38d5 100644
        />
      </View>
 diff --git a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
-index b59e8da1..15e24007 100644
+index b59e8da16db..15e24007c5d 100644
 --- a/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 +++ b/apps/mobile/src/features/threads/QuestionAttachments.voice.test.tsx
 @@ -13,6 +13,7 @@ type VoiceInput = {
@@ -1294,8 +1294,7 @@ index b59e8da1..15e24007 100644
        stop: () => {
          harness.stopped++;
          harness.events.push("voice.stop");
-@@ -525,4 +587,170 @@ it("keeps typed text when a saved answer loads later", () => {
-   expect(screen.input().value).toBe("typed now");
+@@ -526,3 +588,169 @@ it("keeps typed text when a saved answer loads later", () => {
  
    screen.unmount();
  });
@@ -1466,10 +1465,10 @@ index b59e8da1..15e24007 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/threads/ThreadComposer.tsx b/apps/mobile/src/features/threads/ThreadComposer.tsx
-index 7e22af93..a3fa854e 100644
+index 70288060b35..14524c434c8 100644
 --- a/apps/mobile/src/features/threads/ThreadComposer.tsx
 +++ b/apps/mobile/src/features/threads/ThreadComposer.tsx
-@@ -667,6 +667,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+@@ -673,6 +673,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
          floating={!showsCommandMenu}
          error={voiceInput.state.error}
          code={voiceInput.state.errorCode}
@@ -1480,7 +1479,7 @@ index 7e22af93..a3fa854e 100644
        />
      ) : null;
 diff --git a/apps/mobile/src/features/voice-input/ComposerDictationControl.tsx b/apps/mobile/src/features/voice-input/ComposerDictationControl.tsx
-index 2e80c1f8..1a448e2d 100644
+index 2e80c1f850c..1a448e2dc70 100644
 --- a/apps/mobile/src/features/voice-input/ComposerDictationControl.tsx
 +++ b/apps/mobile/src/features/voice-input/ComposerDictationControl.tsx
 @@ -237,6 +237,9 @@ export function ComposerDictationError(props: {
@@ -1549,7 +1548,7 @@ index 2e80c1f8..1a448e2d 100644
      if (phase !== "error" || props.state.errorCode === "no-speech") return null;
      const closeInspectorSheet = use(InspectorSheetContext);
 diff --git a/apps/mobile/src/features/voice-input/GlobalVoiceInputControl.tsx b/apps/mobile/src/features/voice-input/GlobalVoiceInputControl.tsx
-index 8357645e..59cf33b4 100644
+index 8357645ed44..59cf33b4742 100644
 --- a/apps/mobile/src/features/voice-input/GlobalVoiceInputControl.tsx
 +++ b/apps/mobile/src/features/voice-input/GlobalVoiceInputControl.tsx
 @@ -52,6 +52,7 @@ function EdgeDictationPill() {
@@ -1615,7 +1614,7 @@ index 8357645e..59cf33b4 100644
            </>
 diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
 new file mode 100644
-index 00000000..736b7ebb
+index 00000000000..736b7ebbe8b
 --- /dev/null
 +++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
 @@ -0,0 +1,544 @@
@@ -2164,7 +2163,7 @@ index 00000000..736b7ebb
 +  }
 +});
 diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
-index 6228c188..02bc2baa 100644
+index 813c639b109..60971b14590 100644
 --- a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
 +++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
 @@ -1,7 +1,7 @@
@@ -2196,7 +2195,7 @@ index 6228c188..02bc2baa 100644
  import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
  import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
  import { VoiceInputSession } from "./voiceInputSession";
-@@ -37,6 +40,7 @@ import {
+@@ -38,6 +41,7 @@ import {
    voiceGrantAtom,
    voiceRouteAtom,
    voiceSpeechStatusAtom,
@@ -2204,7 +2203,7 @@ index 6228c188..02bc2baa 100644
  } from "./voiceDestination";
  import { subscribeAppActive } from "../../lib/appState";
  import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
-@@ -46,6 +50,14 @@ import {
+@@ -47,6 +51,14 @@ import {
    activateAudioSession,
    releaseAudioSession,
  } from "../../lib/audioSession";
@@ -2219,7 +2218,7 @@ index 6228c188..02bc2baa 100644
  
  // The native constructor expects platform-flattened options, as built by useAudioRecorder.
  const { ios: IOS_RECORDING_OPTIONS, android: ANDROID_RECORDING_OPTIONS } =
-@@ -55,10 +67,39 @@ const VOICE_RECORDING_OPTIONS = {
+@@ -56,10 +68,39 @@ const VOICE_RECORDING_OPTIONS = {
    sampleRate: RecordingPresets.HIGH_QUALITY.sampleRate,
    numberOfChannels: RecordingPresets.HIGH_QUALITY.numberOfChannels,
    bitRate: RecordingPresets.HIGH_QUALITY.bitRate,
@@ -2259,7 +2258,7 @@ index 6228c188..02bc2baa 100644
  function keepScreenAwake(tag: string): () => void {
    const activation = activateKeepAwakeAsync(tag);
    void activation.catch(() => {});
-@@ -135,6 +176,7 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -136,6 +177,7 @@ export const voiceInputAtom = Atom.make((get) => {
    let keepAwakeSequence = 0;
    let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
    let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
@@ -2267,7 +2266,7 @@ index 6228c188..02bc2baa 100644
    const permission = createVoiceRecordingPermission(() => {
      void session.controller.appMovedToBackground();
    });
-@@ -146,7 +188,7 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -147,7 +189,7 @@ export const voiceInputAtom = Atom.make((get) => {
      create: (destination) =>
        destination === "local"
          ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
@@ -2276,7 +2275,7 @@ index 6228c188..02bc2baa 100644
      onStatus: (status: RecordingStatus) => {
        session.controller.handleRecorderStatus({
          isFinished: status.isFinished,
-@@ -169,11 +211,26 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -170,11 +212,26 @@ export const voiceInputAtom = Atom.make((get) => {
        return preferredMicrophoneInput(inputs, order);
      },
    });
@@ -2305,7 +2304,7 @@ index 6228c188..02bc2baa 100644
      postProcess: postProcessVoiceTranscript,
      getTranscriber: () => {
        const route = registry.get(voiceRouteAtom);
-@@ -216,17 +273,125 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -217,17 +274,125 @@ export const voiceInputAtom = Atom.make((get) => {
      deleteRecording: (uri) => new File(uri).delete(),
      sampleRecording: () => {
        const status = recorder.getStatus();
@@ -2436,7 +2435,7 @@ index 6228c188..02bc2baa 100644
      const { rawAudio, state } = session.getSnapshot();
      if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
        session.controller.cancel();
-@@ -241,9 +406,44 @@ export const voiceInputAtom = Atom.make((get) => {
+@@ -242,9 +407,44 @@ export const voiceInputAtom = Atom.make((get) => {
        session.controller.cancel();
      }
    });
@@ -2483,7 +2482,7 @@ index 6228c188..02bc2baa 100644
    });
    return { session, audioLevels };
 diff --git a/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts b/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts
-index 73909653..dbe794a2 100644
+index 739096534d3..dbe794a2e8a 100644
 --- a/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts
 +++ b/apps/mobile/src/features/voice-input/environmentTranscriber.test.ts
 @@ -76,3 +76,33 @@ it("uploads an odd-length M4A intact and rechecks the grant after reading it", a
@@ -2521,7 +2520,7 @@ index 73909653..dbe794a2 100644
 +  expect(upload).toHaveBeenCalledOnce();
 +});
 diff --git a/apps/mobile/src/features/voice-input/environmentTranscriber.ts b/apps/mobile/src/features/voice-input/environmentTranscriber.ts
-index c205d585..387630e1 100644
+index c205d585a5e..387630e1896 100644
 --- a/apps/mobile/src/features/voice-input/environmentTranscriber.ts
 +++ b/apps/mobile/src/features/voice-input/environmentTranscriber.ts
 @@ -10,6 +10,7 @@ import type { SpeechUpload } from "@t3tools/shared/speech";
@@ -2605,7 +2604,7 @@ index c205d585..387630e1 100644
          },
        };
 diff --git a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.test.ts b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.test.ts
-index db407c85..79edf389 100644
+index db407c85e48..79edf38906c 100644
 --- a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.test.ts
 +++ b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.test.ts
 @@ -63,4 +63,34 @@ describe("createLazyVoiceRecorder", () => {
@@ -2644,7 +2643,7 @@ index db407c85..79edf389 100644
 +  });
  });
 diff --git a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
-index a4a9d462..feb7c1cf 100644
+index a4a9d462b97..feb7c1cffb7 100644
 --- a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
 +++ b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
 @@ -33,6 +33,7 @@ export interface NativeVoiceRecorder<TStatus, TRecorderState> {
@@ -2721,7 +2720,7 @@ index a4a9d462..feb7c1cf 100644
  }
 diff --git a/apps/mobile/src/features/voice-input/savedVoiceRecording.test.ts b/apps/mobile/src/features/voice-input/savedVoiceRecording.test.ts
 new file mode 100644
-index 00000000..b5d64279
+index 00000000000..b5d64279412
 --- /dev/null
 +++ b/apps/mobile/src/features/voice-input/savedVoiceRecording.test.ts
 @@ -0,0 +1,138 @@
@@ -2865,7 +2864,7 @@ index 00000000..b5d64279
 +});
 diff --git a/apps/mobile/src/features/voice-input/savedVoiceRecording.ts b/apps/mobile/src/features/voice-input/savedVoiceRecording.ts
 new file mode 100644
-index 00000000..9d7051e6
+index 00000000000..9d7051e6d4a
 --- /dev/null
 +++ b/apps/mobile/src/features/voice-input/savedVoiceRecording.ts
 @@ -0,0 +1,175 @@
@@ -3045,26 +3044,26 @@ index 00000000..9d7051e6
 +  });
 +}
 diff --git a/apps/mobile/src/features/voice-input/useVoiceInputController.ts b/apps/mobile/src/features/voice-input/useVoiceInputController.ts
-index a54b46d4..1c57f631 100644
+index 947136af776..a5e8dc7bae4 100644
 --- a/apps/mobile/src/features/voice-input/useVoiceInputController.ts
 +++ b/apps/mobile/src/features/voice-input/useVoiceInputController.ts
-@@ -13,6 +13,7 @@ import { selectedIssueKeyOf } from "../issues/issueParams";
- import { appAtomRegistry } from "../../state/atom-registry";
+@@ -16,6 +16,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
+ import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
  import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
  import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "./voiceDestination";
 +import type { PersistedVoiceRoute } from "./savedVoiceRecording";
  import { createVoiceInputTarget, type VoiceInputTarget } from "./voiceInputSession";
  
  const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
-@@ -30,6 +31,7 @@ export function useVoiceInputController(input: {
+@@ -33,6 +34,7 @@ export function useVoiceInputController(input: {
    readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
    readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
    readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 +  readonly retainWhileActive?: () => () => void;
  }) {
    const global = useGlobalVoiceInput();
-   const { session } = global;
-@@ -55,20 +57,28 @@ export function useVoiceInputController(input: {
+   const { session, disconnectedDestination } = global;
+@@ -61,36 +63,28 @@ export function useVoiceInputController(input: {
      }, [input.hidden, input.ownerKey, session]),
    );
  
@@ -3081,6 +3080,22 @@ index a54b46d4..1c57f631 100644
 -      !session.getSnapshot().focusedOwners.has(ownerKey)
 -    )
 -      return;
+-    if (!captured.recordingHandler && disconnectedDestination !== null) {
+-      // Never another machine or this device: the person chose where their audio goes.
+-      const openVoice = () => navigation.navigate("SettingsVoice");
+-      Dialog.alert(
+-        gt`${{ environment: disconnectedDestination }} is not connected.`,
+-        gt`Reconnect it, or choose another place to transcribe in Voice settings.`,
+-        [
+-          { text: gt`Cancel`, style: "cancel" },
+-          {
+-            text: gt`Voice settings`,
+-            onPress: () => (closeInspectorSheet ? closeInspectorSheet(openVoice) : openVoice()),
+-          },
+-        ],
+-      );
+-      return;
+-    }
 +    if (!mounted.current || !ownerKey || ownerKey !== input.ownerKey) return null;
      const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
 -    void session.start({
@@ -3104,7 +3119,7 @@ index a54b46d4..1c57f631 100644
        ...createVoiceInputTarget(
          ownerKey,
          captured.readDraftMessage,
-@@ -84,6 +94,8 @@ export function useVoiceInputController(input: {
+@@ -106,6 +100,8 @@ export function useVoiceInputController(input: {
        readResetGeneration: captured.readResetGeneration,
        waitForDraft: captured.waitForDraft,
        label: captured.label,
@@ -3113,12 +3128,11 @@ index a54b46d4..1c57f631 100644
        recordingHandler: captured.recordingHandler ?? null,
        open: () => {
          // The inspector's private stack can still report its thread after the pane closes.
-@@ -120,16 +132,36 @@ export function useVoiceInputController(input: {
+@@ -142,28 +138,60 @@ export function useVoiceInputController(input: {
              : route.params;
          rootNavigationRef.dispatch(StackActions.push(route.name, params));
        },
 -    });
--  }, [input.ownerKey, route.key, route.name, route.params, session]);
 +    };
 +  }, [input.ownerKey, route.key, route.name, route.params]);
 +
@@ -3134,9 +3148,36 @@ index a54b46d4..1c57f631 100644
 +      !session.getSnapshot().focusedOwners.has(ownerKey)
 +    )
 +      return;
++    if (!captured.recordingHandler && disconnectedDestination !== null) {
++      // Never another machine or this device: the person chose where their audio goes.
++      const openVoice = () => navigation.navigate("SettingsVoice");
++      Dialog.alert(
++        gt`${{ environment: disconnectedDestination }} is not connected.`,
++        gt`Reconnect it, or choose another place to transcribe in Voice settings.`,
++        [
++          { text: gt`Cancel`, style: "cancel" },
++          {
++            text: gt`Voice settings`,
++            onPress: () => (closeInspectorSheet ? closeInspectorSheet(openVoice) : openVoice()),
++          },
++        ],
++      );
++      return;
++    }
 +    const target = buildTarget();
 +    if (target) void session.start(target);
-+  }, [buildTarget, input.ownerKey, session]);
+   }, [
++    buildTarget,
+     closeInspectorSheet,
+     disconnectedDestination,
+     gt,
+     input.ownerKey,
+     navigation,
+-    route.key,
+-    route.name,
+-    route.params,
+     session,
+   ]);
    const owns = global.ownerKey === input.ownerKey;
    const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
    const state = owns && !globalNote ? global.state : IDLE_STATE;
@@ -3145,15 +3186,15 @@ index a54b46d4..1c57f631 100644
    const sendPending =
      global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;
    const isAvailable =
--    isBusy || ((global.isAvailable || !!input.recordingHandler) && !global.isBusy);
-+    isBusy ||
-+    ((global.isAvailable || !!input.recordingHandler) &&
+     isBusy ||
+     ((global.isAvailable || disconnectedDestination !== null || !!input.recordingHandler) &&
+-      !global.isBusy);
 +      !global.isBusy &&
 +      !global.state.hasRetryRecording);
    const micVisible =
      isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
    const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
-@@ -146,6 +178,7 @@ export function useVoiceInputController(input: {
+@@ -180,6 +208,7 @@ export function useVoiceInputController(input: {
      dictationEdit: session.dictationEditFor(input.ownerKey),
      isAvailable,
      state,
@@ -3161,7 +3202,7 @@ index a54b46d4..1c57f631 100644
      audioLevels: global.audioLevels,
      elapsedSeconds: global.elapsedSeconds,
      draftHadText: owns && global.draftHadText,
-@@ -158,6 +191,9 @@ export function useVoiceInputController(input: {
+@@ -192,6 +221,9 @@ export function useVoiceInputController(input: {
        session.getSnapshot().pendingSendOwnerKey !== input.ownerKey,
      blocksSubmission: isBusy,
      start,
@@ -3172,10 +3213,10 @@ index a54b46d4..1c57f631 100644
      cancel: global.cancel,
      discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.test.ts b/apps/mobile/src/features/voice-input/voiceDestination.test.ts
-index 26b1e122..bedad3c9 100644
+index 308ec6af3e5..4c676726efb 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.test.ts
 +++ b/apps/mobile/src/features/voice-input/voiceDestination.test.ts
-@@ -17,6 +17,11 @@ const mocks = vi.hoisted(() => ({
+@@ -22,6 +22,11 @@ const mocks = vi.hoisted(() => ({
    preferencesChanged:
      vi.fn<(preferences: { speechLanguage?: string; language?: string } | null) => void>(),
  }));
@@ -3187,13 +3228,14 @@ index 26b1e122..bedad3c9 100644
  vi.mock("expo", () => ({
    requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
  }));
-@@ -61,14 +66,14 @@ vi.mock("../../state/presentation", () => ({
+@@ -66,15 +71,15 @@ vi.mock("../../state/presentation", () => ({
    environmentPresentations: {
      presentationAtom: Atom.family((id: string) => {
        mocks.probe(id);
 -      return Atom.make({
--        connection: { phase: id === "offline" ? "offline" : "connected" },
 +      return Atom.make((get) => ({
+         entry: { target: { label: id } },
+-        connection: { phase: id === "offline" ? "offline" : "connected" },
 +        connection: { phase: id === "offline" || get(link(id)) === null ? "offline" : "connected" },
          serverConfig: {
            environment: {
@@ -3205,7 +3247,7 @@ index 26b1e122..bedad3c9 100644
      }),
    },
  }));
-@@ -77,12 +82,14 @@ vi.mock("../../state/session", async () => {
+@@ -83,12 +88,14 @@ vi.mock("../../state/session", async () => {
    return {
      environmentSession: {
        preparedConnectionValueAtom: Atom.family((environmentId: string) =>
@@ -3226,7 +3268,7 @@ index 26b1e122..bedad3c9 100644
          ),
        ),
        sessionStateAtom: Atom.family((_id: string) => Atom.make(true)),
-@@ -91,6 +98,21 @@ vi.mock("../../state/session", async () => {
+@@ -97,6 +104,21 @@ vi.mock("../../state/session", async () => {
    };
  });
  
@@ -3248,10 +3290,7 @@ index 26b1e122..bedad3c9 100644
  it.each(["secure store", "marker"])(
    "revokes across restarts when writing the %s fails",
    async (failedStore) => {
-@@ -269,6 +291,51 @@ it("keeps the recording route stable across unrelated preference updates and aut
-     expect(appAtomRegistry.get(voiceRouteAtom)).toBe(autoRoute);
-   } finally {
-     unmount();
+@@ -281,3 +303,48 @@ it("keeps the recording route stable across unrelated preference updates and aut
      appAtomRegistry.reset();
    }
  });
@@ -3301,10 +3340,10 @@ index 26b1e122..bedad3c9 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/voice-input/voiceDestination.ts b/apps/mobile/src/features/voice-input/voiceDestination.ts
-index 517add33..b60b1326 100644
+index fd05772511b..f14613281d5 100644
 --- a/apps/mobile/src/features/voice-input/voiceDestination.ts
 +++ b/apps/mobile/src/features/voice-input/voiceDestination.ts
-@@ -46,11 +46,14 @@ import { mobilePreferencesAtom } from "../../state/preferences";
+@@ -47,11 +47,14 @@ import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantSt
  
  const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(Atom.keepAlive);
  const choice = Atom.make<VoiceGrant | null | undefined>(undefined).pipe(Atom.keepAlive);
@@ -3322,7 +3361,7 @@ index 517add33..b60b1326 100644
  
  let choiceRevision = 0;
  
-@@ -174,7 +177,7 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart:
+@@ -175,7 +178,7 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart:
  }
  
  function environmentTranscriber(
@@ -3331,7 +3370,7 @@ index 517add33..b60b1326 100644
    canSend: () => boolean,
    speechLanguage: string,
    readSpeechCustomWords: () => SpeechCustomWords,
-@@ -182,11 +185,22 @@ function environmentTranscriber(
+@@ -183,11 +186,22 @@ function environmentTranscriber(
  ) {
    const provider = cloud?.provider;
    const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
@@ -3356,7 +3395,7 @@ index 517add33..b60b1326 100644
        if (provider) {
          await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
          return speechLanguage;
-@@ -213,10 +227,17 @@ function environmentTranscriber(
+@@ -214,10 +228,17 @@ function environmentTranscriber(
            )
          : speechLanguage;
      },
@@ -3377,7 +3416,7 @@ index 517add33..b60b1326 100644
          await runSpeech(
            provider
              ? transcribeCloudPcm(
-@@ -240,7 +261,8 @@ function environmentTranscriber(
+@@ -241,7 +262,8 @@ function environmentTranscriber(
            signal,
            canSend,
          )
@@ -3387,7 +3426,7 @@ index 517add33..b60b1326 100644
    });
  }
  
-@@ -340,8 +362,8 @@ export const voiceRouteAtom = Atom.make((get) => {
+@@ -356,8 +378,8 @@ export const voiceRouteAtom = Atom.make((get) => {
      transcriber:
        connection &&
        environmentTranscriber(
@@ -3399,7 +3438,7 @@ index 517add33..b60b1326 100644
          readSpeechCustomWords,
          cloud,
 diff --git a/apps/mobile/src/features/voice-input/voiceInputSession.test.ts b/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
-index a405646d..8c370867 100644
+index a405646d998..8c370867e68 100644
 --- a/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
 +++ b/apps/mobile/src/features/voice-input/voiceInputSession.test.ts
 @@ -1,5 +1,6 @@
@@ -3860,7 +3899,7 @@ index a405646d..8c370867 100644
 +  });
  });
 diff --git a/apps/mobile/src/features/voice-input/voiceInputSession.ts b/apps/mobile/src/features/voice-input/voiceInputSession.ts
-index 1a4fd58a..282fa05d 100644
+index 1a4fd58ab81..282fa05d296 100644
 --- a/apps/mobile/src/features/voice-input/voiceInputSession.ts
 +++ b/apps/mobile/src/features/voice-input/voiceInputSession.ts
 @@ -3,11 +3,13 @@ import {
@@ -4133,10 +4172,10 @@ index 1a4fd58a..282fa05d 100644
        label: this.label,
        elapsedSeconds,
 diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
-index 9272bf36..b99aa8fc 100644
+index 16bea2d2fa4..60868c2e9e2 100644
 --- a/apps/mobile/src/i18n/translations/de.json
 +++ b/apps/mobile/src/i18n/translations/de.json
-@@ -7462,13 +7462,19 @@
+@@ -7249,13 +7249,19 @@
    "49c4cd88ca4d260a": "Keine Aktivität in diesem Zeitraum.",
    "a3edb5a4f8bb2dce": "Fehler der Spracheingabe schließen",
    "e530f384a0d19632": "Diktieren abbrechen",
@@ -4157,10 +4196,10 @@ index 9272bf36..b99aa8fc 100644
    "15cf3d003cde7ed7": [{ "i": 1, "v": "v" }, " braucht eine Begründung."],
    "9de4e24c9273b496": "Diese Verbindung kann Ausführungen lesen, aber nicht beantworten.",
 diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
-index db6b4d6d..53ca67d2 100644
+index 12fbf9004b4..5440e6e689c 100644
 --- a/apps/mobile/src/i18n/translations/en.json
 +++ b/apps/mobile/src/i18n/translations/en.json
-@@ -6814,13 +6814,19 @@
+@@ -6607,13 +6607,19 @@
    "49c4cd88ca4d260a": "No activity in this window.",
    "a3edb5a4f8bb2dce": "Dismiss voice input error",
    "e530f384a0d19632": "Cancel dictation",
@@ -4181,10 +4220,10 @@ index db6b4d6d..53ca67d2 100644
    "15cf3d003cde7ed7": [{ "i": 1, "v": "v" }, " needs a reason."],
    "9de4e24c9273b496": "This connection can read runs but not answer them.",
 diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
-index e0f5a3d7..754d0335 100644
+index 38a0fe42230..28a1a1289d1 100644
 --- a/apps/mobile/src/i18n/translations/es.json
 +++ b/apps/mobile/src/i18n/translations/es.json
-@@ -7302,13 +7302,19 @@
+@@ -7089,13 +7089,19 @@
    "49c4cd88ca4d260a": "No hay actividad en esta ventana.",
    "a3edb5a4f8bb2dce": "Descartar el error de entrada de voz",
    "e530f384a0d19632": "Cancelar dictado",
@@ -4205,10 +4244,10 @@ index e0f5a3d7..754d0335 100644
    "15cf3d003cde7ed7": [{ "i": 1, "v": "v" }, " necesita un motivo."],
    "9de4e24c9273b496": "Esta conexión puede leer ejecuciones, pero no responderlas.",
 diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
-index 6e9546f3..3e78ddf8 100644
+index ff9bccd092e..70b38b8a698 100644
 --- a/apps/mobile/src/i18n/translations/fr.json
 +++ b/apps/mobile/src/i18n/translations/fr.json
-@@ -7326,13 +7326,19 @@
+@@ -7113,13 +7113,19 @@
    "49c4cd88ca4d260a": "Aucune activité dans cette fenêtre.",
    "a3edb5a4f8bb2dce": "Ignorer l’erreur de saisie vocale",
    "e530f384a0d19632": "Annuler la dictée",
@@ -4229,10 +4268,10 @@ index 6e9546f3..3e78ddf8 100644
    "15cf3d003cde7ed7": [{ "i": 1, "v": "v" }, " nécessite une raison."],
    "9de4e24c9273b496": "Cette connexion peut lire les exécutions, mais pas y répondre.",
 diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
-index 6fb9c7af..369704d0 100644
+index 467a33abf37..53f5e1de120 100644
 --- a/apps/mobile/src/i18n/translations/ja.json
 +++ b/apps/mobile/src/i18n/translations/ja.json
-@@ -7316,13 +7316,19 @@
+@@ -7103,13 +7103,19 @@
    "49c4cd88ca4d260a": "この期間にアクティビティはありません。",
    "a3edb5a4f8bb2dce": "音声入力のエラーを閉じる",
    "e530f384a0d19632": "音声入力をキャンセル",
@@ -4253,10 +4292,10 @@ index 6fb9c7af..369704d0 100644
    "15cf3d003cde7ed7": [{ "i": 1, "v": "v" }, "には理由が必要です。"],
    "9de4e24c9273b496": "この接続では実行を閲覧できますが、回答はできません。",
 diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
-index ffd4d3dc..18a48e4f 100644
+index 365fd00d8cf..7d88e86f271 100644
 --- a/apps/mobile/src/i18n/translations/ko.json
 +++ b/apps/mobile/src/i18n/translations/ko.json
-@@ -6586,13 +6586,19 @@
+@@ -6379,13 +6379,19 @@
    "49c4cd88ca4d260a": "이 기간에 활동이 없습니다.",
    "a3edb5a4f8bb2dce": "음성 입력 오류 닫기",
    "e530f384a0d19632": "받아쓰기 취소",
@@ -4277,10 +4316,10 @@ index ffd4d3dc..18a48e4f 100644
    "15cf3d003cde7ed7": [{ "i": 1, "v": "v" }, "에는 이유가 필요합니다."],
    "9de4e24c9273b496": "이 연결로는 실행을 볼 수 있지만 답변할 수는 없습니다.",
 diff --git a/apps/mobile/src/i18n/translations/pl.json b/apps/mobile/src/i18n/translations/pl.json
-index 2699fe0f..7aba06c3 100644
+index 9fd1f908125..581e754a1ab 100644
 --- a/apps/mobile/src/i18n/translations/pl.json
 +++ b/apps/mobile/src/i18n/translations/pl.json
-@@ -7828,13 +7828,19 @@
+@@ -7604,13 +7604,19 @@
    "49c4cd88ca4d260a": "Brak aktywności w tym oknie.",
    "a3edb5a4f8bb2dce": "Odrzuć błąd wejścia głosowego",
    "e530f384a0d19632": "Anuluj dyktowanie",
@@ -4301,10 +4340,10 @@ index 2699fe0f..7aba06c3 100644
    "15cf3d003cde7ed7": [{ "i": 1, "v": "v" }, " wymaga podania powodu."],
    "9de4e24c9273b496": "To połączenie może odczytywać uruchomienia, ale nie może na nie odpowiadać.",
 diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
-index 2c9a120b..3c7cec11 100644
+index ceebc228317..bd644443148 100644
 --- a/apps/mobile/src/i18n/translations/pt-BR.json
 +++ b/apps/mobile/src/i18n/translations/pt-BR.json
-@@ -7268,13 +7268,19 @@
+@@ -7055,13 +7055,19 @@
    "49c4cd88ca4d260a": "Nenhuma atividade nesta janela.",
    "a3edb5a4f8bb2dce": "Dispensar erro da entrada de voz",
    "e530f384a0d19632": "Cancelar ditado",
@@ -4325,10 +4364,10 @@ index 2c9a120b..3c7cec11 100644
    "15cf3d003cde7ed7": [{ "i": 1, "v": "v" }, " precisa de um motivo."],
    "9de4e24c9273b496": "Esta conexão pode ler execuções, mas não respondê-las.",
 diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
-index eb0f8a0d..67219b94 100644
+index b3d3398c45e..a9a4e90f9ea 100644
 --- a/apps/mobile/src/i18n/translations/ru.json
 +++ b/apps/mobile/src/i18n/translations/ru.json
-@@ -7685,13 +7685,19 @@
+@@ -7461,13 +7461,19 @@
    "49c4cd88ca4d260a": "Нет активности в этом окне.",
    "a3edb5a4f8bb2dce": "Закрыть ошибку голосового ввода",
    "e530f384a0d19632": "Отменить диктовку",
@@ -4349,10 +4388,10 @@ index eb0f8a0d..67219b94 100644
    "15cf3d003cde7ed7": ["Для ", { "i": 1, "v": "v" }, " нужна причина."],
    "9de4e24c9273b496": "Это подключение может читать запуски, но не отвечать на них.",
 diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
-index 14fb2124..219678dc 100644
+index ad25cdeec5c..2dc1cec4891 100644
 --- a/apps/mobile/src/i18n/translations/sv.json
 +++ b/apps/mobile/src/i18n/translations/sv.json
-@@ -7066,13 +7066,19 @@
+@@ -6859,13 +6859,19 @@
    "49c4cd88ca4d260a": "Ingen aktivitet i det här fönstret.",
    "a3edb5a4f8bb2dce": "Stäng felet för röstinmatning",
    "e530f384a0d19632": "Avbryt diktering",
@@ -4373,10 +4412,10 @@ index 14fb2124..219678dc 100644
    "15cf3d003cde7ed7": [{ "i": 1, "v": "v" }, " kräver en anledning."],
    "9de4e24c9273b496": "Den här anslutningen kan läsa körningar men inte svara på dem.",
 diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
-index ab194a4d..4fdaf423 100644
+index 69f3cd65bc2..a9a5809004f 100644
 --- a/apps/mobile/src/i18n/translations/zh.json
 +++ b/apps/mobile/src/i18n/translations/zh.json
-@@ -6365,13 +6365,19 @@
+@@ -6158,13 +6158,19 @@
    "49c4cd88ca4d260a": "此时间范围内没有活动。",
    "a3edb5a4f8bb2dce": "关闭语音输入错误提示",
    "e530f384a0d19632": "取消听写",
@@ -4397,7 +4436,7 @@ index ab194a4d..4fdaf423 100644
    "15cf3d003cde7ed7": [{ "i": 1, "v": "v" }, "需要填写理由。"],
    "9de4e24c9273b496": "此连接可以查看运行，但无法回答。",
 diff --git a/apps/mobile/src/native/voiceRecorder.android.ts b/apps/mobile/src/native/voiceRecorder.android.ts
-index 4ac0497d..d9587597 100644
+index 4ac0497d341..d958759705b 100644
 --- a/apps/mobile/src/native/voiceRecorder.android.ts
 +++ b/apps/mobile/src/native/voiceRecorder.android.ts
 @@ -1,8 +1,14 @@
@@ -4417,7 +4456,7 @@ index 4ac0497d..d9587597 100644
 +  return createFileVoiceRecorder() ?? new AudioModule.AudioRecorder(options);
 +}
 diff --git a/apps/mobile/src/native/voiceRecorder.ts b/apps/mobile/src/native/voiceRecorder.ts
-index c9f274b3..5f8eb70a 100644
+index c9f274b3f0b..5f8eb70acd1 100644
 --- a/apps/mobile/src/native/voiceRecorder.ts
 +++ b/apps/mobile/src/native/voiceRecorder.ts
 @@ -5,3 +5,9 @@ export function createVoiceRecorder(
@@ -4431,7 +4470,7 @@ index c9f274b3..5f8eb70a 100644
 +  return new AudioModule.AudioRecorder(options);
 +}
 diff --git a/apps/mobile/src/native/voiceTranscription.android.ts b/apps/mobile/src/native/voiceTranscription.android.ts
-index 5d05b2bd..5577f3d1 100644
+index 5d05b2bd8eb..5577f3d1a43 100644
 --- a/apps/mobile/src/native/voiceTranscription.android.ts
 +++ b/apps/mobile/src/native/voiceTranscription.android.ts
 @@ -19,6 +19,7 @@ type GoogleTranscriptionModule = {
@@ -4457,7 +4496,7 @@ index 5d05b2bd..5577f3d1 100644
    const module = native;
 diff --git a/apps/mobile/src/state/composer-draft-reset-signal.ts b/apps/mobile/src/state/composer-draft-reset-signal.ts
 new file mode 100644
-index 00000000..fa1c5254
+index 00000000000..fa1c5254857
 --- /dev/null
 +++ b/apps/mobile/src/state/composer-draft-reset-signal.ts
 @@ -0,0 +1,23 @@
@@ -4485,10 +4524,10 @@ index 00000000..fa1c5254
 +  });
 +}
 diff --git a/apps/mobile/src/state/use-composer-drafts.ts b/apps/mobile/src/state/use-composer-drafts.ts
-index da5bf252..8f4cb062 100644
+index d2901c36195..6781d339729 100644
 --- a/apps/mobile/src/state/use-composer-drafts.ts
 +++ b/apps/mobile/src/state/use-composer-drafts.ts
-@@ -108,6 +108,7 @@ import {
+@@ -109,6 +109,7 @@ import {
    composerAttachmentUploadKey,
    composerDraftEnvironmentId,
  } from "../lib/composerAttachmentUploadQueue";
@@ -4496,7 +4535,7 @@ index da5bf252..8f4cb062 100644
  
  const COMPOSER_DRAFTS_SCHEMA_VERSION = 1;
  const COMPOSER_DRAFTS_DIRECTORY = "composer-drafts";
-@@ -173,6 +174,7 @@ function nextComposerDraftReset(): number {
+@@ -174,6 +175,7 @@ function nextComposerDraftReset(): number {
  
  function markComposerDraftReset(draftKey: string): void {
    appAtomRegistry.set(composerDraftResetAtom(draftKey), nextComposerDraftReset());
@@ -4504,7 +4543,7 @@ index da5bf252..8f4cb062 100644
  }
  
  /**
-@@ -2467,10 +2469,14 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
+@@ -2472,10 +2474,14 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
            environmentId,
      ),
    ];
@@ -4523,7 +4562,7 @@ index da5bf252..8f4cb062 100644
  
    if (persistTimer !== null) {
 diff --git a/apps/mobile/src/state/use-selected-thread-requests.ts b/apps/mobile/src/state/use-selected-thread-requests.ts
-index 3c43f9aa..8e8d3b24 100644
+index 3c43f9aa2b8..8e8d3b24afa 100644
 --- a/apps/mobile/src/state/use-selected-thread-requests.ts
 +++ b/apps/mobile/src/state/use-selected-thread-requests.ts
 @@ -54,6 +54,7 @@ import {
@@ -4614,10 +4653,10 @@ index 3c43f9aa..8e8d3b24 100644
  
    const onChangeUserInputCustomAnswer = (
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index cf88ce70..cb4bad75 100644
+index aeec8cf266e..8449a0f4362 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -1289,6 +1289,7 @@
+@@ -1277,6 +1277,7 @@
    "132cfb95901ed257": "Diese Aufnahme konnte nicht transkribiert werden.",
    "07cd3e723ffbe3d9": "Dieser Entwurf ist nicht mehr verfügbar.",
    "66b784f787acf8c1": "Es läuft bereits eine andere Sprachaufnahme.",
@@ -4626,10 +4665,10 @@ index cf88ce70..cb4bad75 100644
    "2f7255bb3a8f19cc": "Für die Spracheingabe ist Mikrofonzugriff erforderlich.",
    "9f7fb2408b2b8d4c": "Die Sprachaufnahme konnte nicht gestartet werden.",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 7d7a7101..fbec8ab7 100644
+index 9cace6c1604..6fb31f6107c 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -1244,6 +1244,7 @@
+@@ -1238,6 +1238,7 @@
    "132cfb95901ed257": "Could not transcribe this recording.",
    "07cd3e723ffbe3d9": "This draft is no longer available.",
    "66b784f787acf8c1": "Another voice recording is already active.",
@@ -4638,10 +4677,10 @@ index 7d7a7101..fbec8ab7 100644
    "2f7255bb3a8f19cc": "Microphone access is required for voice input.",
    "9f7fb2408b2b8d4c": "Could not start voice recording.",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 34d0ebb4..d6ad66bf 100644
+index 04db445f817..55e8db0dbc8 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -1270,6 +1270,7 @@
+@@ -1258,6 +1258,7 @@
    "132cfb95901ed257": "No se pudo transcribir esta grabación.",
    "07cd3e723ffbe3d9": "Este borrador ya no está disponible.",
    "66b784f787acf8c1": "Ya hay otra grabación de voz activa.",
@@ -4650,10 +4689,10 @@ index 34d0ebb4..d6ad66bf 100644
    "2f7255bb3a8f19cc": "La entrada de voz necesita acceso al micrófono.",
    "9f7fb2408b2b8d4c": "No se pudo iniciar la grabación de voz.",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 90d09fc9..59826c11 100644
+index 0aa66edd2f3..a48fa3fcd8d 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -1273,6 +1273,7 @@
+@@ -1261,6 +1261,7 @@
    "132cfb95901ed257": "Impossible de transcrire cet enregistrement.",
    "07cd3e723ffbe3d9": "Ce brouillon n’est plus disponible.",
    "66b784f787acf8c1": "Un autre enregistrement vocal est déjà en cours.",
@@ -4662,10 +4701,10 @@ index 90d09fc9..59826c11 100644
    "2f7255bb3a8f19cc": "L’accès au micro est nécessaire pour la saisie vocale.",
    "9f7fb2408b2b8d4c": "Impossible de démarrer l’enregistrement vocal.",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 8a4c5ed6..81a5e13f 100644
+index cc60783fe67..ad71f67d8b3 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -1238,6 +1238,7 @@
+@@ -1226,6 +1226,7 @@
    "132cfb95901ed257": "この録音を文字起こしできませんでした。",
    "07cd3e723ffbe3d9": "この下書きはもう利用できません。",
    "66b784f787acf8c1": "別の音声録音がすでに実行中です。",
@@ -4674,10 +4713,10 @@ index 8a4c5ed6..81a5e13f 100644
    "2f7255bb3a8f19cc": "音声入力にはマイクへのアクセスが必要です。",
    "9f7fb2408b2b8d4c": "音声録音を開始できませんでした。",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 53d78a2c..96c82e22 100644
+index 591f6361704..3330a5117fb 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -1203,6 +1203,7 @@
+@@ -1197,6 +1197,7 @@
    "132cfb95901ed257": "이 녹음을 받아쓸 수 없습니다.",
    "07cd3e723ffbe3d9": "이 초안은 더 이상 사용할 수 없습니다.",
    "66b784f787acf8c1": "다른 음성 녹음이 이미 진행 중입니다.",
@@ -4686,10 +4725,10 @@ index 53d78a2c..96c82e22 100644
    "2f7255bb3a8f19cc": "음성 입력에는 마이크 액세스 권한이 필요합니다.",
    "9f7fb2408b2b8d4c": "음성 녹음을 시작할 수 없습니다.",
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 66df06fc..8cd82558 100644
+index 1ceb81fb6d0..145423758b2 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -1630,6 +1630,7 @@
+@@ -1607,6 +1607,7 @@
    "132cfb95901ed257": "Nie udało się transkrybować tego nagrania.",
    "07cd3e723ffbe3d9": "Ta wersja robocza nie jest już dostępna.",
    "66b784f787acf8c1": "Inne nagranie głosowe jest już aktywne.",
@@ -4698,10 +4737,10 @@ index 66df06fc..8cd82558 100644
    "2f7255bb3a8f19cc": "Dostęp do mikrofonu jest wymagany do wprowadzania głosowego.",
    "9f7fb2408b2b8d4c": "Nie udało się rozpocząć nagrywania głosowego.",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 44ac4eb9..abc147a7 100644
+index 156cc3e8568..2da76320963 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -1284,6 +1284,7 @@
+@@ -1272,6 +1272,7 @@
    "132cfb95901ed257": "Não foi possível transcrever esta gravação.",
    "07cd3e723ffbe3d9": "Este rascunho não está mais disponível.",
    "66b784f787acf8c1": "Outra gravação de voz já está ativa.",
@@ -4710,10 +4749,10 @@ index 44ac4eb9..abc147a7 100644
    "2f7255bb3a8f19cc": "É necessário acesso ao microfone para a entrada de voz.",
    "9f7fb2408b2b8d4c": "Não foi possível iniciar a gravação de voz.",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 3d83c4f5..2210de43 100644
+index 1575295d55e..d77dbc10fba 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -1526,6 +1526,7 @@
+@@ -1503,6 +1503,7 @@
    "132cfb95901ed257": "Не удалось расшифровать эту запись.",
    "07cd3e723ffbe3d9": "Этот черновик больше недоступен.",
    "66b784f787acf8c1": "Уже идёт другая голосовая запись.",
@@ -4722,10 +4761,10 @@ index 3d83c4f5..2210de43 100644
    "2f7255bb3a8f19cc": "Для голосового ввода нужен доступ к микрофону.",
    "9f7fb2408b2b8d4c": "Не удалось начать голосовую запись.",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index febffaee..9e9d068e 100644
+index 06b083ff7be..2effb7edb93 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -1283,6 +1283,7 @@
+@@ -1277,6 +1277,7 @@
    "132cfb95901ed257": "Kunde inte transkribera den här inspelningen.",
    "07cd3e723ffbe3d9": "Det här utkastet är inte längre tillgängligt.",
    "66b784f787acf8c1": "En annan röstinspelning är redan aktiv.",
@@ -4734,10 +4773,10 @@ index febffaee..9e9d068e 100644
    "2f7255bb3a8f19cc": "Mikrofonåtkomst krävs för röstinmatning.",
    "9f7fb2408b2b8d4c": "Kunde inte starta röstinspelningen.",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index a96d3d3e..f997ebdd 100644
+index db6a73c29a8..0db8e5a73b8 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -1167,6 +1167,7 @@
+@@ -1161,6 +1161,7 @@
    "132cfb95901ed257": "无法转写这段录音。",
    "07cd3e723ffbe3d9": "这个草稿已不可用。",
    "66b784f787acf8c1": "已有另一个录音正在进行。",
@@ -4746,10 +4785,10 @@ index a96d3d3e..f997ebdd 100644
    "2f7255bb3a8f19cc": "语音输入需要麦克风权限。",
    "9f7fb2408b2b8d4c": "无法开始录音。",
 diff --git a/packages/client-runtime/src/voice-input/controller.test.ts b/packages/client-runtime/src/voice-input/controller.test.ts
-index 35c9171f..c52d20d4 100644
+index e574cd2b127..1518be8d19a 100644
 --- a/packages/client-runtime/src/voice-input/controller.test.ts
 +++ b/packages/client-runtime/src/voice-input/controller.test.ts
-@@ -609,4 +609,646 @@ describe("VoiceInputController", () => {
+@@ -613,4 +613,646 @@ describe("VoiceInputController", () => {
      expect(harness.controller.currentState.error).toBe("Audio route changed");
      expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///reset-empty.m4a"]);
    });
@@ -5397,7 +5436,7 @@ index 35c9171f..c52d20d4 100644
 +  });
  });
 diff --git a/packages/client-runtime/src/voice-input/controller.ts b/packages/client-runtime/src/voice-input/controller.ts
-index d9216af5..2ca3f69d 100644
+index a63714ff092..0259358b0d4 100644
 --- a/packages/client-runtime/src/voice-input/controller.ts
 +++ b/packages/client-runtime/src/voice-input/controller.ts
 @@ -67,6 +67,7 @@ export type VoiceInputState = {
@@ -5426,7 +5465,7 @@ index d9216af5..2ca3f69d 100644
    readonly commitDraft: (
      text: string,
      selection: VoiceDraftSnapshot["selection"],
-@@ -384,6 +387,18 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
+@@ -389,6 +392,18 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
    };
  }
  
@@ -5445,7 +5484,7 @@ index d9216af5..2ca3f69d 100644
  const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
  
  export class VoiceInputController {
-@@ -393,6 +408,7 @@ export class VoiceInputController {
+@@ -398,6 +413,7 @@ export class VoiceInputController {
    private sessionToken: VoiceInputSession | null = null;
    private transcription: PreparedVoiceTranscription | null = null;
    private recordingHandler: VoiceRecordingHandler | null = null;
@@ -5453,7 +5492,7 @@ index d9216af5..2ca3f69d 100644
    private liveTranscription: Promise<{ text: string | null } | { error: unknown }> | null = null;
    private transcriptionAbortController: AbortController | null = null;
    private postProcessingAbortController: AbortController | null = null;
-@@ -401,23 +417,69 @@ export class VoiceInputController {
+@@ -406,23 +422,69 @@ export class VoiceInputController {
    private recordingUri: string | null = null;
    private readonly ownedRecordingUris = new Set<string>();
    private recordingConfigured = false;
@@ -5524,7 +5563,7 @@ index d9216af5..2ca3f69d 100644
      const initiatingDraft = this.dependencies.readDraft();
      if (!initiatingDraft) {
        this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
-@@ -449,19 +511,57 @@ export class VoiceInputController {
+@@ -454,19 +516,57 @@ export class VoiceInputController {
        const abortController = new AbortController();
        this.transcriptionAbortController = abortController;
  
@@ -5589,7 +5628,7 @@ index d9216af5..2ca3f69d 100644
          await this.finishRecording(true, this.recordingUri);
          return;
        }
-@@ -497,6 +597,8 @@ export class VoiceInputController {
+@@ -502,6 +602,8 @@ export class VoiceInputController {
        await this.dependencies.configureRecording();
        this.recordingConfigured = true;
        if (!this.isCurrent(operationToken)) return;
@@ -5598,7 +5637,7 @@ index d9216af5..2ca3f69d 100644
        await this.dependencies.recorder.prepareToRecordAsync(abortController.signal);
        if (!this.isCurrent(operationToken)) return;
        if (this.dependencies.canStart?.() === false) return this.cancel();
-@@ -512,17 +614,42 @@ export class VoiceInputController {
+@@ -517,17 +619,42 @@ export class VoiceInputController {
        if (this.transcription?.start && this.recordingUri) {
          const start = this.transcription.start;
          const uri = this.recordingUri;
@@ -5652,7 +5691,7 @@ index d9216af5..2ca3f69d 100644
        }
        this.dependencies.recorder.record();
        this.setState({ phase: "recording", error: null, errorAction: null });
-@@ -554,6 +681,7 @@ export class VoiceInputController {
+@@ -559,6 +686,7 @@ export class VoiceInputController {
    }
  
    cancel(): void {
@@ -5660,7 +5699,7 @@ index d9216af5..2ca3f69d 100644
      switch (this.state.phase) {
        case "idle":
          return;
-@@ -563,14 +691,22 @@ export class VoiceInputController {
+@@ -568,14 +696,22 @@ export class VoiceInputController {
          this.setState(IDLE_STATE);
          return;
        case "preparing":
@@ -5683,7 +5722,7 @@ index d9216af5..2ca3f69d 100644
          this.invalidateOperation();
          this.setState(IDLE_STATE);
          return;
-@@ -595,32 +731,60 @@ export class VoiceInputController {
+@@ -600,32 +736,60 @@ export class VoiceInputController {
        this.setFailure(failure, "retry");
        return;
      }
@@ -5756,7 +5795,7 @@ index d9216af5..2ca3f69d 100644
        }
        return this.finishRecording(true, status.url);
      }
-@@ -631,17 +795,40 @@ export class VoiceInputController {
+@@ -636,17 +800,40 @@ export class VoiceInputController {
      this.cancel();
    }
  
@@ -5798,7 +5837,7 @@ index d9216af5..2ca3f69d 100644
          this.invalidateOperation();
          this.setState(IDLE_STATE);
      }
-@@ -657,6 +844,7 @@ export class VoiceInputController {
+@@ -662,6 +849,7 @@ export class VoiceInputController {
      const operationToken = this.operationToken;
      this.setState({ phase: "transcribing", error: null, errorAction: null });
  
@@ -5806,7 +5845,7 @@ index d9216af5..2ca3f69d 100644
      let pendingRelease: Promise<void> | undefined;
      try {
        let durationMillis: number | undefined;
-@@ -666,15 +854,31 @@ export class VoiceInputController {
+@@ -671,15 +859,31 @@ export class VoiceInputController {
            durationMillis = this.dependencies.recordingDurationMillis?.();
          } catch {}
        }
@@ -5841,7 +5880,7 @@ index d9216af5..2ca3f69d 100644
          if (this.dependencies.readDraft()?.ownerKey !== this.capturedDraft?.ownerKey) {
            this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
            return;
-@@ -690,7 +894,7 @@ export class VoiceInputController {
+@@ -695,7 +899,7 @@ export class VoiceInputController {
        }
        if (
          !transcription ||
@@ -5850,7 +5889,7 @@ index d9216af5..2ca3f69d 100644
          !this.transcriptionAbortController ||
          !this.capturedDraft
        ) {
-@@ -704,6 +908,8 @@ export class VoiceInputController {
+@@ -709,6 +913,8 @@ export class VoiceInputController {
        // A live start that resolved without text leaves the recorded file as the only source.
        let fromFile = false;
        try {
@@ -5859,7 +5898,7 @@ index d9216af5..2ca3f69d 100644
          const live = this.liveTranscription ? await this.liveTranscription : null;
          if (live && "error" in live) throw live.error;
          fromFile = live?.text == null && !transcription.streaming;
-@@ -716,16 +922,23 @@ export class VoiceInputController {
+@@ -721,16 +927,23 @@ export class VoiceInputController {
            ));
        } catch (error) {
          if (this.isCurrent(operationToken)) {
@@ -5885,7 +5924,7 @@ index d9216af5..2ca3f69d 100644
              };
            }
            this.setFailure(transcriptionFailure(error), "retry");
-@@ -800,9 +1013,32 @@ export class VoiceInputController {
+@@ -805,9 +1018,32 @@ export class VoiceInputController {
        this.setState(IDLE_STATE);
      } catch (error) {
        if (this.isCurrent(operationToken)) {
@@ -5921,7 +5960,7 @@ index d9216af5..2ca3f69d 100644
          }
          this.setError(msg("Could not finish voice recording."), "retry", "finish-failed");
        }
-@@ -812,6 +1048,70 @@ export class VoiceInputController {
+@@ -817,6 +1053,70 @@ export class VoiceInputController {
      }
    }
  
@@ -5992,7 +6031,7 @@ index d9216af5..2ca3f69d 100644
    private async discardRecording(failure: VoiceInputFailure | null): Promise<void> {
      this.invalidateOperation();
      if (failure?.message) this.setFailure(failure, "retry");
-@@ -825,14 +1125,20 @@ export class VoiceInputController {
+@@ -830,14 +1130,20 @@ export class VoiceInputController {
      this.transcriptionAbortController?.abort();
      this.postProcessingAbortController?.abort();
      this.rememberRecordingUri(this.recordingUri);
@@ -6017,7 +6056,7 @@ index d9216af5..2ca3f69d 100644
      await this.liveTranscription;
      this.liveTranscription = null;
      this.recordingUri = null;
-@@ -849,6 +1155,10 @@ export class VoiceInputController {
+@@ -854,6 +1160,10 @@ export class VoiceInputController {
    }
  
    private deleteOwnedRecordings(): void {
@@ -6028,7 +6067,7 @@ index d9216af5..2ca3f69d 100644
      for (const uri of this.ownedRecordingUris) {
        if (uri === this.retryRecording?.uri) continue;
        try {
-@@ -894,6 +1204,7 @@ export class VoiceInputController {
+@@ -899,6 +1209,7 @@ export class VoiceInputController {
      this.setState({
        phase: "error",
        error: failure.message,
@@ -6037,7 +6076,7 @@ index d9216af5..2ca3f69d 100644
        ...(failure.code === undefined ? {} : { errorCode: failure.code }),
        ...(failure.i18nMessage === undefined ? {} : { i18nMessage: failure.i18nMessage }),
 diff --git a/packages/client-runtime/src/voice-input/transcription.ts b/packages/client-runtime/src/voice-input/transcription.ts
-index 9516d526..d3c24fd1 100644
+index 9516d5260ed..d3c24fd1cbd 100644
 --- a/packages/client-runtime/src/voice-input/transcription.ts
 +++ b/packages/client-runtime/src/voice-input/transcription.ts
 @@ -19,6 +19,8 @@ export type PreparedVoiceTranscription = {

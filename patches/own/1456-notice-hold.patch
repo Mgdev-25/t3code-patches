@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index ed0a592747..4a30e4a061 100644
+index 73683ac2d28..019091d3610 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -166,6 +166,7 @@ import * as Deferred from "effect/Deferred";
+@@ -172,6 +172,7 @@ import * as Deferred from "effect/Deferred";
  import * as Duration from "effect/Duration";
  import * as Effect from "effect/Effect";
  import * as Exit from "effect/Exit";
@@ -10,7 +10,7 @@ index ed0a592747..4a30e4a061 100644
  import * as FiberMap from "effect/FiberMap";
  import * as FiberSet from "effect/FiberSet";
  import * as FileSystem from "effect/FileSystem";
-@@ -270,6 +271,7 @@ import {
+@@ -276,6 +277,7 @@ import {
    ProjectionStoreThreadNotFoundError,
    ProjectionStoreV2,
    type ProjectionRecordField,
@@ -18,7 +18,7 @@ index ed0a592747..4a30e4a061 100644
    type ProjectionTimelinePage,
    type ProjectionTimelinePageOptions,
    type ProjectionRecordFilter,
-@@ -1377,6 +1379,9 @@ function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]
+@@ -1400,6 +1402,9 @@ function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]
    );
  }
  
@@ -28,7 +28,7 @@ index ed0a592747..4a30e4a061 100644
  function delegatedTaskTerminalStatus(
    status: OrchestrationV2Run["status"],
  ): OrchestrationV2Subagent["status"] | null {
-@@ -2252,6 +2257,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2275,6 +2280,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    >();
    const messageIntake = yield* KeyedLock.make<ThreadId>();
    const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
@@ -45,7 +45,7 @@ index ed0a592747..4a30e4a061 100644
    // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
    const { managedPolicy } = serverSettings;
    const runtimeModeCeiling: RuntimeModeCeiling | undefined =
-@@ -2791,9 +2806,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2814,9 +2829,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      >
    >();
  
@@ -80,7 +80,7 @@ index ed0a592747..4a30e4a061 100644
        const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
          runIds: [parentRunId],
        });
-@@ -2828,9 +2867,135 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2851,9 +2890,135 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
            return;
        }
@@ -216,7 +216,7 @@ index ed0a592747..4a30e4a061 100644
        const providerThread =
          parentRun.providerThreadId === null
            ? undefined
-@@ -2855,6 +3020,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -2878,6 +3043,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        });
      });
  
@@ -240,7 +240,7 @@ index ed0a592747..4a30e4a061 100644
    const offerDelegatedCompletionDeliveries =
      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
      Effect.fnUntraced(function* (threadId: ThreadId) {
-@@ -19243,6 +19425,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19476,6 +19658,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                  },
                ]),
          ]);
@@ -249,7 +249,7 @@ index ed0a592747..4a30e4a061 100644
          return;
        }
        // A follow-up ends with the work it awaits, as the original task does. A cancelled task
-@@ -19523,8 +19707,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19773,8 +19957,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
        yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
  
@@ -269,7 +269,7 @@ index ed0a592747..4a30e4a061 100644
        }
      },
    );
-@@ -21223,13 +21416,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -21516,13 +21709,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      ) {
        yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.threadId));
      }
@@ -312,7 +312,7 @@ index ed0a592747..4a30e4a061 100644
        // Resolving the last task of a steered wake can reserve a new one for a sibling.
        ((command.type === "delegated_task.completion-delivery.acknowledge" ||
          command.type === "delegated_task.completion-delivery.dispose") &&
-@@ -22020,6 +22238,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -22313,6 +22531,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      }
    });
  
@@ -363,18 +363,18 @@ index ed0a592747..4a30e4a061 100644
      // Settle unread steers first. Stop can discard one without another run update to notify the parent.
      yield* projectionStore.getRecoveryThreadIds("unread-steers").pipe(
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index be2173f6cf..d51323dd0d 100644
+index b1198750a38..2cc74b77ca5 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-@@ -55,6 +55,7 @@ import type {
-   OrchestrationV2Run,
+@@ -56,6 +56,7 @@ import type {
+   OrchestrationV2ThreadProjection,
    OrchestrationV2ShellSnapshot,
    OrchestrationV2RuntimeRequest,
 +  OrchestrationV2DomainEvent,
  } from "@t3tools/contracts/orchestrationV2";
  import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
  import type { ServerProvider } from "@t3tools/contracts/server";
-@@ -132,6 +133,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+@@ -133,6 +134,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
  import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
  import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
  import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -383,7 +383,7 @@ index be2173f6cf..d51323dd0d 100644
  import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
  
  const layerProjectSetupScriptRunnerNoScript = Layer.succeed(
-@@ -7296,3 +7299,1278 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
+@@ -7660,3 +7663,1278 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
      );
    },
  );
@@ -1663,17 +1663,13 @@ index be2173f6cf..d51323dd0d 100644
 +  );
 +});
 diff --git a/apps/server/stories/DelegatedTasks.story.ts b/apps/server/stories/DelegatedTasks.story.ts
-index 3d14f93f5e..a8db837e8e 100644
+index c12109afa64..e16a3a2ee58 100644
 --- a/apps/server/stories/DelegatedTasks.story.ts
 +++ b/apps/server/stories/DelegatedTasks.story.ts
-@@ -7,14 +7,24 @@ import { Provider, Story, Thread } from "../testkit/story/Story.ts";
-
- const remoteChild = {
-   environmentId: EnvironmentId.make("box"),
-   threadId: Thread.ref("remote"),
+@@ -20,6 +20,16 @@ const remoteChild = {
    label: "Box",
  };
-
+ 
 +// A running sibling keeps the idle parent asleep until the first result is ten minutes old.
 +const waitForHeldWake = (parent: ReturnType<typeof Thread.ref>, priorRuns: number) => [
 +  Story.advance("599 seconds"),
@@ -1687,15 +1683,7 @@ index 3d14f93f5e..a8db837e8e 100644
  const askQuestion = (thread: Parameters<typeof Provider.userInputRequest>[0], id: string) => {
    const request = Provider.userInputRequest(thread, { id, responseMode: "message" });
    const questions = [{ id, header: id, question: `Which ${id}?`, options: [] }];
-   return Story.emit({
-     ...request,
-     build: (turn, ctx) =>
-       Effect.map(request.build(turn, ctx), (built) => ({
-@@ -399,15 +409,17 @@ describe("Spec: Delegated Completion Delivery", () => {
-         Story.runningTurn(parent, "ask about docs and build"),
-         Story.when(Thread.delegate(parent, "docs", { remoteChild })),
-         Story.when(Thread.delegate(parent, "build", { remoteChild })),
-         Story.emit(Provider.turnCompleted(parent)),
+@@ -412,7 +422,9 @@ describe("Spec: Delegated Completion Delivery", () => {
          Story.when(
            Thread.completeRemoteDelegated(parent, 1, RunId.make("run:build"), "BUILD_DONE"),
          ),
@@ -1703,17 +1691,9 @@ index 3d14f93f5e..a8db837e8e 100644
          Story.turnStarts(parent, /BUILD_DONE/),
 +        Story.runs(parent, ["completed", "running"]),
          Story.when(Thread.delegate(parent, "tests", { remoteChild })),
-
+ 
          // The wake's own follow-up claims the reply that the first run also waits for.
-         Story.when(Thread.completeRemoteDelegated(parent, 2, answer, "BOTH_DONE")),
-         Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
-         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
-         Story.when(Thread.completeRemoteDelegated(parent, 0, answer, "BOTH_DONE")),
-@@ -647,15 +659,17 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
-         Story.emit(Provider.assistantMessage(child, "INTERIM")),
-         Story.emit(Provider.turnCompleted(child)),
-
-         Story.when(Thread.send(child, "one more note")),
+@@ -660,7 +672,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
          Story.turnStarts(child, "one more note"),
          Story.emit(Provider.assistantMessage(child, "NOTED")),
          Story.emit(Provider.turnCompleted(child)),
@@ -1721,17 +1701,9 @@ index 3d14f93f5e..a8db837e8e 100644
          Story.turnStarts(parent, /NOTED/),
 +        Story.runs(parent, ["completed", "completed", "running"]),
          Story.emit(Provider.turnCompleted(parent)),
-
+ 
          Story.reconcile("startup"),
-         Story.turnStarts(child, /build/),
-         Story.projection(parent, (p) => {
-           assert.deepEqual(
-             p.subagents.map((task) => task.result),
-@@ -693,15 +707,17 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
-         Story.emit(Provider.assistantMessage(child, "INTERIM")),
-         Story.emit(Provider.turnCompleted(child)),
-
-         Story.when(Thread.send(child, "one more note")),
+@@ -706,7 +720,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
          Story.turnStarts(child, "one more note"),
          Story.emit(Provider.assistantMessage(child, "NOTED")),
          Story.emit(Provider.turnCompleted(child)),
@@ -1739,17 +1711,9 @@ index 3d14f93f5e..a8db837e8e 100644
          Story.turnStarts(parent, /NOTED/),
 +        Story.runs(parent, ["completed", "completed", "running"]),
          Story.emit(Provider.turnCompleted(parent)),
-
+ 
          loseBackgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
-         Story.turnStarts(child, /build/),
-         Story.projection(parent, (p) => {
-           assert.deepEqual(
-             p.subagents.map((task) => task.result),
-@@ -746,15 +762,17 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
-
-         Story.when(
-           Thread.send(child, "one more note", second === undefined ? {} : { outputSchema: second }),
-         ),
+@@ -759,7 +775,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
          Story.turnStarts(child, /one more note/),
          Story.emit(Provider.assistantMessage(child, "NOTED")),
          Story.emit(Provider.turnCompleted(child)),
@@ -1757,25 +1721,13 @@ index 3d14f93f5e..a8db837e8e 100644
          Story.turnStarts(parent, /NOTED/),
 +        Story.runs(parent, ["completed", "completed", "running"]),
          Story.emit(Provider.turnCompleted(parent)),
-
+ 
          Story.reconcile("startup"),
-         Story.turnStarts(child, /build/),
-         Story.projection(child, (p) => {
-           const rerun = p.runs.find((run) => run.restartContinuationOfRunId !== undefined);
-           assert.isDefined(rerun);
-@@ -1166,14 +1184,15 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
-             ]
-           : []),
-         Story.emit(Provider.backgroundTasks(parent, [{ taskId: "build", kind: "command" }])),
-         Story.emit(Provider.turnCompleted(parent)),
+@@ -1479,6 +1497,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
          Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
          Story.emit(Provider.turnCompleted(child)),
-
+ 
 +        ...(release === "sibling-finishes" ? waitForHeldWake(parent, 1) : []),
          ...refuseWake,
          Story.advance("5 seconds"),
          ...(release === "refusal-clears"
-           ? // A restored setting lets the live process take the wake while its work still runs.
-             [Story.turnStarts(parent, /CHECKS_PASSED/)]
-           : release === "work-ends"
-             ? [

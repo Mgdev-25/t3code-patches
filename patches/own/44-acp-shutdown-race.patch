@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 2303aeef..0b66ccf4 100644
+index 019091d3610..de18829d97f 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -3397,7 +3397,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -3571,7 +3571,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          projection.thread.deletedAt !== null ||
          // A thread waiting to move, moving or moved starts nothing more here.
          (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
@@ -14,7 +14,7 @@ index 2303aeef..0b66ccf4 100644
        ) {
          return;
        }
-@@ -20219,6 +20222,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -21096,6 +21099,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
          const selectedRun = queued.find((run) => run.id === selectedRunId);
          if (selectedRunId !== undefined) {
@@ -37,9 +37,9 @@ index 2303aeef..0b66ccf4 100644
            const selectedMessage = projection.messages.find(
              (message) => message.id === selectedRun?.userMessageId,
            );
-@@ -20813,14 +20832,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
-         );
-       }
+@@ -21674,14 +21693,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         parentUpdates.run(command.threadId, updateDelegatedParentTask(command.threadId)),
+       );
      }
 +    const cancelledMessageQuestion =
 +      (command.type === "thread.user-input.dismiss" ||
@@ -66,10 +66,10 @@ index 2303aeef..0b66ccf4 100644
          }),
        );
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.test.ts b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-index d55507a5..c3792c58 100644
+index 3d6dc96b79d..e1137c43daa 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.test.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-@@ -2100,6 +2100,71 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
+@@ -2149,6 +2149,71 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
    }).pipe(Effect.provide(layerTest)),
  );
  
@@ -142,10 +142,10 @@ index d55507a5..c3792c58 100644
    "SQL and memory shells count active subagents during a running turn without counting owed deliveries",
    () =>
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index 549d11d4..2d72e177 100644
+index fcaf2ede72b..db6ba6f5c67 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -10247,7 +10247,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -10381,7 +10381,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                  AND json_extract(payload_json, '$.queueHeld') IS NOT 1)
              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
                WHERE thread_id = ${threadId}
@@ -159,10 +159,10 @@ index 549d11d4..2d72e177 100644
            }),
          )
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-index 0da8213f..060ee2e5 100644
+index 2a36833dcb7..3450333c3f7 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
-@@ -3464,6 +3464,198 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
+@@ -3717,6 +3717,198 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
    }),
  );
  
@@ -362,10 +362,10 @@ index 0da8213f..060ee2e5 100644
    "ProviderSessionManagerV2 archives a delivered delegated child only once across parent detaches",
    () =>
 diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-index 16fb7d9d..ca38092f 100644
+index edd1f64e32f..e8747f9006a 100644
 --- a/apps/server/src/orchestration-v2/ProviderSessionManager.ts
 +++ b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
-@@ -415,6 +415,8 @@ interface LiveSessionEntry {
+@@ -420,6 +420,8 @@ interface LiveSessionEntry {
    readonly readyCompactions: Ref.Ref<ReadonlySet<string>>;
    readonly requestEventPermit: Semaphore.Semaphore;
    readonly scope: Scope.Closeable;
@@ -374,7 +374,7 @@ index 16fb7d9d..ca38092f 100644
    /** Increases with every open, so a late release can tell a replacement took its session id. */
    readonly openGeneration: number;
    readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
-@@ -1969,6 +1971,7 @@ export const layerWithOptions = (
+@@ -2025,6 +2027,7 @@ export const layerWithOptions = (
          function* (input: {
            readonly providerSessionId: ProviderSessionId;
            readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
@@ -382,7 +382,7 @@ index 16fb7d9d..ca38092f 100644
            readonly keepIfBusyOtherThan?: OwnBusyTurns;
            readonly keepIf?: Effect.Effect<boolean>;
          }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
-@@ -1977,6 +1980,9 @@ export const layerWithOptions = (
+@@ -2033,6 +2036,9 @@ export const layerWithOptions = (
            if (candidate === undefined) {
              return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
            }
@@ -392,7 +392,7 @@ index 16fb7d9d..ca38092f 100644
            const remove = (keepRequested: boolean) =>
              Effect.zip(
                Ref.modify(sessions, (current) => {
-@@ -3782,7 +3788,7 @@ export const layerWithOptions = (
+@@ -3862,7 +3868,7 @@ export const layerWithOptions = (
            // Several adapters never end their event stream, and a parked pump retains the whole session.
            Stream.interruptWhen(Deferred.await(sessionClosed)),
            Stream.runForEach((nativeEvent) => {
@@ -401,7 +401,7 @@ index 16fb7d9d..ca38092f 100644
              // Live output bypasses persistence and subscribers so floods cannot delay domain events.
              if (nativeEvent.type === "command_output.delta") {
                return refreshPinnedIdle(entry).pipe(
-@@ -3937,7 +3943,7 @@ export const layerWithOptions = (
+@@ -4024,7 +4030,7 @@ export const layerWithOptions = (
            Effect.exit,
            Effect.flatMap((exit) =>
              Effect.gen(function* () {
@@ -410,7 +410,7 @@ index 16fb7d9d..ca38092f 100644
                const current = (yield* Ref.get(sessions)).get(
                  sessionKey(entry.runtime.providerSessionId),
                );
-@@ -4014,6 +4020,7 @@ export const layerWithOptions = (
+@@ -4101,6 +4107,7 @@ export const layerWithOptions = (
        // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
        const sessionScopes = yield* Scope.make("parallel");
        const shutdown = Effect.gen(function* () {
@@ -418,7 +418,7 @@ index 16fb7d9d..ca38092f 100644
          const activeSessions = [...(yield* Ref.get(sessions)).values()];
          yield* Effect.forEach(
            activeSessions,
-@@ -4328,6 +4335,7 @@ export const layerWithOptions = (
+@@ -4415,6 +4422,7 @@ export const layerWithOptions = (
                  readyCompactions,
                  requestEventPermit: yield* Semaphore.make(1),
                  scope: sessionScope,
@@ -427,10 +427,10 @@ index 16fb7d9d..ca38092f 100644
                  requestIdleRelease,
                  superseded,
 diff --git a/apps/server/src/orchestration-v2/RestartBackgroundNote.ts b/apps/server/src/orchestration-v2/RestartBackgroundNote.ts
-index 22ff6a34..db52d2f3 100644
+index dc6e2b4a57c..40de4363e98 100644
 --- a/apps/server/src/orchestration-v2/RestartBackgroundNote.ts
 +++ b/apps/server/src/orchestration-v2/RestartBackgroundNote.ts
-@@ -750,8 +750,8 @@ export function restartContinuationBlockReason(
+@@ -812,8 +812,8 @@ export function restartContinuationBlockReason(
      (request) =>
        request.kind !== "dynamic_tool_call" &&
        request.kind !== "auth_refresh" &&
@@ -442,11 +442,10 @@ index 22ff6a34..db52d2f3 100644
            request.responseCapability.type === "not_resumable" &&
            turn !== undefined &&
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 2517ccf7..482a5f8a 100644
+index 2cc74b77ca5..20f5a287b27 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-@@ -8377,4 +8377,799 @@ it.layer(layerTest)("idle parent notice hold", (it) => {
-       }).pipe(Effect.ensuring(Effect.sync(() => test.offer.mockRestore())));
+@@ -8938,3 +8938,798 @@ it.layer(layerTest)("idle parent notice hold", (it) => {
      }),
    );
  });
@@ -1246,7 +1245,7 @@ index 2517ccf7..482a5f8a 100644
 +  }).pipe(Effect.provide(layerTest)),
 +);
 diff --git a/apps/server/src/process/agentScope.test.ts b/apps/server/src/process/agentScope.test.ts
-index c4e2e3eb..01574c8d 100644
+index c4e2e3eb6e5..01574c8da96 100644
 --- a/apps/server/src/process/agentScope.test.ts
 +++ b/apps/server/src/process/agentScope.test.ts
 @@ -60,12 +60,14 @@ const withFakeSystemd = <A, E>(
@@ -1323,7 +1322,7 @@ index c4e2e3eb..01574c8d 100644
  
  describe("macOS launch marker", () => {
 diff --git a/apps/server/src/process/agentScope.ts b/apps/server/src/process/agentScope.ts
-index eba1976f..e7ff89a9 100644
+index eba1976fd6e..e7ff89a9a8b 100644
 --- a/apps/server/src/process/agentScope.ts
 +++ b/apps/server/src/process/agentScope.ts
 @@ -119,6 +119,8 @@ const SHUTDOWN_STOP_GRACE = "2 seconds";
