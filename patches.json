@@ -253,6 +253,24 @@
       "summary": "Lets the element picker of an html_render mockup put its reference into the open question form's text box, or into the message box when no form is open, on web and desktop, without sending it.",
       "check": "In packages/shared run vp test run src/htmlRender.test.ts; in apps/web run vp test run src/components/files/BrowserDocumentFrame.browser.test.tsx src/components/ChatView.browser.test.tsx, plus effect-tsgo tsc --noEmit -p for both and vp run i18n:check. The host announces t3/notifications/insert-reference-available to a chat's html_render frame on load, takes t3/insert-reference only from that exact focused frame after a click (one insertion per 500 ms, one plain line of at most 80 characters), keeps existing text, names the destination in a toast, answers with result.target form or composer, and answers an error when nothing was inserted. Choice-only forms, required selections and other threads refuse. Guest pages, linked threads, file previews, read-only subagent threads and mobile stay Copy-only, and an insertion never pulls a set-aside answer or its images back out of the message draft. Tracked in t3code-patches issue 82.",
       "dropWhen": "Upstream lets an html_render page insert text into the open question answer or the composer draft without sending it, with an acknowledgement to the page."
+    },
+    {
+      "id": "176-form-one-scroller",
+      "bug": 176,
+      "file": "patches/own/176-form-one-scroller.patch",
+      "title": "Show the whole question in the phone form",
+      "summary": "The question and its answers share one scroller in the phone form, and the card may use up to 720 dp of a free screen, so a long question is no longer cut to a slot of about 3 lines.",
+      "check": "In apps/mobile run vp test run src/features/threads/PendingUserInputCard.voice.test.tsx src/features/threads/QuestionAttachments.voice.test.tsx and effect-tsgo tsrs --noEmit. On a phone, open a question of about 10 lines with 4 described answers: the form opens on the first line of the question, nothing of it scrolls on its own, and one swipe goes on to the answers and the text box while the footer stays. Tracked in t3code-patches issue 176.",
+      "dropWhen": "Upstream apps/mobile no longer gives the question text its own scroller with a floor of a few lines (deriveQuestionTextMaxHeight in pendingUserInputLayout.ts), or lets the card use the free height of the screen."
+    },
+    {
+      "id": "177-work-mode-mic",
+      "bug": 177,
+      "file": "patches/own/177-work-mode-mic.patch",
+      "title": "Keep the phone's own microphone off in Work mode",
+      "summary": "While TouchGuard reports Work mode, phone dictation records only with a Bluetooth or wired microphone. Without one, or when the switch to it fails, nothing is recorded and a toast says so. A recording that loses that microphone or falls back to the phone's stops with a toast. As before, dictation through a server keeps the audio for Send again and on-device dictation does not.",
+      "check": "In apps/mobile run vp test run src/features/voice-input src/native/voiceTranscription.android.test.ts and effect-tsgo tsrs --noEmit; in the generated Android project run :t3-voice-transcription:testReleaseUnitTest. With Work on and no headset, the mic button shows the toast and records nothing. With the headset it records. When another app takes the Bluetooth link, the recording stops after about 3 seconds with Send again. With Work off, or with no TouchGuard on the phone, the microphone order of the settings applies as before. Needs a TouchGuard with the t3_work_state answer. Morgan asked for this feature exception on 2026-12-31 in t3code-patches issue 177.",
+      "dropWhen": "Morgan no longer wants the rule, or upstream lets another app forbid the phone's own microphone for dictation."
     }
   ]
 }

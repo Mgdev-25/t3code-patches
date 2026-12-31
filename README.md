@@ -70,6 +70,10 @@ decisions.
     message box when no form is open, on web and desktop only and never sending
     it, requested by Morgan on 2026-12-06 in
     [t3code-patches issue 82](https://github.com/Mgdev-25/t3code-patches/issues/82).
+  - `177-work-mode-mic`, refusing the phone's own microphone for dictation while
+    TouchGuard reports Work mode, with a toast, requested by Morgan on
+    2026-12-31 in
+    [t3code-patches issue 177](https://github.com/Mgdev-25/t3code-patches/issues/177).
 - `.github/workflows/nightly.yml` runs with no model. Its cron asks for a run
   every 30 minutes, but GitHub drops most of these runs. So the Shell timer
   `patch-store-gate` on Morgan's PC also starts it for each new nightly with no
