@@ -1,0 +1,580 @@
+diff --git a/apps/mobile/modules/t3-voice-transcription/android/src/main/AndroidManifest.xml b/apps/mobile/modules/t3-voice-transcription/android/src/main/AndroidManifest.xml
+index 05bc93c9..b62159b7 100644
+--- a/apps/mobile/modules/t3-voice-transcription/android/src/main/AndroidManifest.xml
++++ b/apps/mobile/modules/t3-voice-transcription/android/src/main/AndroidManifest.xml
+@@ -2,4 +2,7 @@
+     xmlns:tools="http://schemas.android.com/tools">
+   <!-- Recognition is gated to API 31; older devices retain the rest of the app. -->
+   <uses-sdk tools:overrideLibrary="com.google.mlkit.genai.speechrecognition,com.google.mlkit.genai.common" />
++  <queries>
++    <provider android:authorities="com.tempus.touchguard.state" />
++  </queries>
+ </manifest>
+diff --git a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/FileVoiceRecorder.kt b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/FileVoiceRecorder.kt
+index c9e9e3ff..f3f1c2c8 100644
+--- a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/FileVoiceRecorder.kt
++++ b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/FileVoiceRecorder.kt
+@@ -48,6 +48,8 @@ internal interface FileCaptureSource {
+ 
+   fun setPreferredDevice(device: AudioDeviceInfo): Boolean
+ 
++  fun routedDeviceType(): Int? = null
++
+   fun release()
+ }
+ 
+@@ -80,6 +82,8 @@ private class AudioRecordFileCaptureSource(
+   override fun setPreferredDevice(device: AudioDeviceInfo): Boolean =
+     recorder.setPreferredDevice(device)
+ 
++  override fun routedDeviceType(): Int? = recorder.routedDevice?.type
++
+   override fun release() {
+     recorder.release()
+   }
+@@ -445,6 +449,9 @@ internal class FileVoiceRecorder(
+     }
+   }
+ 
++  fun isUsingPhoneMicrophone(): Boolean =
++    synchronized(lock) { source }?.routedDeviceType() == AudioDeviceInfo.TYPE_BUILTIN_MIC
++
+   fun cancelInputSelection() {
+     val job = synchronized(lock) {
+       inputCanceled = true
+diff --git a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/LiveVoiceRecorder.kt b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/LiveVoiceRecorder.kt
+index a314fc57..49a87050 100644
+--- a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/LiveVoiceRecorder.kt
++++ b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/LiveVoiceRecorder.kt
+@@ -1,6 +1,7 @@
+ package expo.modules.t3voicetranscription
+ 
+ import android.content.Context
++import android.media.AudioDeviceInfo
+ import android.media.AudioFormat
+ import android.media.AudioManager
+ import android.media.AudioRecord
+@@ -164,6 +165,9 @@ internal class LiveVoiceRecorder(
+     }
+   }
+ 
++  fun isUsingPhoneMicrophone() =
++    audio?.routedDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC
++
+   @Synchronized fun cancelInputSelection() {
+     inputCanceled = true
+     inputSelection?.cancel()
+diff --git a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt
+index 17d3e3a0..c2b8c87c 100644
+--- a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt
++++ b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/T3VoiceTranscriptionModule.kt
+@@ -32,6 +32,10 @@ class T3VoiceTranscriptionModule : Module() {
+ 
+     defineDecodeRecording()
+ 
++    AsyncFunction("isWorkModeOn").Coroutine<Boolean> {
++      withContext(Dispatchers.IO) { isWorkModeOn(requireNotNull(appContext.reactContext)) }
++    }
++
+     AsyncFunction("checkAvailability").Coroutine<Boolean> {
+       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+         false
+@@ -165,6 +169,9 @@ class T3VoiceTranscriptionModule : Module() {
+       AsyncFunction("setInput") Coroutine { recorder: FileVoiceRecorder, uid: String ->
+         recorder.setInput(uid)
+       }
++      Function("isUsingPhoneMicrophone") { recorder: FileVoiceRecorder ->
++        recorder.isUsingPhoneMicrophone()
++      }
+       Function("cancelInputSelection") { recorder: FileVoiceRecorder ->
+         recorder.cancelInputSelection()
+       }
+@@ -190,6 +197,9 @@ class T3VoiceTranscriptionModule : Module() {
+       AsyncFunction("setInput") Coroutine { recorder: LiveVoiceRecorder, uid: String ->
+         recorder.setInput(uid)
+       }
++      Function("isUsingPhoneMicrophone") { recorder: LiveVoiceRecorder ->
++        recorder.isUsingPhoneMicrophone()
++      }
+       Function("cancelInputSelection") { recorder: LiveVoiceRecorder ->
+         recorder.cancelInputSelection()
+       }
+diff --git a/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/WorkMode.kt b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/WorkMode.kt
+new file mode 100644
+index 00000000..0f8a54d5
+--- /dev/null
++++ b/apps/mobile/modules/t3-voice-transcription/android/src/main/java/expo/modules/t3voicetranscription/WorkMode.kt
+@@ -0,0 +1,15 @@
++package expo.modules.t3voicetranscription
++
++import android.content.Context
++import android.net.Uri
++
++private val TOUCH_GUARD_STATE = Uri.parse("content://com.tempus.touchguard.state")
++
++/** Asks TouchGuard, which gets Work mode from Tasker. No TouchGuard or no answer means off. */
++@Suppress("TooGenericExceptionCaught") // A phone without TouchGuard must still record.
++internal fun isWorkModeOn(context: Context): Boolean = try {
++  val state = context.contentResolver.call(TOUCH_GUARD_STATE, "t3_work_state", null, null)
++  state?.getString("result") == "ok" && state.getBoolean("work_on", false)
++} catch (_: RuntimeException) {
++  false
++}
+diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
+index 736b7ebb..6fbc8acd 100644
+--- a/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
++++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
+@@ -2,9 +2,11 @@ import { AsyncResult, Atom } from "effect/reactivity";
+ import { expect, it, vi } from "vite-plus/test";
+ 
+ // oxlint-disable t3code/no-mock-soup-in-tests -- Simulate Expo recorder disconnects and reconnects without opening a real microphone.
++const toastShow = vi.hoisted(() => vi.fn());
+ vi.mock("react-native", () => ({
+   Platform: { OS: "ios" },
+   AppState: { addEventListener: () => ({ remove() {} }) },
++  ToastAndroid: { LONG: 1, show: toastShow },
+ }));
+ vi.mock("react-native-reanimated", () => ({ makeMutable: () => ({ set() {} }) }));
+ vi.mock("../showcase/nativeShowcaseScene", () => ({ getNativeShowcaseScene: () => null }));
+@@ -77,7 +79,11 @@ vi.mock("../../native/voiceRecorder", () => ({
+   createVoiceRecorder: vi.fn(),
+   createBatchVoiceRecorder: vi.fn(),
+ }));
+-vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: async () => null }));
++const workMode = vi.hoisted(() => ({ on: false }));
++vi.mock("../../native/voiceTranscription", () => ({
++  getLocalVoiceTranscriber: async () => null,
++  isWorkModeOn: async () => workMode.on,
++}));
+ vi.mock("../../state/preferences", async () => {
+   const { AsyncResult, Atom } = await import("effect/reactivity");
+   const { Effect } = await import("effect");
+@@ -542,3 +548,104 @@ it("persists an interrupted recording across process restart and hydrates it for
+     setGrant(null);
+   }
+ });
++
++it("keeps the phone's own microphone off in Work mode, at the start and during a recording", async () => {
++  deletedFiles.length = 0;
++  toastShow.mockClear();
++  const routeAtom = voiceRouteAtom as unknown as Atom.Writable<unknown, unknown>;
++  const preferences = mobilePreferencesAtom as Atom.Writable<
++    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>,
++    AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>
++  >;
++  appAtomRegistry.set(preferences, AsyncResult.success({ microphones: [] }));
++  const phone = { uid: "phone", name: "Phone", type: "MicrophoneBuiltIn" };
++  const headset = { uid: "bt", name: "Headset", type: "BluetoothSCO" };
++  let inputs = [phone];
++  let usesPhone = false;
++  let isRecording = false;
++  const record = vi.fn(() => {
++    isRecording = true;
++  });
++  const recorder = {
++    uri: "file:///work.pcm",
++    prepareToRecordAsync: async () => {},
++    record,
++    stop: async () => {
++      isRecording = false;
++    },
++    getStatus: () => ({
++      canRecord: true,
++      isRecording,
++      durationMillis: 1200,
++      fileSize: 2048,
++      metering: -20,
++      mediaServicesDidReset: false,
++      url: "file:///work.pcm",
++    }),
++    addListener: () => ({ remove() {} }),
++    getAvailableInputs: () => inputs,
++    setInput() {},
++    isUsingPhoneMicrophone: () => usesPhone,
++    release() {},
++  };
++  vi.mocked(createBatchVoiceRecorder, { partial: true }).mockReturnValue(recorder);
++  setGrant({ id: "grant-work", destination: { kind: "environment", environmentId: "env-1" } });
++  appAtomRegistry.set(routeAtom, {
++    transcriber: {
++      prepare: async () => ({
++        locale: "en-US",
++        preflightOnly: true,
++        start: async () => null,
++        transcribe: async () => "text",
++      }),
++    },
++  });
++  vi.useFakeTimers();
++  workMode.on = true;
++  const unmount = appAtomRegistry.mount(voiceInputAtom);
++  const { session } = appAtomRegistry.get(voiceInputAtom);
++  const target = createVoiceInputTarget("env-1:thread-1", () => "", vi.fn(), { start: 0, end: 0 });
++  try {
++    await session.start(target);
++    expect(record).not.toHaveBeenCalled();
++    expect(session.controller.currentState.phase).toBe("idle");
++    expect(toastShow).toHaveBeenCalledOnce();
++
++    // The next try records once the headset is there.
++    inputs = [phone, headset];
++    await session.start(target);
++    expect(session.controller.currentState.phase).toBe("recording");
++    await vi.advanceTimersByTimeAsync(5_000);
++    expect(session.controller.currentState.phase).toBe("recording");
++
++    // A short dip is no loss. A lasting one stops the recording and keeps what was said.
++    usesPhone = true;
++    await vi.advanceTimersByTimeAsync(2_000);
++    usesPhone = false;
++    await vi.advanceTimersByTimeAsync(1_000);
++    expect(session.controller.currentState.phase).toBe("recording");
++    usesPhone = true;
++    await vi.advanceTimersByTimeAsync(5_000);
++    expect(session.controller.currentState).toMatchObject({
++      phase: "error",
++      errorCode: "microphone-disconnected",
++      hasRetryRecording: true,
++    });
++    expect(toastShow).toHaveBeenCalledTimes(2);
++
++    // Off Work, the phone's microphone records as before.
++    session.controller.cancel();
++    workMode.on = false;
++    inputs = [phone];
++    await session.start(target);
++    await vi.advanceTimersByTimeAsync(5_000);
++    expect(session.controller.currentState.phase).toBe("recording");
++    expect(toastShow).toHaveBeenCalledTimes(2);
++  } finally {
++    vi.useRealTimers();
++    workMode.on = false;
++    session.controller.cancel();
++    unmount();
++    appAtomRegistry.reset();
++  }
++});
+diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
+index 60971b14..a35a7694 100644
+--- a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
++++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
+@@ -5,7 +5,7 @@ import { RecordingPresets, type RecordingStatus } from "expo-audio";
+ import { File } from "expo-file-system";
+ import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+ import { useCallback, useSyncExternalStore } from "react";
+-import { Platform } from "react-native";
++import { Platform, ToastAndroid } from "react-native";
+ import * as Effect from "effect/Effect";
+ import * as Atom from "effect/reactivity/Atom";
+ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+@@ -18,7 +18,7 @@ import {
+   preferredMicrophoneInput,
+   rememberMicrophones,
+ } from "../../lib/microphonePriority";
+-import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
++import { getLocalVoiceTranscriber, isWorkModeOn } from "../../native/voiceTranscription";
+ import { createVoiceRecorder, createBatchVoiceRecorder } from "../../native/voiceRecorder";
+ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+ import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
+@@ -73,6 +73,9 @@ const VOICE_RECORDING_OPTIONS = {
+   ...(Platform.OS === "ios" ? IOS_RECORDING_OPTIONS : ANDROID_RECORDING_OPTIONS),
+ };
+ 
++/** Checks run every 500 ms. A headset was seen to need 2.5 s before Android routed its sound. */
++const PHONE_MICROPHONE_CHECK_LIMIT = 7;
++
+ function openPersistedVoiceRoute(route: PersistedVoiceRoute | null): (() => void) | undefined {
+   if (!route) return undefined;
+   return () => {
+@@ -178,6 +181,8 @@ export const voiceInputAtom = Atom.make((get) => {
+   let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
+   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
+   let lastInputCheckAt = 0;
++  let phoneMicrophoneRefused = false;
++  let phoneMicrophoneChecks = 0;
+   const permission = createVoiceRecordingPermission(() => {
+     void session.controller.appMovedToBackground();
+   });
+@@ -211,6 +216,15 @@ export const voiceInputAtom = Atom.make((get) => {
+       }
+       return preferredMicrophoneInput(inputs, order);
+     },
++    refusesPhoneMicrophone: isWorkModeOn,
++    // The controller asks canStart once more after this and before it records.
++    onPhoneMicrophoneRefused: () => {
++      phoneMicrophoneRefused = true;
++      ToastAndroid.show(
++        "Work mode: no Bluetooth mic, so nothing is recorded. Connect it and try again.",
++        ToastAndroid.LONG,
++      );
++    },
+   });
+   let disposed = false;
+   let lastPersistedKey: string | null = null;
+@@ -225,8 +239,13 @@ export const voiceInputAtom = Atom.make((get) => {
+   const session: VoiceInputSession = new VoiceInputSession({
+     recorder,
+     recordingDurationMillis: () => recorder.getStatus()?.durationMillis,
+-    beforeStart: () => hydrationPromise,
++    beforeStart: () => {
++      phoneMicrophoneRefused = false;
++      phoneMicrophoneChecks = 0;
++      return hydrationPromise;
++    },
+     canStart: (rawAudio) => {
++      if (phoneMicrophoneRefused) return false;
+       if (!hydrationResolved || pendingHydration !== null) return false;
+       return rawAudio
+         ? registry.get(rawAudioChoiceAtom) === true
+@@ -285,6 +304,21 @@ export const voiceInputAtom = Atom.make((get) => {
+           });
+           return null;
+         }
++        phoneMicrophoneChecks = recorder.hasFallenBackToPhoneMicrophone()
++          ? phoneMicrophoneChecks + 1
++          : 0;
++        if (phoneMicrophoneChecks >= PHONE_MICROPHONE_CHECK_LIMIT) {
++          phoneMicrophoneChecks = 0;
++          ToastAndroid.show(
++            "Work mode: the Bluetooth mic was lost, so the recording stopped.",
++            ToastAndroid.LONG,
++          );
++          void session.controller.interruptRecording({
++            ...translatableMessage(msg("Microphone disconnected.")),
++            code: "microphone-disconnected",
++          });
++          return null;
++        }
+       }
+       return { durationMillis: status.durationMillis, metering: status.metering };
+     },
+diff --git a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.test.ts b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.test.ts
+index 79edf389..5054b84a 100644
+--- a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.test.ts
++++ b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.test.ts
+@@ -93,4 +93,79 @@ describe("createLazyVoiceRecorder", () => {
+     expect(recorder.hasSelectedInputDisconnected()).toBe(false);
+     recorder.release();
+   });
++
++  describe("while the phone's own microphone is refused", () => {
++    const headset = { uid: "bt-1", name: "Headset", type: "BluetoothSCO" };
++    const phone = { uid: "built-in", name: "Phone", type: "MicrophoneBuiltIn" };
++
++    function setup(options: {
++      readonly inputs: ReadonlyArray<VoiceRecordingInput>;
++      readonly refuses?: boolean;
++      readonly setInput?: () => Promise<void>;
++      readonly usesPhone?: () => boolean;
++    }) {
++      const native = {
++        ...createNativeRecorder("file:///voice.pcm"),
++        isUsingPhoneMicrophone: options.usesPhone ?? (() => false),
++      };
++      native.getAvailableInputs.mockReturnValue(options.inputs);
++      if (options.setInput) native.setInput.mockImplementation(options.setInput);
++      const onRefused = vi.fn();
++      const recorder = createLazyVoiceRecorder({
++        getDestination: () => "environment",
++        create: () => native,
++        onStatus: () => {},
++        // The user's own order puts the phone first.
++        selectInput: (inputs) =>
++          inputs.find((entry) => entry.type === "MicrophoneBuiltIn") ?? inputs[0] ?? null,
++        refusesPhoneMicrophone: async () => options.refuses ?? true,
++        onPhoneMicrophoneRefused: onRefused,
++      });
++      return { native, recorder, onRefused };
++    }
++
++    it("takes the headset even when the phone is first in the order", async () => {
++      const { native, recorder, onRefused } = setup({ inputs: [phone, headset] });
++      await recorder.prepareToRecordAsync();
++      expect(native.setInput).toHaveBeenCalledWith("bt-1");
++      expect(onRefused).not.toHaveBeenCalled();
++    });
++
++    it("refuses when only the phone's microphone is there", async () => {
++      const { native, recorder, onRefused } = setup({ inputs: [phone] });
++      await recorder.prepareToRecordAsync();
++      expect(native.setInput).not.toHaveBeenCalled();
++      expect(onRefused).toHaveBeenCalledOnce();
++    });
++
++    it("refuses when the switch to the headset fails", async () => {
++      const { recorder, onRefused } = setup({
++        inputs: [phone, headset],
++        setInput: () => Promise.reject(new Error("timed out")),
++      });
++      await recorder.prepareToRecordAsync();
++      expect(onRefused).toHaveBeenCalledOnce();
++    });
++
++    it("reports a recording that Android moved back to the phone", async () => {
++      let usesPhone = false;
++      const { recorder } = setup({ inputs: [headset], usesPhone: () => usesPhone });
++      await recorder.prepareToRecordAsync();
++      expect(recorder.hasFallenBackToPhoneMicrophone()).toBe(false);
++      usesPhone = true;
++      expect(recorder.hasFallenBackToPhoneMicrophone()).toBe(true);
++    });
++
++    it("keeps today's choice when the phone's microphone is allowed", async () => {
++      const { native, recorder, onRefused } = setup({
++        inputs: [phone, headset],
++        refuses: false,
++        usesPhone: () => true,
++      });
++      await recorder.prepareToRecordAsync();
++      expect(native.setInput).toHaveBeenCalledWith("built-in");
++      expect(onRefused).not.toHaveBeenCalled();
++      expect(recorder.hasFallenBackToPhoneMicrophone()).toBe(false);
++    });
++  });
+ });
+diff --git a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
+index feb7c1cf..cb529b66 100644
+--- a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
++++ b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
+@@ -28,12 +28,16 @@ export interface NativeVoiceRecorder<TStatus, TRecorderState> {
+   getAvailableInputs(): ReadonlyArray<VoiceRecordingInput>;
+   setInput(uid: string): void | Promise<void>;
+   cancelInputSelection?(): void;
++  /** Whether Android routes this recording to the phone's own microphone right now. */
++  isUsingPhoneMicrophone?(): boolean;
+   release(): void;
+ }
+ 
+ export interface LazyVoiceRecorder<TRecorderState> extends VoiceRecorder {
+   getStatus(): TRecorderState | null;
+   hasSelectedInputDisconnected(): boolean;
++  /** Whether a recording that must stay off the phone's microphone has fallen back to it. */
++  hasFallenBackToPhoneMicrophone(): boolean;
+   release(): void;
+ }
+ 
+@@ -45,6 +49,10 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+   ) => NativeVoiceRecorder<TStatus, TRecorderState>;
+   readonly onStatus: (status: TStatus) => void;
+   readonly selectInput?: (inputs: ReadonlyArray<VoiceRecordingInput>) => VoiceRecordingInput | null;
++  /** Asked before each recording. True refuses the phone's own microphone. */
++  readonly refusesPhoneMicrophone?: () => Promise<boolean>;
++  /** The recording must not start: only the phone's own microphone was usable. */
++  readonly onPhoneMicrophoneRefused?: () => void;
+ }): LazyVoiceRecorder<TRecorderState> {
+   let recorder: NativeVoiceRecorder<TStatus, TRecorderState> | null = null;
+   let destination: RecordingDestination | null = null;
+@@ -54,6 +62,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+   let pending: Promise<unknown> = Promise.resolve();
+   let abandonInputSelection: (() => void) | null = null;
+   let activeExternalInputUid: string | null = null;
++  let externalOnly = false;
+ 
+   const track = <T>(promise: Promise<T>): Promise<T> => {
+     pending = Promise.allSettled([pending, promise]).then(() => undefined);
+@@ -85,6 +94,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+     },
+     prepareToRecordAsync(signal) {
+       activeExternalInputUid = null;
++      externalOnly = false;
+       const next = input.getDestination();
+       if (next !== destination) release();
+       if (!recorder) {
+@@ -97,13 +107,21 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+         prepared.prepareToRecordAsync().then(async () => {
+           if (signal) throwIfVoiceTranscriptionAborted(signal);
+           if (!input.selectInput) return;
+-          let selected: VoiceRecordingInput | null;
++          if (input.refusesPhoneMicrophone) {
++            externalOnly = await input.refusesPhoneMicrophone();
++            if (signal) throwIfVoiceTranscriptionAborted(signal);
++          }
++          let selected: VoiceRecordingInput | null = null;
+           try {
+-            selected = input.selectInput(prepared.getAvailableInputs());
+-          } catch {
++            const inputs = prepared.getAvailableInputs();
++            selected = input.selectInput(
++              externalOnly ? inputs.filter((entry) => entry.type !== "MicrophoneBuiltIn") : inputs,
++            );
++          } catch {}
++          if (!selected) {
++            if (externalOnly) input.onPhoneMicrophoneRefused?.();
+             return;
+           }
+-          if (!selected) return;
+           const uid = selected.uid;
+           // Expo never settles a canceled coroutine function's promise, so stop waiting on abort.
+           const abandoned = Promise.withResolvers<void>();
+@@ -125,6 +143,8 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+             if (inputSelected && selected.type !== "MicrophoneBuiltIn") {
+               activeExternalInputUid = uid;
+             }
++            // A failed switch leaves Android on its default, the phone's own microphone.
++            if (!inputSelected && externalOnly) input.onPhoneMicrophoneRefused?.();
+           } finally {
+             signal?.removeEventListener("abort", abandon);
+             if (abandonInputSelection === abandon) abandonInputSelection = null;
+@@ -151,6 +171,14 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+         return false;
+       }
+     },
++    hasFallenBackToPhoneMicrophone() {
++      if (!externalOnly) return false;
++      try {
++        return recorder?.isUsingPhoneMicrophone?.() ?? false;
++      } catch {
++        return false;
++      }
++    },
+     release,
+   };
+ }
+diff --git a/apps/mobile/src/native/voiceTranscription.android.ts b/apps/mobile/src/native/voiceTranscription.android.ts
+index 5577f3d1..6193c480 100644
+--- a/apps/mobile/src/native/voiceTranscription.android.ts
++++ b/apps/mobile/src/native/voiceTranscription.android.ts
+@@ -21,6 +21,7 @@ type GoogleTranscriptionModule = {
+   readonly LiveVoiceRecorder?: new () => NativeVoiceRecorder<RecordingStatus, RecorderState>;
+   readonly FileVoiceRecorder?: new () => NativeVoiceRecorder<RecordingStatus, RecorderState>;
+   startLive?(id: number, uri: string, locale: string, mode: number): Promise<string>;
++  isWorkModeOn?(): Promise<boolean>;
+ };
+ 
+ const native = requireOptionalNativeModule<GoogleTranscriptionModule>("T3VoiceTranscription");
+@@ -55,6 +56,11 @@ export function createFileVoiceRecorder() {
+     : null;
+ }
+ 
++/** Whether the phone's Work mode is on, as TouchGuard reports it. False when it cannot tell. */
++export async function isWorkModeOn(): Promise<boolean> {
++  return (await native?.isWorkModeOn?.().catch(() => false)) ?? false;
++}
++
+ export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | null> {
+   if (!native || !(await native.checkAvailability())) return null;
+   const module = native;
+diff --git a/apps/mobile/src/native/voiceTranscription.ios.ts b/apps/mobile/src/native/voiceTranscription.ios.ts
+index 1a0dc5a6..a1ef411c 100644
+--- a/apps/mobile/src/native/voiceTranscription.ios.ts
++++ b/apps/mobile/src/native/voiceTranscription.ios.ts
+@@ -149,3 +149,7 @@ async function transcribeVoiceRecording(
+     throw wrapError("transcription-failed", msg("Voice transcription failed."), error);
+   }
+ }
++
++export async function isWorkModeOn(): Promise<boolean> {
++  return false;
++}
+diff --git a/apps/mobile/src/native/voiceTranscription.ts b/apps/mobile/src/native/voiceTranscription.ts
+index 496a8628..452ee115 100644
+--- a/apps/mobile/src/native/voiceTranscription.ts
++++ b/apps/mobile/src/native/voiceTranscription.ts
+@@ -3,3 +3,7 @@ import type { VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
+ export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | null> {
+   return null;
+ }
++
++export async function isWorkModeOn(): Promise<boolean> {
++  return false;
++}

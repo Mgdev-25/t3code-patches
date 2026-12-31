@@ -1,0 +1,123 @@
+diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
+index 9f2ded1a..71f2348d 100644
+--- a/apps/mobile/src/features/threads/PendingUserInputCard.tsx
++++ b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
+@@ -47,7 +47,6 @@ import {
+   type PendingUserInputDraftAnswer,
+ } from "@t3tools/client-runtime/state/pending-user-input";
+ import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
+-import { deriveQuestionTextMaxHeight } from "./pendingUserInputLayout";
+ import { questionAttachmentDraftKey } from "../../state/question-attachments";
+ import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
+ 
+@@ -140,39 +139,12 @@ function QuestionText(props: {
+   );
+ }
+ 
+-function QuestionLayout(props: {
+-  readonly text: ReactNode;
+-  readonly cardMaxHeight: DerivedValue<number>;
+-  readonly footerHeight: SharedValue<number>;
+-  readonly hasNext: boolean;
+-  readonly children: ReactNode;
+-}) {
+-  const { cardMaxHeight, footerHeight, hasNext } = props;
+-  const answersHeight = useSharedValue(0);
+-  const textStyle = useAnimatedStyle(() => ({
+-    maxHeight: deriveQuestionTextMaxHeight({
+-      cardMaxHeight: cardMaxHeight.value,
+-      footerHeight: footerHeight.value,
+-      answersHeight: answersHeight.value,
+-      hasNext,
+-    }),
+-  }));
++/** The question and its answers share the card's one scroller, so no part is cut to a slot. */
++function QuestionLayout(props: { readonly text: ReactNode; readonly children: ReactNode }) {
+   return (
+     <View className="gap-2 pt-1">
+-      <Animated.ScrollView
+-        bounces={false}
+-        keyboardShouldPersistTaps="handled"
+-        nestedScrollEnabled
+-        style={[{ flexGrow: 0 }, textStyle]}
+-      >
+-        {props.text}
+-      </Animated.ScrollView>
+-      <View
+-        className="gap-2"
+-        onLayout={(event) => answersHeight.set(event.nativeEvent.layout.height)}
+-      >
+-        {props.children}
+-      </View>
++      {props.text}
++      <View className="gap-2">{props.children}</View>
+     </View>
+   );
+ }
+@@ -253,7 +225,6 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+   const barHeightRef = useRef(0);
+   const cardHeightRef = useRef(0);
+   const cardHeight = useSharedValue(0);
+-  const footerHeight = useSharedValue(0);
+   const notifyCoverage = () => {
+     // The card resizes with the keyboard every frame, so easing each sample would leave the
+     // feed inset and floating controls trailing it.
+@@ -413,9 +384,6 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+           return (
+             <QuestionLayout
+               key={question.id}
+-              cardMaxHeight={maxHeight}
+-              footerHeight={footerHeight}
+-              hasNext={index < count - 1}
+               text={
+                 <QuestionText
+                   markdown={question.question}
+@@ -540,10 +508,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+           );
+         })}
+       </ScrollView>
+-      <View
+-        className="gap-2.5"
+-        onLayout={(event) => footerHeight.set(event.nativeEvent.layout.height)}
+-      >
++      <View className="gap-2.5">
+         <View className="flex-row items-center gap-3">
+           <ControlPill
+             accessibilityLabel={gt`Collapse user input`}
+diff --git a/apps/mobile/src/features/threads/pendingUserInputLayout.ts b/apps/mobile/src/features/threads/pendingUserInputLayout.ts
+index dacec715..e655c761 100644
+--- a/apps/mobile/src/features/threads/pendingUserInputLayout.ts
++++ b/apps/mobile/src/features/threads/pendingUserInputLayout.ts
+@@ -1,4 +1,4 @@
+-const PENDING_USER_INPUT_MAX_HEIGHT = 560;
++const PENDING_USER_INPUT_MAX_HEIGHT = 720;
+ const PENDING_USER_INPUT_MIN_HEIGHT = 160;
+ const PENDING_USER_INPUT_VERTICAL_GAP = 12;
+ 
+@@ -26,26 +26,3 @@ export function derivePendingUserInputMaxHeight(input: {
+     Math.max(PENDING_USER_INPUT_MIN_HEIGHT, availableHeight),
+   );
+ }
+-
+-// Card padding, border and the gaps around the question text and the footer.
+-const QUESTION_CARD_SPACING = 60;
+-const QUESTION_TEXT_MIN_HEIGHT = 80;
+-const NEXT_QUESTION_PEEK = 40;
+-
+-/** A long question scrolls in the room its answers leave, so they stay in view. */
+-export function deriveQuestionTextMaxHeight(input: {
+-  readonly cardMaxHeight: number;
+-  readonly footerHeight: number;
+-  readonly answersHeight: number;
+-  readonly hasNext: boolean;
+-}): number {
+-  "worklet";
+-  return Math.max(
+-    QUESTION_TEXT_MIN_HEIGHT,
+-    input.cardMaxHeight -
+-      input.footerHeight -
+-      input.answersHeight -
+-      QUESTION_CARD_SPACING -
+-      (input.hasNext ? NEXT_QUESTION_PEEK : 0),
+-  );
+-}
