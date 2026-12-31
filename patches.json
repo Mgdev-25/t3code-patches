@@ -268,7 +268,7 @@
       "bug": 177,
       "file": "patches/own/177-work-mode-mic.patch",
       "title": "Keep the phone's own microphone off in Work mode",
-      "summary": "While TouchGuard reports Work mode, phone dictation records only with a Bluetooth or wired microphone. Without one, or when the switch to it fails, nothing is recorded and a toast says so. A recording that falls back to the phone's microphone stops, keeps what was said and shows a toast.",
+      "summary": "While TouchGuard reports Work mode, phone dictation records only with a Bluetooth or wired microphone. Without one, or when the switch to it fails, nothing is recorded and a toast says so. A recording that loses that microphone or falls back to the phone's stops with a toast. As before, dictation through a server keeps the audio for Send again and on-device dictation does not.",
       "check": "In apps/mobile run vp test run src/features/voice-input src/native/voiceTranscription.android.test.ts and effect-tsgo tsrs --noEmit; in the generated Android project run :t3-voice-transcription:testReleaseUnitTest. With Work on and no headset, the mic button shows the toast and records nothing. With the headset it records. When another app takes the Bluetooth link, the recording stops after about 3 seconds with Send again. With Work off, or with no TouchGuard on the phone, the microphone order of the settings applies as before. Needs a TouchGuard with the t3_work_state answer. Morgan asked for this feature exception on 2026-12-31 in t3code-patches issue 177.",
       "dropWhen": "Morgan no longer wants the rule, or upstream lets another app forbid the phone's own microphone for dictation."
     }

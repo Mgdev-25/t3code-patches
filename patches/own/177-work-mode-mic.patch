@@ -121,7 +121,7 @@ index 00000000..0f8a54d5
 +  false
 +}
 diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
-index 736b7ebb..6fbc8acd 100644
+index 736b7ebb..f258e623 100644
 --- a/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
 +++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.retry.test.ts
 @@ -2,9 +2,11 @@ import { AsyncResult, Atom } from "effect/reactivity";
@@ -149,7 +149,7 @@ index 736b7ebb..6fbc8acd 100644
  vi.mock("../../state/preferences", async () => {
    const { AsyncResult, Atom } = await import("effect/reactivity");
    const { Effect } = await import("effect");
-@@ -542,3 +548,104 @@ it("persists an interrupted recording across process restart and hydrates it for
+@@ -542,3 +548,113 @@ it("persists an interrupted recording across process restart and hydrates it for
      setGrant(null);
    }
  });
@@ -238,6 +238,15 @@ index 736b7ebb..6fbc8acd 100644
 +    });
 +    expect(toastShow).toHaveBeenCalledTimes(2);
 +
++    // A headset that disconnects altogether stops the recording with the same toast.
++    session.controller.cancel();
++    usesPhone = false;
++    await session.start(target);
++    inputs = [phone];
++    await vi.advanceTimersByTimeAsync(600);
++    expect(session.controller.currentState.errorCode).toBe("microphone-disconnected");
++    expect(toastShow).toHaveBeenCalledTimes(3);
++
 +    // Off Work, the phone's microphone records as before.
 +    session.controller.cancel();
 +    workMode.on = false;
@@ -245,7 +254,7 @@ index 736b7ebb..6fbc8acd 100644
 +    await session.start(target);
 +    await vi.advanceTimersByTimeAsync(5_000);
 +    expect(session.controller.currentState.phase).toBe("recording");
-+    expect(toastShow).toHaveBeenCalledTimes(2);
++    expect(toastShow).toHaveBeenCalledTimes(3);
 +  } finally {
 +    vi.useRealTimers();
 +    workMode.on = false;
@@ -255,7 +264,7 @@ index 736b7ebb..6fbc8acd 100644
 +  }
 +});
 diff --git a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
-index 60971b14..a35a7694 100644
+index 60971b14..ed4f678b 100644
 --- a/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
 +++ b/apps/mobile/src/features/voice-input/VoiceInputProvider.tsx
 @@ -5,7 +5,7 @@ import { RecordingPresets, type RecordingStatus } from "expo-audio";
@@ -326,28 +335,28 @@ index 60971b14..a35a7694 100644
        if (!hydrationResolved || pendingHydration !== null) return false;
        return rawAudio
          ? registry.get(rawAudioChoiceAtom) === true
-@@ -285,6 +304,21 @@ export const voiceInputAtom = Atom.make((get) => {
-           });
-           return null;
-         }
+@@ -278,7 +297,20 @@ export const voiceInputAtom = Atom.make((get) => {
+       const now = Date.now();
+       if (now - lastInputCheckAt >= 500) {
+         lastInputCheckAt = now;
+-        if (recorder.hasSelectedInputDisconnected()) {
 +        phoneMicrophoneChecks = recorder.hasFallenBackToPhoneMicrophone()
 +          ? phoneMicrophoneChecks + 1
 +          : 0;
-+        if (phoneMicrophoneChecks >= PHONE_MICROPHONE_CHECK_LIMIT) {
++        if (
++          recorder.hasSelectedInputDisconnected() ||
++          phoneMicrophoneChecks >= PHONE_MICROPHONE_CHECK_LIMIT
++        ) {
 +          phoneMicrophoneChecks = 0;
-+          ToastAndroid.show(
-+            "Work mode: the Bluetooth mic was lost, so the recording stopped.",
-+            ToastAndroid.LONG,
-+          );
-+          void session.controller.interruptRecording({
-+            ...translatableMessage(msg("Microphone disconnected.")),
-+            code: "microphone-disconnected",
-+          });
-+          return null;
-+        }
-       }
-       return { durationMillis: status.durationMillis, metering: status.metering };
-     },
++          if (recorder.isPhoneMicrophoneRefused()) {
++            ToastAndroid.show(
++              "Work mode: the Bluetooth mic was lost, so the recording stopped.",
++              ToastAndroid.LONG,
++            );
++          }
+           void session.controller.interruptRecording({
+             ...translatableMessage(msg("Microphone disconnected.")),
+             code: "microphone-disconnected",
 diff --git a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.test.ts b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.test.ts
 index 79edf389..5054b84a 100644
 --- a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.test.ts
@@ -433,10 +442,10 @@ index 79edf389..5054b84a 100644
 +  });
  });
 diff --git a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
-index feb7c1cf..cb529b66 100644
+index feb7c1cf..e7e9624f 100644
 --- a/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
 +++ b/apps/mobile/src/features/voice-input/lazyVoiceRecorder.ts
-@@ -28,12 +28,16 @@ export interface NativeVoiceRecorder<TStatus, TRecorderState> {
+@@ -28,12 +28,18 @@ export interface NativeVoiceRecorder<TStatus, TRecorderState> {
    getAvailableInputs(): ReadonlyArray<VoiceRecordingInput>;
    setInput(uid: string): void | Promise<void>;
    cancelInputSelection?(): void;
@@ -448,12 +457,14 @@ index feb7c1cf..cb529b66 100644
  export interface LazyVoiceRecorder<TRecorderState> extends VoiceRecorder {
    getStatus(): TRecorderState | null;
    hasSelectedInputDisconnected(): boolean;
++  /** Whether this recording must stay off the phone's own microphone. */
++  isPhoneMicrophoneRefused(): boolean;
 +  /** Whether a recording that must stay off the phone's microphone has fallen back to it. */
 +  hasFallenBackToPhoneMicrophone(): boolean;
    release(): void;
  }
  
-@@ -45,6 +49,10 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+@@ -45,6 +51,10 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
    ) => NativeVoiceRecorder<TStatus, TRecorderState>;
    readonly onStatus: (status: TStatus) => void;
    readonly selectInput?: (inputs: ReadonlyArray<VoiceRecordingInput>) => VoiceRecordingInput | null;
@@ -464,7 +475,7 @@ index feb7c1cf..cb529b66 100644
  }): LazyVoiceRecorder<TRecorderState> {
    let recorder: NativeVoiceRecorder<TStatus, TRecorderState> | null = null;
    let destination: RecordingDestination | null = null;
-@@ -54,6 +62,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+@@ -54,6 +64,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
    let pending: Promise<unknown> = Promise.resolve();
    let abandonInputSelection: (() => void) | null = null;
    let activeExternalInputUid: string | null = null;
@@ -472,7 +483,7 @@ index feb7c1cf..cb529b66 100644
  
    const track = <T>(promise: Promise<T>): Promise<T> => {
      pending = Promise.allSettled([pending, promise]).then(() => undefined);
-@@ -85,6 +94,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+@@ -85,6 +96,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
      },
      prepareToRecordAsync(signal) {
        activeExternalInputUid = null;
@@ -480,7 +491,7 @@ index feb7c1cf..cb529b66 100644
        const next = input.getDestination();
        if (next !== destination) release();
        if (!recorder) {
-@@ -97,13 +107,21 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+@@ -97,13 +109,21 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
          prepared.prepareToRecordAsync().then(async () => {
            if (signal) throwIfVoiceTranscriptionAborted(signal);
            if (!input.selectInput) return;
@@ -506,7 +517,7 @@ index feb7c1cf..cb529b66 100644
            const uid = selected.uid;
            // Expo never settles a canceled coroutine function's promise, so stop waiting on abort.
            const abandoned = Promise.withResolvers<void>();
-@@ -125,6 +143,8 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+@@ -125,6 +145,8 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
              if (inputSelected && selected.type !== "MicrophoneBuiltIn") {
                activeExternalInputUid = uid;
              }
@@ -515,10 +526,11 @@ index feb7c1cf..cb529b66 100644
            } finally {
              signal?.removeEventListener("abort", abandon);
              if (abandonInputSelection === abandon) abandonInputSelection = null;
-@@ -151,6 +171,14 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
+@@ -151,6 +173,15 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
          return false;
        }
      },
++    isPhoneMicrophoneRefused: () => externalOnly,
 +    hasFallenBackToPhoneMicrophone() {
 +      if (!externalOnly) return false;
 +      try {

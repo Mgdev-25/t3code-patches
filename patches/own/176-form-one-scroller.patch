@@ -1,5 +1,5 @@
 diff --git a/apps/mobile/src/features/threads/PendingUserInputCard.tsx b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
-index 9f2ded1a..71f2348d 100644
+index 9f2ded1a..1ead4c82 100644
 --- a/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 +++ b/apps/mobile/src/features/threads/PendingUserInputCard.tsx
 @@ -47,7 +47,6 @@ import {
@@ -62,7 +62,13 @@ index 9f2ded1a..71f2348d 100644
    const notifyCoverage = () => {
      // The card resizes with the keyboard every frame, so easing each sample would leave the
      // feed inset and floating controls trailing it.
-@@ -413,9 +384,6 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+@@ -408,14 +379,11 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
+             </T>
+           </Text>
+         ) : null}
+-        {props.pendingUserInput.questions.map((question, index) => {
++        {props.pendingUserInput.questions.map((question) => {
+           const draft = props.drafts[question.id];
            return (
              <QuestionLayout
                key={question.id}
