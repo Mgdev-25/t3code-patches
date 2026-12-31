@@ -35,6 +35,10 @@ decisions.
     `gemini-3.5-transcribe` with local Parakeet Ultra fallback, on 2026-11-26 in
     [t3code-patches issue 53](https://github.com/Mgdev-25/t3code-patches/issues/53)
     and [Shell issue 1743](https://github.com/Mgdev-25/shell/issues/1743).
+    It also holds the bug fix of
+    [t3code-patches issue 173](https://github.com/Mgdev-25/t3code-patches/issues/173),
+    the second pass without the silence filter, because both change `SpeechService`
+    and the list is at its cap of 30.
   - `80-composer-draft-sync`, syncing unsent composer draft text across
     desktop, web, and mobile clients with server revision conflict handling and
     atomic JSON persistence (without a database migration), on 2026-12-06 in
