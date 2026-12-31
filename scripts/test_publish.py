@@ -4,6 +4,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,8 @@ from pathlib import Path
 
 VERSION = "0.1.10-nightly.20261101.1"
 TAG = "v" + VERSION
+FIX_BASE = "v0.1.19-nightly.20261231.7058"
+FIX_VERSION = "0.1.19-nightly.20261231.705801"
 PLANNED, MAIN = "a" * 40, "b" * 40
 PRIOR = {
     "id": 1,
@@ -35,7 +38,15 @@ def fake_gh(args):
     def save():
         db.write_text(json.dumps(state))
 
-    if args[:2] == ["release", "create"]:
+    if "pingdotgg/t3code" in args:
+        # Upstream knows only the upstream tag, never the version of a fix build.
+        assert args[:3] == ["release", "view", os.environ["UPSTREAM_TAG"]], args
+        print("upstream notes")
+    elif args[:2] == ["release", "download"]:
+        assert args[2] == FIX_BASE and "PATCHES.json" in args, args
+        report = {"version": FIX_BASE[1:], "upstreamTag": FIX_BASE, "server": "built", "applied": [], "skipped": [], "notices": []}
+        Path(args[args.index("--output") + 1]).write_text(json.dumps(report))
+    elif args[:2] == ["release", "create"]:
         assert "--draft" in args
         target = args[args.index("--target") + 1]
         if target == "main":
@@ -68,7 +79,11 @@ def fake_gh(args):
     elif args[:2] == ["api", "--paginate"]:
         if failure == "lookup":
             sys.exit(1)
-        print(json.dumps(list(releases.values())))
+        listed = json.dumps(list(releases.values()))
+        if "--jq" in args:
+            jq = ["jq", "-c", args[args.index("--jq") + 1]]
+            listed = subprocess.run(jq, input=listed, text=True, capture_output=True, check=True).stdout
+        print(listed)
     elif args[:3] == ["api", "repos/test/store/releases/latest", "--jq"]:
         print(1)
     elif args == ["api", "repos/test/store/releases/2"]:
@@ -82,7 +97,7 @@ def fake_gh(args):
             sys.exit(1)
         if key == "1" and failure == "tag moved during backup":
             state["tag"] = MAIN
-        if tag == TAG:
+        if tag == os.environ["TAG"]:
             # GitHub ignores target_commitish if the Git ref already exists.
             state["tag"] = state["tag"] or values["target_commitish"]
             if failure == "tag moved during promotion":
@@ -98,9 +113,158 @@ def fake_gh(args):
         raise AssertionError(args)
 
 
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml"
+
+
+class FixBuild(unittest.TestCase):
+    """Runs each script of the publish job in order, for a fix build of nightly 7058."""
+
+    STEPS = (
+        "Verify build-stage patch apply",
+        "Collect the server archives",
+        "Collect the desktop app",
+        "Write the report",
+        "Publish the release",
+    )
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = root = Path(tmp.name)
+        for tool in """python3 bash jq awk sha256sum find sort diff tar gzip mkdir mktemp
+                       cp mv rm ls wc""".split():
+            (root / tool).symlink_to(shutil.which(tool))
+        (root / "sleep").write_text("#!/bin/sh\n")
+        (root / "sleep").chmod(0o755)
+        node = subprocess.run(["node", "-p", "process.execPath"], text=True, capture_output=True, check=True)
+        (root / "node").symlink_to(node.stdout.strip())
+        (root / "gh").write_text(Path(__file__).read_text())
+        (root / "gh").chmod(0o755)
+        (root / "git").write_text("""#!/bin/sh
+[ "$1" = ls-remote ] || exit 2
+target=$(jq -r '.tag // empty' state.json)
+[ -z "$target" ] || printf '%s\\trefs/tags/%s\\n' "$target" "$TAG"
+""")
+        (root / "git").chmod(0o755)
+        (root / "scripts").mkdir()
+        shutil.copy(Path(__file__).with_name("store.ts"), root / "scripts")
+
+        def put(name, value):
+            file = root / "in" / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(value if isinstance(value, str) else json.dumps(value))
+
+        put("plan/plan.json", {"needed": True, "tag": FIX_BASE, "version": FIX_VERSION, "latest": True})
+        put("plan/apply.json", {"applied": [], "skipped": [], "failed": [], "server": True, "mobile": True})
+        put("plan/notices.json", [])
+        for job in ("server", "server-arm64", "desktop", "android"):
+            put(f"apply-ok-{job}/apply-{job}.json", {})
+        (root / "top").mkdir()
+        (root / "top/t3").write_text("t3")
+        for job, arch in (("server", "x64"), ("server-arm64", "arm64")):
+            put(f"{job}/x", "")
+            archive = root / "in" / job / f"t3-{FIX_VERSION}-linux-{arch}.tar.gz"
+            subprocess.run(["tar", "-czf", archive, "-C", root, "top"], check=True)
+        put("desktop/T3-Code-Nightly-x86_64.AppImage", "app")
+        put("desktop/nightly-linux.yml", f"version: {FIX_VERSION}")
+        put(f"android/t3code-preview-{FIX_VERSION}.apk", "apk")
+
+    def publish(self, *, tag=f"v{FIX_VERSION}", upstream_tag=FIX_BASE, steps=STEPS, **results):
+        base = dict(PRIOR, tag_name=FIX_BASE, assets=[{"name": "PATCHES.json"}])
+        db = self.root / "state.json"
+        db.write_text(json.dumps({"tag": None, "main": MAIN, "releases": {"1": base}, "latest": False}))
+        env = {
+            "PATH": str(self.root),
+            "HOME": str(self.root),
+            "RUNNER_TEMP": str(self.root),
+            "GITHUB_OUTPUT": str(self.root / "output"),
+            "GITHUB_REPOSITORY": "test/store",
+            "GITHUB_RUN_ID": "12",
+            "GITHUB_RUN_ATTEMPT": "3",
+            "UPSTREAM": "pingdotgg/t3code",
+            "STORE_SHA": PLANNED,
+            "REPLACE": "false",
+            "VERSION": tag[1:],
+            "TAG": tag,
+            "UPSTREAM_TAG": upstream_tag,
+            "FAIL": "",
+            **{f"{job}_RESULT": "success" for job in ("SERVER", "SERVER_ARM64", "DESKTOP", "ANDROID")},
+            **results,
+        }
+        workflow = WORKFLOW.read_text()
+        for name in steps:
+            (self.root / "output").write_text("")
+            step = workflow.split(f"      - name: {name}\n")[1].split("\n      - ")[0]
+            script = textwrap.dedent(step.split("        run: |\n")[1])
+            script = re.sub(r"\$\{\{ steps\.desktop\.outputs\.(\w+) \}\}", lambda m: env.get(f"DESKTOP_{m[1].upper()}", ""), script)
+            result = subprocess.run(
+                ["bash", "-e", "-c", script], cwd=self.root, env=env, text=True, capture_output=True, check=False
+            )
+            if result.returncode:
+                return name, result.stdout + result.stderr, json.loads(db.read_text())
+            outputs = dict(line.split("=", 1) for line in (self.root / "output").read_text().splitlines())
+            if name == "Collect the server archives":
+                env.update(SERVER_STATE=outputs["state"], SERVER_ARM64_STATE=outputs["arm64_state"])
+            if name == "Collect the desktop app":
+                env.update(DESKTOP_STATE=outputs["state"], DESKTOP_FROM=outputs.get("from", ""))
+        return None, "", json.loads(db.read_text())
+
+    def test_a_fix_publishes_as_latest_with_both_identities(self):
+        failed, log, state = self.publish()
+        self.assertIsNone(failed, log)
+        new = state["releases"]["2"]
+        self.assertEqual((new["tag_name"], new["draft"], state["latest"]), (f"v{FIX_VERSION}", False, True))
+        self.assertEqual(state["releases"]["1"]["tag_name"], FIX_BASE)
+        self.assertEqual(
+            {asset["name"] for asset in new["assets"]},
+            {
+                "PATCHES.json",
+                "SHA256SUMS",
+                "T3-Code-Nightly-x86_64.AppImage",
+                "nightly-linux.yml",
+                f"t3-{FIX_VERSION}-linux-arm64.tar.gz",
+                f"t3-{FIX_VERSION}-linux-x64.tar.gz",
+                f"t3code-preview-{FIX_VERSION}.apk",
+            },
+        )
+        report = json.loads((self.root / "out/PATCHES.json").read_text())
+        self.assertEqual((report["version"], report["upstreamTag"]), (FIX_VERSION, FIX_BASE))
+        self.assertFalse(report["needsRepair"])
+
+    def test_a_fix_with_a_failed_job_publishes_nothing(self):
+        for job in ("SERVER", "SERVER_ARM64", "DESKTOP", "ANDROID"):
+            for result in ("failure", "cancelled", *(["skipped"] if job != "ANDROID" else [])):
+                with self.subTest(job=job, result=result):
+                    failed, log, state = self.publish(**{f"{job}_RESULT": result})
+                    self.assertEqual(failed, "Verify build-stage patch apply")
+                    self.assertIn("refusing to publish", log)
+                    self.assertEqual(list(state["releases"]), ["1"])
+
+    def test_a_fix_with_no_phone_patch_publishes(self):
+        failed, log, state = self.publish(ANDROID_RESULT="skipped")
+        self.assertIsNone(failed, log)
+        self.assertNotIn(f"t3code-preview-{FIX_VERSION}.apk", {a["name"] for a in state["releases"]["2"]["assets"]})
+
+    def test_a_base_build_still_publishes_after_a_failed_job(self):
+        failed, log, _ = self.publish(
+            tag=FIX_BASE, steps=self.STEPS[:1], SERVER_RESULT="failure", DESKTOP_RESULT="skipped"
+        )
+        self.assertIsNone(failed, log)
+
+    def test_each_source_checkout_uses_the_upstream_tag(self):
+        workflow = WORKFLOW.read_text()
+        tags = re.findall(r'git fetch .* origin "refs/tags/\$\{\{ (.+?) \}\}"', workflow)
+        self.assertEqual(tags, ["steps.plan.outputs.tag"] + ["needs.plan.outputs.tag"] * 4)
+        self.assertEqual(workflow.count("      VERSION: ${{ needs.plan.outputs.version }}\n"), 5)
+        # Upstream's own archive has the upstream version in its name, ours has the store version.
+        for arch in ("x64", "arm64"):
+            self.assertIn(f'archive="t3-${{TAG#v}}-linux-{arch}.tar.gz"', workflow)
+            self.assertIn(f'tar -xzf "release-cli/t3-$VERSION-linux-{arch}.tar.gz"', workflow)
+
+
 class Publish(unittest.TestCase):
     def setUp(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml").read_text()
+        workflow = WORKFLOW.read_text()
         step = workflow.split("      - name: Publish the release\n")[1].split("\n      - name:")[0]
         self.assertIn("STORE_SHA: ${{ needs.plan.outputs.store_sha }}", step)
         self.script = textwrap.dedent(step.split("        run: |\n")[1])

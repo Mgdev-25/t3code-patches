@@ -8,6 +8,7 @@ import { join, matchesGlob, resolve } from "node:path";
 
 import {
   ambiguousHunk,
+  androidVersionCode,
   buildReport,
   checkAppUpdateYml,
   checkDesktopManifest,
@@ -29,6 +30,7 @@ import {
   releasesToPrune,
   selectPreviousBaseline,
   selectTarget,
+  splitStoreTag,
   syncEntries,
   validateList,
   type ApplyResult,
@@ -46,8 +48,8 @@ const upstream = [
   release("v0.1.9", "2026-11-01T00:00:00Z"),
 ];
 
-test("plan picks the newest upstream nightly that the store lacks", () => {
-  const plan = selectTarget({ upstream, store: [upstream[1]!] });
+test("a manual plan publishes the newest upstream nightly as latest", () => {
+  const plan = selectTarget({ upstream, store: [upstream[1]!], tag: "v0.1.10-nightly.20261115.4723" });
   assert.deepEqual(plan, {
     needed: true,
     tag: "v0.1.10-nightly.20261115.4723",
@@ -56,8 +58,8 @@ test("plan picks the newest upstream nightly that the store lacks", () => {
   });
 });
 
-test("plan does nothing when the store has the newest nightly", () => {
-  assert.equal(selectTarget({ upstream, store: [upstream[0]!] }).needed, false);
+test("a manual plan does nothing when the store has the nightly", () => {
+  assert.equal(selectTarget({ upstream, store: [upstream[0]!], tag: upstream[0]!.tagName }).needed, false);
 });
 
 test("plan can publish an older nightly that does not become the latest release", () => {
@@ -70,13 +72,270 @@ test("plan refuses a tag that upstream did not publish", () => {
   assert.throws(() => selectTarget({ upstream, store: [], tag: "v0.1.10-nightly.20261116.9999" }));
 });
 
-test("replace publishes a nightly again", () => {
-  assert.equal(selectTarget({ upstream, store: [upstream[0]!], replace: true }).needed, true);
+test("replace publishes a nightly again, and only one that the run names", () => {
+  assert.equal(
+    selectTarget({ upstream, store: [upstream[0]!], tag: upstream[0]!.tagName, replace: true }).needed,
+    true,
+  );
+  assert.throws(() => selectTarget({ upstream, store: [upstream[0]!], replace: true }), /replace needs a tag/);
 });
 
-test("nightly order uses the date, then the build number", () => {
+test("nightly order uses the version core, then the date, then the build number", () => {
   assert.ok(compareNightly("v0.1.10-nightly.20261115.4723", "v0.1.10-nightly.20261114.4730") > 0);
   assert.ok(compareNightly("v0.1.10-nightly.20261115.4700", "v0.1.10-nightly.20261115.4723") < 0);
+  assert.ok(compareNightly("v0.1.20-nightly.20270104.7300", "v0.1.19-nightly.20270105.7400") > 0);
+});
+
+// The real release lists of 2026-12-31, keyed by API path. The Shell wake gate tests hold the same file.
+type RawRelease = {
+  tag_name: string;
+  target_commitish: string;
+  published_at: string | null;
+  draft: boolean;
+  prerelease: boolean;
+};
+type Replies = Record<string, RawRelease | RawRelease[]>;
+const UP = "repos/pingdotgg/t3code/releases";
+const STORE_LIST = "repos/Mgdev-25/t3code-patches/releases?per_page=100";
+const REAL_LISTS = readFileSync(resolve("scripts/fixtures/releases-2026-12-31.json"), "utf8");
+const N7058 = "v0.1.19-nightly.20261231.7058";
+const N6805 = "v0.1.18-nightly.20261226.6805";
+const STABLE_19 = "c".repeat(40);
+const raw = (tag_name: string, target_commitish: string, published_at = "2027-01-05T10:00:00Z"): RawRelease => ({
+  tag_name,
+  target_commitish,
+  published_at,
+  draft: false,
+  prerelease: false,
+});
+const nightlyAt = (index: number) => raw(`v0.1.20-nightly.20270106.${7500 + index}`, String(index).padStart(40, "0"));
+
+/** The real lists, with `upstream` releases put on top and other changes. */
+function lists(change: { upstream?: RawRelease[]; latest?: RawRelease; store?: RawRelease[] } = {}): Replies {
+  const replies = JSON.parse(REAL_LISTS) as Replies;
+  const pages = [1, 2, 3, 4, 5].map((page) => `${UP}?per_page=100&page=${page}`);
+  const all = [...(change.upstream ?? []), ...pages.flatMap((page) => replies[page] as RawRelease[])];
+  pages.forEach((page, index) => (replies[page] = all.slice(index * 100, index * 100 + 100)));
+  if (change.latest) replies[`${UP}/latest`] = change.latest;
+  replies[STORE_LIST] = [...(change.store ?? []), ...(replies[STORE_LIST] as RawRelease[])];
+  return replies;
+}
+
+/** Runs the real script with a fake gh that answers from `replies` and logs each call. */
+function storeRun(replies: Replies, ...args: string[]) {
+  const root = mkdtempSync(join(tmpdir(), "store-lists-"));
+  try {
+    writeFileSync(join(root, "replies.json"), JSON.stringify(replies));
+    writeFileSync(join(root, "patches.json"), JSON.stringify({ keepDays: 10, upstream: [], own: [] }));
+    writeFileSync(join(root, "calls"), "");
+    writeFileSync(join(root, "gh"), `#!/bin/bash
+printf '%s\\n' "$*" >> calls
+[ "$1" = release ] && exit 0
+shift
+[ "$1" = --paginate ] && shift
+jq -e --arg path "$1" '.[$path] // error("HTTP 404")' replies.json | jq -c "$3"
+exit "\${PIPESTATUS[0]}"
+`, { mode: 0o755 });
+    const run = spawnSync(process.execPath, [resolve("scripts/store.ts"), ...args], {
+      cwd: root,
+      encoding: "utf8",
+      env: { PATH: `${root}:/usr/bin:/bin`, GITHUB_REPOSITORY: "Mgdev-25/t3code-patches" },
+    });
+    const calls = readFileSync(join(root, "calls"), "utf8").trim().split("\n");
+    return { status: run.status, stderr: run.stderr, calls, result: run.status === 0 ? JSON.parse(run.stdout) : null };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+const planRun = (replies: Replies, ...args: string[]) => storeRun(replies, "plan", "--out", "plan.json", ...args);
+
+test("the real lists give base 6805, which needs no build because 7058 is higher", () => {
+  const { result } = planRun(lists());
+  assert.deepEqual([result.tag, result.needed, result.latest], [N6805, false, false]);
+  assert.match(result.reason, /^not needed: the store has v0\.1\.19-nightly\.20261231\.7058$/);
+
+  // Also when the release of 6805 is gone.
+  const gone = lists();
+  gone[STORE_LIST] = (gone[STORE_LIST] as RawRelease[]).filter((item) => item.tag_name !== N6805);
+  assert.equal(planRun(gone).result.needed, false);
+
+  // A newer nightly alone starts no build.
+  assert.equal(planRun(lists({ upstream: [nightlyAt(1)] })).result.needed, false);
+});
+
+test("a new stable chooses its nightly twin, also at position 150 of the list", () => {
+  const stable = raw("v0.1.19", STABLE_19, "2027-01-05T12:00:00Z");
+  const twins = [
+    raw("v0.1.19-nightly.20270105.7402", STABLE_19),
+    raw("v0.1.19-nightly.20270105.7400", STABLE_19),
+  ];
+  const twin = twins[0]!.tag_name;
+  for (const newer of [0, 148]) {
+    const upstream = [...Array.from({ length: newer }, (_, i) => nightlyAt(newer - i)), stable, ...twins];
+    const replies = lists({ upstream, latest: stable });
+    if (newer) assert.equal((replies[`${UP}?per_page=100&page=2`] as RawRelease[])[49]!.tag_name, twin);
+    const expected = { needed: true, tag: twin, version: twin.slice(1), latest: true };
+    assert.deepEqual(planRun(replies).result, expected);
+    // The wake gate starts the run with the tag. The result is the same.
+    assert.deepEqual(planRun(replies, "--tag", twin).result, expected);
+    // A store on a 0.1.20 nightly never goes back.
+    replies[STORE_LIST] = [nightlyAt(1), ...(replies[STORE_LIST] as RawRelease[])];
+    assert.equal(planRun(replies).result.needed, false);
+  }
+});
+
+test("a stable with no twin ends green, a failed read does not", () => {
+  const lonely = planRun(lists({ latest: raw("v0.1.19", STABLE_19) }));
+  assert.equal(lonely.status, 0, lonely.stderr);
+  assert.equal(lonely.result.needed, false);
+  assert.match(lonely.result.reason, /not needed: stable v0\.1\.19 has no nightly of the same commit/);
+
+  const broken: Array<[string, (replies: Replies) => void, RegExp]> = [
+    ["a failed latest read", (replies) => delete replies[`${UP}/latest`], /HTTP 404/],
+    ["a failed page", (replies) => delete replies[`${UP}?per_page=100&page=3`], /HTTP 404/],
+    ["an empty page", (replies) => (replies[`${UP}?per_page=100&page=2`] = []), /page=2 gave no release/],
+    ["an empty store list", (replies) => (replies[STORE_LIST] = []), /store release list has no release/],
+    ["a beta as latest", (replies) => (replies[`${UP}/latest`] = raw("android-beta-884", "main")), /android-beta-884 is not a published stable/],
+    ["a stable that names a branch", (replies) => (replies[`${UP}/latest`] = raw("v0.1.19", "main")), /names no commit/],
+  ];
+  for (const [name, change, message] of broken) {
+    const replies = lists();
+    change(replies);
+    const run = planRun(replies);
+    assert.equal(run.status, 1, name);
+    assert.match(run.stderr, message, name);
+  }
+});
+
+test("a fix keeps the base of the highest store version and gets a higher version", () => {
+  // Upstream has no nightly after 31 December yet, so a stable can still come from …20261231.7084.
+  assert.match(planRun(lists(), "--fix").stderr, /must wait until upstream has a nightly with a later date/);
+  assert.equal(planRun(lists({ upstream: [raw("v0.1.19-nightly.20261231.7084", STABLE_19)] }), "--fix").status, 1);
+
+  const upstream = [raw("v0.1.19-nightly.20270101.7097", STABLE_19)];
+  const first = { needed: true, tag: N7058, version: "0.1.19-nightly.20261231.705801", latest: true };
+  assert.deepEqual(planRun(lists({ upstream }), "--fix").result, first);
+  const second = planRun(lists({ upstream, store: [raw(`${N7058}01`, "main")] }), "--fix").result;
+  assert.deepEqual(second, { ...first, version: "0.1.19-nightly.20261231.705802" });
+  assert.match(planRun(lists({ upstream, store: [raw(`${N7058}99`, "main")] }), "--fix").stderr, /already has 99 fixes/);
+
+  // The twin of a stable needs no later nightly: the next stable has a higher version core.
+  const twin = raw("v0.1.19-nightly.20270105.7400", STABLE_19);
+  const onStable = lists({ upstream: [raw("v0.1.19", STABLE_19), twin], store: [twin] });
+  assert.equal(planRun(onStable, "--fix").result.version, "0.1.19-nightly.20270105.740001");
+
+  for (const extra of [["--tag", N7058], ["--replace"]]) {
+    assert.match(planRun(lists({ upstream }), "--fix", ...extra).stderr, /takes no tag and no replace/);
+  }
+});
+
+test("a fix never hides a stable that is out and has no store build yet", () => {
+  const latest = raw("v0.1.19", STABLE_19);
+  const newer = raw("v0.1.20-nightly.20270101.7097", "main");
+  const run = (twin: string | undefined, store: RawRelease[] = []) =>
+    planRun(lists({ upstream: [newer, latest, ...(twin ? [raw(twin, STABLE_19)] : [])], latest, store }), "--fix");
+
+  const sameDate = "v0.1.19-nightly.20261231.7084";
+  assert.match(run(sameDate).stderr, /705801 would hide the stable v0\.1\.19\. Build v0\.1\.19-nightly\.20261231\.7084 first/);
+  assert.equal(run(sameDate, [raw(sameDate, STABLE_19)]).result.version, "0.1.19-nightly.20261231.708401");
+  // A twin of a later date stays higher than the fix. A stable with no twin blocks nothing.
+  assert.equal(run("v0.1.19-nightly.20270101.7090").result.version, "0.1.19-nightly.20261231.705801");
+  assert.equal(run(undefined).result.version, "0.1.19-nightly.20261231.705801");
+  // A bad read of the stable is an error, not "no twin".
+  assert.match(planRun(lists({ upstream: [newer], latest: raw("android-beta-884", "main") }), "--fix").stderr, /is not a published stable/);
+});
+
+test("versions and Android codes rise from a base to its fix to a later base", () => {
+  const order = [
+    ["0.1.18-nightly.20261225.6774", 677400],
+    ["0.1.19-nightly.20261231.7058", 705800],
+    ["0.1.19-nightly.20261231.705801", 705801],
+    ["0.1.19-nightly.20270105.7400", 740000],
+    ["0.1.19-nightly.20270105.740001", 740001],
+    ["0.1.19-nightly.20270105.740099", 740099],
+    // A second stable of the same date.
+    ["0.1.20-nightly.20270105.7402", 740200],
+    ["0.1.20-nightly.20270105.740201", 740201],
+  ] as const;
+  order.forEach(([version, code], index) => {
+    assert.equal(androidVersionCode(version), code);
+    if (index === 0) return;
+    const [before, codeBefore] = order[index - 1]!;
+    assert.ok(compareNightly(`v${before}`, `v${version}`) < 0, version);
+    assert.ok(codeBefore < code, version);
+  });
+  assert.equal(storeRun({}, "version-code", "--version", "0.1.19-nightly.20270105.740001").result, 740001);
+  assert.throws(() => androidVersionCode("0.1.19"));
+  assert.deepEqual(splitStoreTag(N7058), { upstreamTag: N7058, fix: 0 });
+  assert.deepEqual(splitStoreTag(`${N7058}12`), { upstreamTag: N7058, fix: 12 });
+  assert.deepEqual(splitStoreTag("v0.2.0-nightly.20270601.12345"), { upstreamTag: "v0.2.0-nightly.20270601.12345", fix: 0 });
+});
+
+test("the report of a fix holds both identities", () => {
+  const report = buildReport({
+    plan: { needed: true, tag: N7058, version: "0.1.19-nightly.20261231.705801", latest: true },
+    apply: { applied: [], skipped: [], server: true, mobile: false },
+    notices: [],
+    server: "built",
+    android: "not-needed",
+    desktop: "built",
+  });
+  assert.deepEqual([report.version, report.upstreamTag], ["0.1.19-nightly.20261231.705801", N7058]);
+  // Its notes compare with the base that it fixes.
+  const assets = ["PATCHES.json"];
+  const store = [{ tagName: N7058, assets }, { tagName: `${N7058}01`, assets }];
+  assert.deepEqual(previousReportTags(store, `${N7058}01`), [N7058]);
+});
+
+test("prune keeps the last 2 stable bases with their fixes and deletes older ones", () => {
+  const sha = (digit: string) => digit.repeat(40);
+  const old = "2026-12-01T00:00:00Z";
+  const twins = [
+    raw("v0.1.17-nightly.20261219.6451", sha("1")),
+    raw(N6805, sha("2")),
+    raw("v0.1.19-nightly.20270105.7400", sha("3")),
+  ];
+  const upstream = [
+    ...twins,
+    raw("v0.1.17", sha("1")),
+    raw("v0.1.18", sha("2")),
+    raw("v0.1.19", sha("3")),
+    raw(N7058, sha("4")),
+  ];
+  const published = (item: RawRelease): Release => ({ tagName: item.tag_name, publishedAt: old, commit: item.target_commitish });
+  const store = [
+    `${N7058}01`,
+    N7058,
+    "v0.1.19-nightly.20270105.740002",
+    "v0.1.19-nightly.20270105.740001",
+    "v0.1.19-nightly.20270105.7400",
+    `${N6805}01`,
+    N6805,
+    "v0.1.17-nightly.20261219.645101",
+    "v0.1.17-nightly.20261219.6451",
+    "recovery-x",
+  ].map((tag) => release(tag, old));
+  const gone = [`${N7058}01`, N7058, "v0.1.17-nightly.20261219.645101", "v0.1.17-nightly.20261219.6451"];
+  const now = new Date("2027-02-01T00:00:00Z");
+  assert.deepEqual(releasesToPrune(store, now, 10, upstream.map(published)), gone);
+  // The newest release stays, also when it is a fix of a plain nightly.
+  assert.deepEqual(releasesToPrune(store.slice(0, 2), now, 10, upstream.map(published)), [N7058]);
+});
+
+test("the prune command keeps 6805 of the real lists and deletes nothing after a failed read", () => {
+  const deleted = (run: ReturnType<typeof storeRun>) => run.calls.filter((call) => call.startsWith("release delete"));
+  const run = storeRun(lists(), "prune", "--keep-days", "0");
+  assert.equal(run.status, 0, run.stderr);
+  // All 25 releases are old here. The newest one and the base of stable 0.1.18 stay.
+  assert.equal(run.result.deleted.length, 23);
+  assert.equal(deleted(run).length, 23);
+  assert.ok(!run.result.deleted.includes(N7058) && !run.result.deleted.includes(N6805));
+
+  const broken = lists();
+  broken[`${UP}?per_page=100&page=5`] = [];
+  const failed = storeRun(broken, "prune", "--keep-days", "0");
+  assert.equal(failed.status, 1);
+  assert.deepEqual(deleted(failed), []);
 });
 
 test("parts: the phone app, the server, and docs that need no build", () => {
@@ -154,11 +413,11 @@ test("prune keeps the newest release and the last days", () => {
     release("v0.1.10-nightly.20261114.4709", "2026-11-14T23:30:00Z"),
     release("v0.1.10-nightly.20261113.4630", "2026-11-13T09:00:00Z"),
   ];
-  assert.deepEqual(releasesToPrune(releases, now, 10), [
+  assert.deepEqual(releasesToPrune(releases, now, 10, []), [
     "v0.1.10-nightly.20261114.4709",
     "v0.1.10-nightly.20261113.4630",
   ]);
-  assert.deepEqual(releasesToPrune(releases.slice(0, 1), new Date("2027-01-01T00:00:00Z"), 10), []);
+  assert.deepEqual(releasesToPrune(releases.slice(0, 1), new Date("2027-01-01T00:00:00Z"), 10, []), []);
 });
 
 test("the report asks for a repair on a skipped patch, a failed build or a closed PR", () => {
@@ -1112,17 +1371,17 @@ test("apply allows explicit manual --skip override while still failing closed on
   }
 });
 
-test("plan looks up the 31st nightly by exact tag and never promotes it to latest", (t) => {
+test("plan looks up a nightly past the 500 newest releases by exact tag and never promotes it to latest", (t) => {
   const { root, store } = createApplyFixture([]);
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const tag = "v0.1.10-nightly.20261101.1";
   const page = Array.from({ length: 30 }, (_, i) =>
     release(`v0.1.10-nightly.20261101.${31 - i}`, `2026-11-01T10:00:${String(31 - i).padStart(2, "0")}Z`),
   );
-  writeFileSync(join(root, "page"), page.map((item) => JSON.stringify(item)).join("\n"));
+  writeFileSync(join(root, "page"), JSON.stringify(page));
   writeFileSync(join(root, "gh"), `#!/bin/sh
 case "$*" in
-  "api repos/pingdotgg/t3code/releases?per_page=30 "*) cat ../page ;;
+  "api repos/pingdotgg/t3code/releases?per_page=100&page="[1-5]" "*) cat ../page ;;
   "api repos/pingdotgg/t3code/releases/tags/${tag} "*) cat ../exact ;;
   "api --paginate repos/test/store/releases?per_page=100 "*) ;;
   *) exit 2 ;;
@@ -1132,8 +1391,8 @@ esac
     cwd: store, encoding: "utf8", env: { PATH: `${root}:/usr/bin`, GITHUB_REPOSITORY: "test/store" },
   });
 
-  // No fallback for the default or a page-one match. A real lookup error must fail closed.
-  assert.equal(JSON.parse(plan("").stdout).latest, true);
+  // No lookup for a listed nightly. A real lookup error must fail closed.
+  assert.equal(JSON.parse(plan(page[0]!.tagName).stdout).latest, true);
   assert.equal(JSON.parse(plan(page[1]!.tagName).stdout).latest, false);
   assert.equal(plan(tag).status, 1);
   const old = release(tag, "2026-11-01T10:00:01Z");

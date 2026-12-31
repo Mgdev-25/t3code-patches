@@ -1,4 +1,9 @@
-# Publishes one store release v<version> for each upstream T3 Code nightly.
+# Publishes one store release v<version> for each upstream T3 Code stable, on the nightly of the
+# same commit, and one for each manual `fix` run.
+# A build has 2 identities. `tag` is the upstream tag: the source checkout, upstream's archives and
+# notes, and the merged-PR check. `version` is the store version: the release tag v<version>, the
+# package versions, our archive names, the smoke tests and the manifest. Only a fix build has 2
+# different ones: base v…7100 gives version …710001.
 # The release holds the Linux x64 and arm64 server archives and SHA256SUMS: builds with the
 # server patches, or byte-for-byte copies of upstream's archives when no server patch applies.
 # It holds the Linux x64 desktop AppImage and its update manifest nightly-linux.yml, built
@@ -15,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Upstream nightly tag. Empty picks the newest one.
+        description: Upstream nightly tag. Empty picks the nightly of the newest stable.
         required: false
         default: ""
       skip:
@@ -23,7 +28,11 @@ on:
         required: false
         default: ""
       replace:
-        description: Publish again when the store already has this release.
+        description: Publish the release of `tag` again. No updater installs it again, so a repair uses `fix`.
+        type: boolean
+        default: false
+      fix:
+        description: Build the base of the highest store release again, with the patches of main and a higher version.
         type: boolean
         default: false
 
@@ -69,13 +78,14 @@ jobs:
           python3 scripts/test_publish.py
 
       - id: plan
-        name: Pick the nightly
+        name: Pick the base
         env:
           TAG: ${{ inputs.tag }}
           SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.skip || '' }}
           REPLACE: ${{ inputs.replace && '--replace' || '' }}
+          FIX: ${{ inputs.fix && '--fix' || '' }}
         run: |
-          node scripts/store.ts plan --out "$RUNNER_TEMP/plan.json" --skip "$SKIP" ${TAG:+--tag "$TAG"} $REPLACE
+          node scripts/store.ts plan --out "$RUNNER_TEMP/plan.json" --skip "$SKIP" ${TAG:+--tag "$TAG"} $REPLACE $FIX
           jq -r '"needed=\(.needed)", "tag=\(.tag)", "version=\(.version)"' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
 
       - name: Drop merged PRs from the list
@@ -241,11 +251,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          archive="t3-$VERSION-linux-x64.tar.gz"
+          archive="t3-${TAG#v}-linux-x64.tar.gz"
           mkdir -p "$RUNNER_TEMP/ours" "$RUNNER_TEMP/theirs"
           gh release download "$TAG" --repo "$UPSTREAM" --dir "$RUNNER_TEMP" --pattern "$archive"
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/theirs" --wildcards '*/t3'
-          tar -xzf "release-cli/$archive" -C "$RUNNER_TEMP/ours" --wildcards '*/t3'
+          tar -xzf "release-cli/t3-$VERSION-linux-x64.tar.gz" -C "$RUNNER_TEMP/ours" --wildcards '*/t3'
           for value in "$T3CODE_CLERK_PUBLISHABLE_KEY" "$T3CODE_CLERK_CLI_OAUTH_CLIENT_ID" "$T3CODE_RELAY_URL"; do
             grep -aqF "$value" "$RUNNER_TEMP"/theirs/*/t3 || { echo "::error::upstream's t3 lacks a value of .env.example"; exit 1; }
             grep -aqF "$value" "$RUNNER_TEMP"/ours/*/t3 || { echo "::error::the built t3 lacks a T3 Connect value"; exit 1; }
@@ -373,11 +383,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          archive="t3-$VERSION-linux-arm64.tar.gz"
+          archive="t3-${TAG#v}-linux-arm64.tar.gz"
           mkdir -p "$RUNNER_TEMP/ours-arm64" "$RUNNER_TEMP/theirs-arm64"
           gh release download "$TAG" --repo "$UPSTREAM" --dir "$RUNNER_TEMP" --pattern "$archive"
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/theirs-arm64" --wildcards '*/t3'
-          tar -xzf "release-cli/$archive" -C "$RUNNER_TEMP/ours-arm64" --wildcards '*/t3'
+          tar -xzf "release-cli/t3-$VERSION-linux-arm64.tar.gz" -C "$RUNNER_TEMP/ours-arm64" --wildcards '*/t3'
           for value in "$T3CODE_CLERK_PUBLISHABLE_KEY" "$T3CODE_CLERK_CLI_OAUTH_CLIENT_ID" "$T3CODE_RELAY_URL"; do
             grep -aqF "$value" "$RUNNER_TEMP"/theirs-arm64/*/t3 || { echo "::error::upstream's arm64 t3 lacks a value of .env.example"; exit 1; }
             grep -aqF "$value" "$RUNNER_TEMP"/ours-arm64/*/t3 || { echo "::error::the built arm64 t3 lacks a T3 Connect value"; exit 1; }
@@ -612,8 +622,8 @@ jobs:
           done
           [ "$prebuild_ok" = true ] || { echo "::error::expo prebuild failed after 3 tries"; exit 1; }
           # Android installs an update only when the version code does not go down.
-          build="${VERSION##*.}"
-          sed -i -E "s/versionCode [0-9]+/versionCode $build/; s/versionName \"[^\"]*\"/versionName \"$VERSION\"/" android/app/build.gradle
+          code="$(cd "$GITHUB_WORKSPACE/store" && node scripts/store.ts version-code --version "$VERSION")"
+          sed -i -E "s/versionCode [0-9]+/versionCode $code/; s/versionName \"[^\"]*\"/versionName \"$VERSION\"/" android/app/build.gradle
           grep -E 'versionCode|versionName|applicationId' android/app/build.gradle
 
       - uses: actions/cache@v4
@@ -663,7 +673,9 @@ jobs:
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ needs.plan.outputs.tag }}
+      # The store release. It differs from the upstream tag for a fix build.
+      TAG: v${{ needs.plan.outputs.version }}
+      UPSTREAM_TAG: ${{ needs.plan.outputs.tag }}
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -695,6 +707,15 @@ jobs:
               exit 1
             fi
           done
+          # A fix build never falls back to upstream's archive or to an older desktop app.
+          # The Android job is skipped when no phone patch applies.
+          if [ "$TAG" != "$UPSTREAM_TAG" ]; then
+            results="$SERVER_RESULT $SERVER_ARM64_RESULT $DESKTOP_RESULT $ANDROID_RESULT"
+            case "$results" in
+              "success success success success" | "success success success skipped") ;;
+              *) echo "::error::fix build $TAG (server, server-arm64, desktop, android): $results; refusing to publish"; exit 1 ;;
+            esac
+          fi
 
       - name: Collect the server archives
         id: server
@@ -726,13 +747,13 @@ jobs:
           [ "$x64_state" != built ] && need_upstream=true
           [ "$arm64_state" != built ] && need_upstream=true
           if [ "$need_upstream" = true ]; then
-            gh release download "$TAG" --repo "$UPSTREAM" --dir "$RUNNER_TEMP/upstream-verify" --pattern SHA256SUMS --clobber
+            gh release download "$UPSTREAM_TAG" --repo "$UPSTREAM" --dir "$RUNNER_TEMP/upstream-verify" --pattern SHA256SUMS --clobber
             for pair in "linux-x64:$x64_state" "linux-arm64:$arm64_state"; do
               arch="${pair%%:*}"
               st="${pair#*:}"
               [ "$st" = built ] && continue
-              archive="t3-$VERSION-$arch.tar.gz"
-              gh release download "$TAG" --repo "$UPSTREAM" --dir "$RUNNER_TEMP/upstream-verify" --pattern "$archive" --clobber
+              archive="t3-${UPSTREAM_TAG#v}-$arch.tar.gz"
+              gh release download "$UPSTREAM_TAG" --repo "$UPSTREAM" --dir "$RUNNER_TEMP/upstream-verify" --pattern "$archive" --clobber
               (cd "$RUNNER_TEMP/upstream-verify" && grep -F "  $archive" SHA256SUMS | sha256sum -c -)
               cp "$RUNNER_TEMP/upstream-verify/$archive" out/
             done
@@ -769,7 +790,7 @@ jobs:
           case "$ANDROID_RESULT" in success) android=built ;; skipped) android=not-needed ;; *) android=failed ;; esac
           fetched=false
           for try in 1 2 3; do
-            if gh release view "$TAG" --repo "$UPSTREAM" --json body --jq .body > "$RUNNER_TEMP/upstream-notes.md.tmp"; then
+            if gh release view "$UPSTREAM_TAG" --repo "$UPSTREAM" --json body --jq .body > "$RUNNER_TEMP/upstream-notes.md.tmp"; then
               mv "$RUNNER_TEMP/upstream-notes.md.tmp" "$RUNNER_TEMP/upstream-notes.md"
               fetched=true
               break
@@ -778,7 +799,7 @@ jobs:
             echo "upstream notes fetch try $try failed"
             sleep 5
           done
-          [ "$fetched" = true ] || { echo "::error::failed to fetch upstream release notes for $TAG"; exit 1; }
+          [ "$fetched" = true ] || { echo "::error::failed to fetch upstream release notes for $UPSTREAM_TAG"; exit 1; }
           prev_ok=false
           prev_arg=()
           for try in 1 2 3; do
