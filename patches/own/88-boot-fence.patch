@@ -1068,7 +1068,7 @@ index 9340e6efe0b..18a1563d9dd 100644
        : threads
            .dispatch({
 diff --git a/apps/server/src/peer/handoff/ThreadHandoff.test.ts b/apps/server/src/peer/handoff/ThreadHandoff.test.ts
-index 89db948873f..103cd851867 100644
+index 89db948873f..5e7043faeb8 100644
 --- a/apps/server/src/peer/handoff/ThreadHandoff.test.ts
 +++ b/apps/server/src/peer/handoff/ThreadHandoff.test.ts
 @@ -758,6 +758,8 @@ it.live.each([
@@ -1080,7 +1080,7 @@ index 89db948873f..103cd851867 100644
          expect(pinnedAt).toBeDefined();
          expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
          expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
-@@ -815,6 +817,269 @@ it.live.each([
+@@ -815,6 +817,314 @@ it.live.each([
      ).pipe(Effect.provide(layerTestHost)),
  );
  
@@ -1347,10 +1347,55 @@ index 89db948873f..103cd851867 100644
 +  ).pipe(Effect.provide(layerTestHost)),
 +);
 +
++it.live("a quiet move waits for a link card that a later turn moved past", () =>
++  Effect.scoped(
++    Effect.gen(function* () {
++      const path = yield* Path.Path;
++      const { root, laptopRepo, boxRepo } = yield* makeRepos;
++      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
++      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
++      const release = yield* Deferred.make<void>();
++      const a = yield* makeLaptop(laptopRepo, turns, Deferred.await(release));
++      yield* linkTo(a.links, b, "full-access");
++      const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
++      const run = (yield* until(a.orchestrator, threadId, (projection) =>
++        projection.runs.some((run) => run.status === "running"),
++      )).runs[0]!;
++      const link = {
++        type: "link_request.record" as const,
++        threadId,
++        runId: run.id,
++        nodeId: run.rootNodeId!,
++        turnItemId: TurnItemId.make("link:pending"),
++        reason: "Test pending link",
++      };
++      yield* a.orchestrator.dispatch({
++        ...link,
++        commandId: CommandId.make("command:link:open"),
++        linkStatus: "pending",
++      });
++      yield* Deferred.succeed(release, undefined);
++      yield* Fiber.join(seeding);
++      yield* sendAfterMove(a.orchestrator, threadId);
++      yield* idle(a.orchestrator, threadId);
++      expect((yield* a.threads.getThreadShell(threadId))?.pendingRuntimeRequest).toBeNull();
++
++      const move = { threadId, environmentId: box.environmentId, quiet: true };
++      expect((yield* Effect.flip(a.handoff.start(move))).message).toContain("open request");
++      yield* a.orchestrator.dispatch({
++        ...link,
++        commandId: CommandId.make("command:link:close"),
++        linkStatus: "declined",
++      });
++      expect((yield* a.handoff.start(move)).state).toBe("departed");
++    }),
++  ).pipe(Effect.provide(layerTestHost)),
++);
++
  it.live("a move to an older machine leaves the context behind, not the messages", () =>
    Effect.scoped(
      Effect.gen(function* () {
-@@ -1576,9 +1841,13 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
+@@ -1576,9 +1886,13 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
    ).pipe(Effect.provide(layerTestHost)),
  );
  
@@ -1367,7 +1412,7 @@ index 89db948873f..103cd851867 100644
      Effect.scoped(
        Effect.gen(function* () {
          const fileSystem = yield* FileSystem.FileSystem;
-@@ -1603,7 +1872,7 @@ it.live.each([{ lost: 0 }, { lost: 1 }])(
+@@ -1603,7 +1917,7 @@ it.live.each([{ lost: 0 }, { lost: 1 }])(
          yield* git(boxRepo, ["checkout", "--quiet", "main"]);
  
          const failed = yield* a.handoff
@@ -1376,7 +1421,7 @@ index 89db948873f..103cd851867 100644
            .pipe(Effect.flip);
          expect(failed.message).toContain("commits the handed-off work lacks");
          const here = yield* a.orchestrator.getThreadProjection(threadId);
-@@ -1620,6 +1889,7 @@ it.live.each([{ lost: 0 }, { lost: 1 }])(
+@@ -1620,6 +1934,7 @@ it.live.each([{ lost: 0 }, { lost: 1 }])(
            attachments: [],
            dispatchMode: { type: "start_immediately" },
          });
@@ -1385,7 +1430,7 @@ index 89db948873f..103cd851867 100644
          expect(
            (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
 diff --git a/apps/server/src/peer/handoff/ThreadHandoff.ts b/apps/server/src/peer/handoff/ThreadHandoff.ts
-index e2f20cdbe63..65e98c9a648 100644
+index e2f20cdbe63..c4d8b7db788 100644
 --- a/apps/server/src/peer/handoff/ThreadHandoff.ts
 +++ b/apps/server/src/peer/handoff/ThreadHandoff.ts
 @@ -116,6 +116,8 @@ export class ThreadHandoff extends Context.Service<
@@ -1500,7 +1545,7 @@ index e2f20cdbe63..65e98c9a648 100644
                });
              }),
          ),
-@@ -1329,6 +1335,37 @@ const make = Effect.gen(function* () {
+@@ -1329,6 +1335,39 @@ const make = Effect.gen(function* () {
        );
    type RequestCard = Effect.Success<ReturnType<typeof requestCards>>[number];
  
@@ -1508,9 +1553,10 @@ index e2f20cdbe63..65e98c9a648 100644
 +  const quietBlocker = (threadId: ThreadId) =>
 +    Effect.all([
 +      threads.getThreadShell(threadId),
-+      // The shell's pending request covers questions, approvals, secrets and links, not these.
++      // The shell's pending request covers questions, approvals and secrets. It omits these cards,
++      // and a link card once a later turn ran, while the user can still answer them.
 +      threads.getThreadRecords(threadId, ["turnItems"], {
-+        turnItemTypes: ["handoff_request", "feedback_request"],
++        turnItemTypes: ["link_request", "handoff_request", "feedback_request"],
 +        messageRoles: [],
 +      }),
 +    ]).pipe(
@@ -1522,6 +1568,7 @@ index e2f20cdbe63..65e98c9a648 100644
 +            : shell.pendingRuntimeRequest !== null ||
 +                turnItems.some(
 +                  (item) =>
++                    (item.type === "link_request" && item.linkStatus === "pending") ||
 +                    (item.type === "handoff_request" && item.handoffStatus === "pending") ||
 +                    (item.type === "feedback_request" && item.feedbackStatus === "pending"),
 +                )
@@ -1538,7 +1585,7 @@ index e2f20cdbe63..65e98c9a648 100644
    const recordRequest = (
      card: Pick<
        RequestCard,
-@@ -1485,6 +1522,12 @@ const make = Effect.gen(function* () {
+@@ -1485,6 +1524,12 @@ const make = Effect.gen(function* () {
            message: `This thread's move is already ${current}.`,
          });
        }
@@ -1551,7 +1598,7 @@ index e2f20cdbe63..65e98c9a648 100644
        const request =
          input.turnItemId === undefined
            ? undefined
-@@ -1563,7 +1606,15 @@ const make = Effect.gen(function* () {
+@@ -1563,7 +1608,15 @@ const make = Effect.gen(function* () {
              message: SUBAGENTS_STILL_WORK,
            });
          }
