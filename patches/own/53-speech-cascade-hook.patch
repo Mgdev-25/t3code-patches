@@ -1,5 +1,5 @@
 diff --git a/apps/server/src/speech/SpeechService.test.ts b/apps/server/src/speech/SpeechService.test.ts
-index 356c83cd..17b338b0 100644
+index 3c040359..942ec03f 100644
 --- a/apps/server/src/speech/SpeechService.test.ts
 +++ b/apps/server/src/speech/SpeechService.test.ts
 @@ -1,3 +1,10 @@
@@ -13,7 +13,49 @@ index 356c83cd..17b338b0 100644
  import { expect, vi } from "vite-plus/test";
  import { it } from "@effect/vitest";
  import * as NodeServices from "@effect/platform-node/NodeServices";
-@@ -844,3 +851,209 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
+@@ -14,7 +21,7 @@ import * as ServerSettings from "../serverSettings.ts";
+ import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
+ import * as SpeechModelStore from "./SpeechModelStore.ts";
+ import * as SpeechService from "./SpeechService.ts";
+-import type { loadNativeSpeechModel } from "./native.ts";
++import type { loadNativeSpeechModel, measureNativeSpeech } from "./native.ts";
+ import { SILERO_VAD } from "./silero.ts";
+ 
+ const PRIMARY_MODEL_ID = "handy-computer/parakeet-unified-en-0.6b-gguf";
+@@ -44,7 +51,10 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
+     finish: vi.fn<LoadedNativeModel["finish"]>(async () => "hello"),
+     reset: vi.fn<LoadedNativeModel["reset"]>(async () => {}),
+     dispose: vi.fn<LoadedNativeModel["dispose"]>(async () => {}),
+-    transcribe: vi.fn<LoadedNativeModel["transcribe"]>(async () => ({ text: "hello" })),
++    transcribe: vi.fn<LoadedNativeModel["transcribe"]>(async (samples) => ({
++      text: "hello",
++      keptSamples: samples.length,
++    })),
+   };
+   const loadNative = vi.fn<typeof loadNativeSpeechModel>(
+     async (_path, _signal, _moduleUrl, acceleration = "auto") => {
+@@ -78,9 +88,11 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
+       release: Effect.void,
+     }),
+   );
++  const measureSpeech = vi.fn<typeof measureNativeSpeech>(async (samples) => samples.length);
+   const nativeRuntime = Layer.succeed(SpeechService.NativeSpeechRuntime, {
+     loadNativeSpeechModel: loadNative,
+     listNativeSpeechGpuDevices: async () => [{ id: '["vulkan","gpu-1"]', name: "Test GPU" }],
++    measureNativeSpeech: measureSpeech,
+   });
+   const layer = SpeechService.layer.pipe(
+     Layer.provide(nativeRuntime),
+@@ -89,7 +101,7 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
+     Layer.provideMerge(ServerSettings.layerTest({ speechModelId: initialModelId })),
+     Layer.provide(NodeServices.layer),
+   );
+-  return { native, loadNative, download, readyModels, layer };
++  return { native, loadNative, measureSpeech, download, readyModels, layer };
+ };
+ 
+ const pcm = () => new Uint8Array(new Float32Array([0.25]).buffer);
+@@ -857,3 +869,315 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
      expect(cpu.dispose).toHaveBeenCalledOnce();
    }).pipe(Effect.provide(layer));
  });
@@ -223,11 +265,128 @@ index 356c83cd..17b338b0 100644
 +    }),
 +  ).pipe(Effect.provide(layer));
 +});
++
++const LONG_SECONDS = 210;
++const quietRecording = (seconds = LONG_SECONDS) =>
++  new Uint8Array(new Float32Array(seconds * 16_000).fill(0.001).buffer);
++const FIRST_TEXT = "the first loud sentence";
++const FULL_TEXT = `${FIRST_TEXT} ${"and a quiet sentence after it ".repeat(20)}`.trim();
++
++it.effect("hears a long recording once more when the filter dropped most of it", () => {
++  const { native, layer } = makeHarness(FALLBACK_MODEL_ID);
++  return Effect.gen(function* () {
++    const speech = yield* SpeechService.SpeechService;
++    const filters = () => native.transcribe.mock.calls.map((call) => call[2]);
++    native.transcribe.mockImplementation(async (samples, _options, filterSilence) =>
++      filterSilence
++        ? { text: FIRST_TEXT, keptSamples: 30 * 16_000 }
++        : { text: FULL_TEXT, keptSamples: samples.length },
++    );
++    expect(yield* speech.transcribe(quietRecording(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe(
++      FULL_TEXT,
++    );
++    expect(filters()).toEqual([true, false]);
++
++    // A recording of digital silence stays empty, and a short one is not worth a second pass.
++    native.transcribe.mockClear();
++    native.transcribe.mockResolvedValue({ text: "", keptSamples: 0 });
++    yield* speech.transcribe(
++      new Uint8Array(LONG_SECONDS * 16_000 * 4),
++      DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
++    );
++    yield* speech.transcribe(quietRecording(30), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
++    expect(filters()).toEqual([true, true]);
++
++    // Someone who turned the filter off already hears the whole recording.
++    native.transcribe.mockClear();
++    yield* speech.transcribe(quietRecording(), {
++      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
++      speechSilenceFiltering: false,
++    });
++    expect(filters()).toEqual([false]);
++  }).pipe(Effect.provide(layer));
++});
++
++it.effect("keeps the first text when the second pass fails or only guesses at silence", () => {
++  const { native, layer } = makeHarness(FALLBACK_MODEL_ID);
++  return Effect.gen(function* () {
++    const speech = yield* SpeechService.SpeechService;
++    for (const second of [
++      () => Promise.reject(new Error("inference failed")),
++      () => Promise.resolve({ text: `${FIRST_TEXT} thank you.` }),
++    ]) {
++      native.transcribe.mockClear();
++      native.transcribe.mockImplementation(async (_samples, _options, filterSilence) =>
++        filterSilence ? { text: FIRST_TEXT, keptSamples: 30 * 16_000 } : second(),
++      );
++      expect(yield* speech.transcribe(quietRecording(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe(
++        FIRST_TEXT,
++      );
++      expect(native.transcribe.mock.calls.map((call) => call[2])).toEqual([true, false]);
++    }
++  }).pipe(Effect.provide(layer));
++});
++
++it.effect("hears a cascade recording once more on this machine when most of it was dropped", () => {
++  const { native, measureSpeech, layer } = makeHarness(FALLBACK_MODEL_ID);
++  return withCascadeEnv((setHandler) =>
++    Effect.gen(function* () {
++      let hits = 0;
++      setHandler((req, res) => {
++        hits += 1;
++        req.resume();
++        req.on("end", () => {
++          res.writeHead(200);
++          res.end(JSON.stringify({ text: FIRST_TEXT, tier: "omarchy-cloud" }));
++        });
++      });
++      const speech = yield* SpeechService.SpeechService;
++      const run = (seconds?: number) => {
++        hits = 0;
++        native.transcribe.mockClear();
++        return speech.transcribe(quietRecording(seconds), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
++      };
++      measureSpeech.mockResolvedValue(30 * 16_000);
++      native.transcribe.mockResolvedValueOnce({ text: FULL_TEXT });
++      expect(yield* run()).toBe(FULL_TEXT);
++      expect(hits).toBe(1);
++      expect(native.transcribe.mock.calls.map((call) => call[2])).toEqual([false]);
++
++      native.transcribe.mockRejectedValue(new Error("inference failed"));
++      expect(yield* run()).toBe(FIRST_TEXT);
++      expect(native.transcribe).toHaveBeenCalledOnce();
++
++      // Most speech kept, a measurement that failed, and a short recording all run one time.
++      measureSpeech.mockResolvedValue(LONG_SECONDS * 16_000);
++      expect(yield* run()).toBe(FIRST_TEXT);
++      expect(native.transcribe).not.toHaveBeenCalled();
++      measureSpeech.mockRejectedValue(new Error("no Silero"));
++      expect(yield* run()).toBe(FIRST_TEXT);
++      expect(native.transcribe).not.toHaveBeenCalled();
++      measureSpeech.mockClear();
++      expect(yield* run(30)).toBe(FIRST_TEXT);
++      expect(hits).toBe(1);
++      expect(measureSpeech).not.toHaveBeenCalled();
++      expect(native.transcribe).not.toHaveBeenCalled();
++    }),
++  ).pipe(Effect.provide(layer));
++});
 diff --git a/apps/server/src/speech/SpeechService.ts b/apps/server/src/speech/SpeechService.ts
-index 0c6c73d7..dd4f0b50 100644
+index 2f01922d..6da0916c 100644
 --- a/apps/server/src/speech/SpeechService.ts
 +++ b/apps/server/src/speech/SpeechService.ts
-@@ -46,6 +46,12 @@ import { nativeSpeechLanguage } from "./nativeLanguage.ts";
+@@ -41,11 +41,22 @@ import {
+   SPEECH_MODELS,
+   type SpeechModel,
+ } from "./model.ts";
+-import { listNativeSpeechGpuDevices, loadNativeSpeechModel } from "./native.ts";
++import { mayHaveLostSpeech, recoversSpeech } from "./audio.ts";
++import {
++  listNativeSpeechGpuDevices,
++  loadNativeSpeechModel,
++  measureNativeSpeech,
++} from "./native.ts";
+ import { nativeSpeechLanguage } from "./nativeLanguage.ts";
  import { SILERO_VAD } from "./silero.ts";
  import { isSpeechPlatformSupported } from "./platform.ts";
  import * as SpeechModelStore from "./SpeechModelStore.ts";
@@ -240,7 +399,20 @@ index 0c6c73d7..dd4f0b50 100644
  
  const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
  
-@@ -565,14 +571,15 @@ const make = Effect.gen(function* () {
+@@ -173,10 +184,12 @@ const DEFAULT_STREAM_WIRE: SpeechStreamWire = { audioEncoding: "float32", partia
+ export const NativeSpeechRuntime = Context.Reference<{
+   readonly loadNativeSpeechModel: typeof loadNativeSpeechModel;
+   readonly listNativeSpeechGpuDevices: typeof listNativeSpeechGpuDevices;
++  readonly measureNativeSpeech: typeof measureNativeSpeech;
+ }>("t3/speech/NativeSpeechRuntime", {
+   defaultValue: () => ({
+     loadNativeSpeechModel,
+     listNativeSpeechGpuDevices,
++    measureNativeSpeech,
+   }),
+ });
+ 
+@@ -565,14 +578,15 @@ const make = Effect.gen(function* () {
        (loadedModelId === definition.id &&
          loadedAcceleration === "auto" &&
          model?.backend.toLowerCase() === "cpu");
@@ -258,7 +430,7 @@ index 0c6c73d7..dd4f0b50 100644
        supportsModelLinking: true,
        supportsStreamPcm16: true,
        supportsConcurrentPreparation: true,
-@@ -674,6 +681,7 @@ const make = Effect.gen(function* () {
+@@ -674,6 +688,7 @@ const make = Effect.gen(function* () {
    // Prewarm: loads the selected model and Silero when installed. It holds no busy slot, so a
    // recording that starts meanwhile joins the same load instead of failing or loading twice.
    const prepareModel = Effect.gen(function* () {
@@ -266,7 +438,70 @@ index 0c6c73d7..dd4f0b50 100644
      // Selection invalidates the old load before it saves the new model id.
      if (activeOperation) return yield* new SpeechBusyError({ operation: "model preparation" });
      const { signal } = lifetime;
-@@ -740,10 +748,12 @@ const make = Effect.gen(function* () {
+@@ -732,6 +747,62 @@ const make = Effect.gen(function* () {
+     return yield* acquireSilenceModel("recording");
+   });
+ 
++  // The cascade does not say how much speech its filter kept, so the same filter runs here.
++  // Any failure reads as "unknown", which leaves the first text alone.
++  const measureKept = (pcm: Float32Array) =>
++    acquireSilenceModel("recording").pipe(
++      Effect.flatMap((vadPath) =>
++        vadPath === undefined
++          ? Effect.undefined
++          : attempt("silence measurement", (signal) =>
++              nativeRuntime.measureNativeSpeech(
++                pcm,
++                vadPath,
++                AbortSignal.any([signal, lifetime.signal]),
++              ),
++            ),
++      ),
++      Effect.timeout("20 seconds"),
++      Effect.catch((error) =>
++        Effect.logWarning("speech.transcribe.measure_failed", { reason: error._tag }).pipe(
++          Effect.as(undefined),
++        ),
++      ),
++    );
++
++  type TranscriptionPass = {
++    readonly text: string;
++    /** Samples the silence filter kept, when known. */
++    readonly keptSamples?: number | undefined;
++  };
++
++  /**
++   * Transcribes a recording once more without the silence filter when the filter dropped most of
++   * it, and keeps whichever text holds more speech. A failed second pass leaves the first text.
++   */
++  const recheckDroppedSpeech = Effect.fn("SpeechService.recheckDroppedSpeech")(function* <E, R>(
++    pcm: Float32Array,
++    { text, keptSamples }: TranscriptionPass,
++    unfiltered: Effect.Effect<TranscriptionPass, E, R>,
++  ) {
++    if (
++      keptSamples === undefined ||
++      !mayHaveLostSpeech(pcm.length, keptSamples) ||
++      isAllZeroPcm(pcm)
++    )
++      return text;
++    const second = yield* unfiltered.pipe(Effect.orElseSucceed(() => undefined));
++    const recovered =
++      second !== undefined && recoversSpeech(text, second.text, pcm.length - keptSamples);
++    yield* Effect.logInfo("speech.transcribe.recheck", {
++      audioSec: Number((pcm.length / 16_000).toFixed(2)),
++      keptSec: Number((keptSamples / 16_000).toFixed(2)),
++      won: recovered ? "unfiltered" : "filtered",
++      ...(second === undefined ? { secondPass: "failed" } : {}),
++    });
++    return recovered ? second.text : text;
++  });
++
+   const transcribe: SpeechService["Service"]["transcribe"] = Effect.fn("SpeechService.transcribe")(
+     function* (audioBytes, options, encoding = "float32") {
+       const settings = yield* readSettings("transcription");
+@@ -740,10 +811,12 @@ const make = Effect.gen(function* () {
          Effect.gen(function* () {
            yield* requireSupported;
            const definition = selectedModel(settings);
@@ -280,7 +515,7 @@ index 0c6c73d7..dd4f0b50 100644
            // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
            const samples =
              encoding === "m4a"
-@@ -759,6 +769,16 @@ const make = Effect.gen(function* () {
+@@ -759,13 +832,97 @@ const make = Effect.gen(function* () {
              catch: (cause) => speechError("transcription", cause),
            });
            if (pcm.length === 0) return "";
@@ -295,9 +530,10 @@ index 0c6c73d7..dd4f0b50 100644
 +            return "";
 +          }
            activeTranscriptions += 1;
-           return yield* Effect.gen(function* () {
+-          return yield* Effect.gen(function* () {
++          const pass = Effect.fnUntraced(function* (filterSilence: boolean, localOnly: boolean) {
              const language = effectiveSpeechLanguage(definition, options.speechLanguage);
-@@ -766,6 +786,72 @@ const make = Effect.gen(function* () {
+             const translateToEnglish =
                options.speechTranslateToEnglish &&
                definition.supportsTranslation &&
                language !== "en";
@@ -305,27 +541,35 @@ index 0c6c73d7..dd4f0b50 100644
 +            const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
 +            let cascadeFallbackReason: string | undefined;
 +            let cascadeRequestId: string | undefined;
-+            if (!translateToEnglish && cascadeConfig !== null) {
++            if (!localOnly && !translateToEnglish && cascadeConfig !== null) {
 +              if ("invalidReason" in cascadeConfig) {
 +                cascadeFallbackReason = `invalid_config:${cascadeConfig.invalidReason}`;
 +                yield* Effect.logWarning("speech.cascade.invalid_config", {
 +                  reason: cascadeConfig.invalidReason,
 +                });
 +              } else {
-+                const outcome = yield* Effect.tryPromise({
-+                  try: (signal) =>
-+                    transcribeViaSpeechCascade({
-+                      pcmBytes: new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength),
-+                      pcmSampleCount: pcm.length,
-+                      header: {
-+                        language: options.speechLanguage,
-+                        vocabulary: recognitionWords,
-+                        silenceFiltering: options.speechSilenceFiltering,
-+                      },
-+                      signal: AbortSignal.any([signal, lifetime.signal]),
++                const [outcome, keptSamples] = yield* Effect.all(
++                  [
++                    Effect.tryPromise({
++                      try: (signal) =>
++                        transcribeViaSpeechCascade({
++                          pcmBytes: new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength),
++                          pcmSampleCount: pcm.length,
++                          header: {
++                            language: options.speechLanguage,
++                            vocabulary: recognitionWords,
++                            silenceFiltering: filterSilence,
++                          },
++                          signal: AbortSignal.any([signal, lifetime.signal]),
++                        }),
++                      catch: (cause) => speechError("transcription", cause),
 +                    }),
-+                  catch: (cause) => speechError("transcription", cause),
-+                });
++                    filterSilence && mayHaveLostSpeech(pcm.length, 0)
++                      ? measureKept(pcm)
++                      : Effect.undefined,
++                  ],
++                  { concurrency: 2 },
++                );
 +                cascadeRequestId = outcome.requestId;
 +                if (outcome.ok) {
 +                  if (!outcome.speechDetected && outcome.text.trim() === "") {
@@ -336,7 +580,7 @@ index 0c6c73d7..dd4f0b50 100644
 +                      audioSec,
 +                      totalMs: Math.max(0, now() - startedAt),
 +                    });
-+                    return "";
++                    return { text: "", keptSamples };
 +                  }
 +                  const correct = makeSpeechTextCorrector(
 +                    outcome.usedVocabulary ? [] : customWords,
@@ -355,7 +599,7 @@ index 0c6c73d7..dd4f0b50 100644
 +                    audioSec,
 +                    totalMs: Math.max(0, now() - startedAt),
 +                  });
-+                  return finalized;
++                  return { text: finalized, keptSamples };
 +                }
 +                cascadeFallbackReason = outcome.reason;
 +                yield* Effect.logWarning("speech.cascade.fallback", {
@@ -370,7 +614,7 @@ index 0c6c73d7..dd4f0b50 100644
              const loaded = yield* Effect.tryPromise({
                try: (signal) =>
                  loadModel(
-@@ -778,8 +864,6 @@ const make = Effect.gen(function* () {
+@@ -778,8 +935,6 @@ const make = Effect.gen(function* () {
                catch: (cause) => speechError("model preparation", cause),
              });
              const vadPath = yield* silenceModelPath(loaded, options, false);
@@ -379,7 +623,27 @@ index 0c6c73d7..dd4f0b50 100644
              // The vocabulary capability guarantees plain transcription, not translation.
              const vocabularyFor = (inference: LoadedModel) =>
                inference.supportsVocabulary && !translateToEnglish ? recognitionWords : [];
-@@ -836,13 +920,23 @@ const make = Effect.gen(function* () {
+@@ -801,7 +956,7 @@ const make = Effect.gen(function* () {
+                         ? { vocabulary: recognitionWords }
+                         : {}),
+                     },
+-                    options.speechSilenceFiltering,
++                    filterSilence,
+                     vadPath,
+                   );
+                 },
+@@ -813,7 +968,9 @@ const make = Effect.gen(function* () {
+             let inference = loaded;
+             const result = yield* transcribeWith(loaded).pipe(
+               Effect.catch((error) => {
+-                if (!canRetryOnCpu(settings.speechAcceleration, loaded)) return Effect.fail(error);
++                // The second pass of a recording runs one time; its failure keeps the first text.
++                if (localOnly || !canRetryOnCpu(settings.speechAcceleration, loaded))
++                  return Effect.fail(error);
+                 return Effect.tryPromise({
+                   try: (signal) =>
+                     loadModel(
+@@ -836,14 +993,28 @@ const make = Effect.gen(function* () {
                vocabularyFor(inference).length > 0 ? [] : customWords,
                options.speechCustomWords,
              );
@@ -391,6 +655,7 @@ index 0c6c73d7..dd4f0b50 100644
                definition.id,
                customWords,
              );
+-          }).pipe(
 +            if (cascadeConfig !== null) {
 +              yield* Effect.logInfo("speech.transcribe.complete", {
 +                ...(cascadeRequestId ? { requestId: cascadeRequestId } : {}),
@@ -400,10 +665,77 @@ index 0c6c73d7..dd4f0b50 100644
 +                totalMs: Math.max(0, now() - startedAt),
 +              });
 +            }
-+            return finalized;
-           }).pipe(
++            return { text: finalized, keptSamples: filterSilence ? result.keptSamples : undefined };
++          });
++          return yield* pass(options.speechSilenceFiltering, false).pipe(
++            // The second pass stays on this machine: a local model hears more in a noisy recording
++            // than the cascade does, and a hosted tier would bill the same audio twice.
++            Effect.flatMap((first) => recheckDroppedSpeech(pcm, first, pass(false, true))),
              Effect.ensuring(
                Effect.sync(() => {
+                 activeTranscriptions -= 1;
+diff --git a/apps/server/src/speech/audio.test.ts b/apps/server/src/speech/audio.test.ts
+index 50246e91..1cbdf245 100644
+--- a/apps/server/src/speech/audio.test.ts
++++ b/apps/server/src/speech/audio.test.ts
+@@ -1,5 +1,5 @@
+ import { expect, it } from "vite-plus/test";
+-import { createSpeechAudio } from "./audio.ts";
++import { createSpeechAudio, mayHaveLostSpeech, recoversSpeech } from "./audio.ts";
+ 
+ const frame = 512;
+ const make = (overrides = {}) =>
+@@ -15,6 +15,26 @@ const frames = (count: number) =>
+   Float32Array.from({ length: count * frame }, (_, i) => (Math.floor(i / frame) + 1) / 1000);
+ const seconds = (n: number) => Math.floor((n * 16000) / frame);
+ 
++it("doubts the silence filter only on a long recording that lost more than half", () => {
++  const s = 16_000;
++  expect(mayHaveLostSpeech(210 * s, 30 * s)).toBe(true);
++  expect(mayHaveLostSpeech(31 * s, 0)).toBe(true);
++  expect(mayHaveLostSpeech(30 * s, 0)).toBe(false);
++  expect(mayHaveLostSpeech(210 * s, 105 * s)).toBe(false);
++});
++
++it("prefers unfiltered text for lost speech, not for a few guessed words", () => {
++  const s = 16_000;
++  expect(recoversSpeech("spoken", `spoken ${"and more ".repeat(100)}`, 180 * s)).toBe(true);
++  expect(recoversSpeech("", "A sentence that the filter dropped entirely.", 31 * s)).toBe(true);
++  // One quiet sentence after a long pause.
++  const sentence = " Please also call the garage before noon tomorrow.";
++  expect(recoversSpeech("spoken", `spoken${sentence}`, 160 * s)).toBe(true);
++  expect(recoversSpeech("spoken", "spoken of the most important.", 150 * s)).toBe(false);
++  expect(recoversSpeech("", "Thank you.", 31 * s)).toBe(false);
++  expect(recoversSpeech("the longer first text", "shorter", 31 * s)).toBe(false);
++});
++
+ it("retains pre-roll, onset and offline/streaming tails without duplicating edges", () => {
+   for (const nativeStreaming of [false, true]) {
+     const audio = make({ nativeStreaming });
+diff --git a/apps/server/src/speech/audio.ts b/apps/server/src/speech/audio.ts
+index f72125c9..0949c8ce 100644
+--- a/apps/server/src/speech/audio.ts
++++ b/apps/server/src/speech/audio.ts
+@@ -1,3 +1,19 @@
++const SPEECH_RATE = 16_000;
++
++/**
++ * Whether the silence filter dropped so much of a recording that quiet speech may be gone with it.
++ * Silero hears nothing at all in a voice only a little below the room's noise.
++ */
++export const mayHaveLostSpeech = (samples: number, keptSamples: number) =>
++  samples > 30 * SPEECH_RATE && keptSamples < samples / 2;
++
++/**
++ * Whether the unfiltered text holds speech the filter dropped. A model that guesses at a cut word
++ * or a noise adds up to about 30 characters in minutes of silence; one spoken sentence adds more.
++ */
++export const recoversSpeech = (filtered: string, unfiltered: string, droppedSamples: number) =>
++  unfiltered.trim().length - filtered.trim().length >= Math.min(40, droppedSamples / SPEECH_RATE);
++
+ // Self-contained because the native worker embeds this factory in Node, Electron and SEA.
+ export function createSpeechAudio(config: {
+   frameSamples: number;
 diff --git a/apps/server/src/speech/cascade.test.ts b/apps/server/src/speech/cascade.test.ts
 new file mode 100644
 index 00000000..030e1a5a
@@ -1119,3 +1451,243 @@ index 00000000..5fe946f7
 +    return { ok: false, reason: message, requestId, elapsedMs: elapsedMs() };
 +  }
 +}
+diff --git a/apps/server/src/speech/dictation.raw.mjs b/apps/server/src/speech/dictation.raw.mjs
+index 8de9bc92..fd3fdc01 100644
+--- a/apps/server/src/speech/dictation.raw.mjs
++++ b/apps/server/src/speech/dictation.raw.mjs
+@@ -15,6 +15,7 @@ let scored;
+ let revision;
+ let texts;
+ let heardAudio;
++let keptSamples;
+ const warnVad = () =>
+   console.warn(
+     "Silero silence filtering unavailable; preserving raw recording and using bounded ASR chunks.",
+@@ -58,6 +59,7 @@ const begin = async (message, live) => {
+   texts = [];
+   scored = revision = 0;
+   heardAudio = false;
++  keptSamples = 0;
+   useVad =
+     Boolean(message.vadPath) &&
+     (message.filterSilence || (!nativeStreaming && !model.supports("long_form")));
+@@ -100,6 +102,7 @@ const decode = async (final) => {
+   for (const pcm of audio.take(final)) {
+     if (!pcm.length) continue;
+     heardAudio = true;
++    keptSamples += pcm.length;
+     if (nativeStreaming) {
+       const update = await stream.feed(pcm);
+       if (update.committedChanged || update.tentativeChanged) {
+@@ -220,7 +223,30 @@ process.on("message", async (message) => {
+         resetAsr();
+         audio = undefined;
+       }
+-      process.send({ type: "t3-speech-reply", ok: true, text });
++      process.send({ type: "t3-speech-reply", ok: true, text, keptSamples });
++    } else if (message.kind === "measure") {
++      // Runs the silence filter alone, for audio another machine transcribes.
++      speech = await loadSpeechModule(message.moduleUrl);
++      await loadVad(message.vadPath);
++      await vad.streamReset();
++      const filter = createSpeechAudio({
++        frameSamples: 512,
++        filterSilence: true,
++        nativeStreaming: false,
++        longForm: true,
++        maxAudioMs: 0,
++      });
++      filter.append(message.pcm);
++      for (const { firstFrame, probs } of [
++        await vad.streamFeed(message.pcm),
++        await vad.streamFlush(),
++      ])
++        filter.score(firstFrame, probs);
++      process.send({
++        type: "t3-speech-reply",
++        ok: true,
++        keptSamples: filter.take(true).reduce((sum, pcm) => sum + pcm.length, 0),
++      });
+     }
+   } catch (error) {
+     process.send({
+diff --git a/apps/server/src/speech/native.test.ts b/apps/server/src/speech/native.test.ts
+index 564e1a55..c0bd3886 100644
+--- a/apps/server/src/speech/native.test.ts
++++ b/apps/server/src/speech/native.test.ts
+@@ -1,7 +1,7 @@
+ import * as NodeOS from "node:os";
+ import { expect, it } from "vite-plus/test";
+ 
+-import { loadNativeSpeechModel } from "./native.ts";
++import { loadNativeSpeechModel, measureNativeSpeech } from "./native.ts";
+ 
+ const fixture = (transcribe: string, maxAudioMs = 0, supportsVocabulary = false) =>
+   `data:text/javascript,${encodeURIComponent(`export const TranscribeModel = { load: async () => ({ capabilities: { supportsStreaming: false, maxAudioMs: ${maxAudioMs}, languages: ["en-US", "de-DE"] }, supports: (feature) => feature === "vocabulary" && ${supportsVocabulary}, createSession: () => ({ dispose() {}, run: ${transcribe} }) }) };`)}`;
+@@ -37,7 +37,7 @@ it("returns transcription from an isolated process and disposes it", async () =>
+         { timestamps: "none", language: "en" },
+         false,
+       ),
+-    ).toEqual({ text: "0.25" });
++    ).toEqual({ text: "0.25", keptSamples: 1 });
+   } finally {
+     await model.dispose();
+   }
+@@ -66,6 +66,7 @@ it("decodes on half the cores instead of the library's thread per core", async (
+   try {
+     expect(await model.transcribe(new Float32Array(512), { timestamps: "none" }, false)).toEqual({
+       text: threads,
++      keptSamples: 512,
+     });
+     await model.begin({ timestamps: "none" }, false);
+     await model.feed(new Float32Array(512));
+@@ -192,7 +193,7 @@ it("filters silence and preserves partial speech through the production worker a
+     try {
+       expect(
+         await model.transcribe(new Float32Array(2000), { timestamps: "none" }, true, "vad.gguf"),
+-      ).toEqual({ text: "" });
++      ).toEqual({ text: "", keptSamples: 0 });
+       expect(
+         await model.transcribe(
+           new Float32Array([0.8, 0.6]),
+@@ -200,10 +201,10 @@ it("filters silence and preserves partial speech through the production worker a
+           true,
+           "vad.gguf",
+         ),
+-      ).toEqual({ text: "2:0.80:0.60" });
++      ).toEqual({ text: "2:0.80:0.60", keptSamples: 2 });
+       expect(
+         await model.transcribe(new Float32Array(2000), { timestamps: "none" }, false, "vad.gguf"),
+-      ).toEqual({ text: "2000:0.00:0.00" });
++      ).toEqual({ text: "2000:0.00:0.00", keptSamples: 2000 });
+       for (const cancel of [true, false]) {
+         await model.begin({ timestamps: "none" }, true, "vad.gguf");
+         await model.feed(new Float32Array(600));
+@@ -219,6 +220,46 @@ it("filters silence and preserves partial speech through the production worker a
+   }
+ });
+ 
++it("measures what the silence filter keeps without loading a speech model", async () => {
++  const signal = new AbortController().signal;
++  const quietThenLoud = new Float32Array(64_000).fill(0.8, 48_000);
++  const model = await loadNativeSpeechModel("asr.gguf", signal, vadFixture(), "cpu");
++  try {
++    const { keptSamples } = await model.transcribe(
++      quietThenLoud,
++      { timestamps: "none" },
++      true,
++      "vad.gguf",
++    );
++    expect(keptSamples).toBeGreaterThan(16_000);
++    expect(keptSamples).toBeLessThan(32_000);
++    expect(await measureNativeSpeech(quietThenLoud, "vad.gguf", signal, vadFixture())).toBe(
++      keptSamples,
++    );
++  } finally {
++    await model.dispose();
++  }
++  await expect(
++    measureNativeSpeech(quietThenLoud, "vad.gguf", signal, vadFixture({ failVadLoad: true })),
++  ).rejects.toThrow("VAD unavailable");
++});
++
++it("stops a silence measurement when its request ends", async () => {
++  const controller = new AbortController();
++  const stalled = `data:text/javascript,${encodeURIComponent(
++    "export const TranscribeModel = { load: () => new Promise(() => {}) };",
++  )}`;
++  const pending = measureNativeSpeech(
++    new Float32Array(512),
++    "vad.gguf",
++    controller.signal,
++    stalled,
++  );
++  const rejected = expect(pending).rejects.toThrow("Speech process exited");
++  controller.abort();
++  await rejected;
++});
++
+ it("decodes complete stable chunks before Stop and returns the ordered final tail", async () => {
+   const model = await loadNativeSpeechModel(
+     "asr.gguf",
+@@ -258,7 +299,7 @@ it("uses bounded offline chunks for a native streaming model without opening a s
+   try {
+     expect(
+       await model.transcribe(new Float32Array(48002).fill(0.8), { timestamps: "none" }, false),
+-    ).toEqual({ text: "32000 16002" });
++    ).toEqual({ text: "32000 16002", keptSamples: 48002 });
+   } finally {
+     await model.dispose();
+   }
+diff --git a/apps/server/src/speech/native.ts b/apps/server/src/speech/native.ts
+index 3564cfbe..001f011b 100644
+--- a/apps/server/src/speech/native.ts
++++ b/apps/server/src/speech/native.ts
+@@ -14,6 +14,7 @@ type Reply = {
+   readonly type: "t3-speech-reply";
+   readonly ok: boolean;
+   readonly text?: string;
++  readonly keptSamples?: number;
+   readonly error?: string;
+   readonly supportsStreaming?: boolean;
+   readonly supportsLongForm?: boolean;
+@@ -112,6 +113,46 @@ export async function listNativeSpeechGpuDevices(moduleUrl?: string) {
+   });
+ }
+ 
++/** Counts the samples the silence filter keeps, without loading a speech model. */
++export async function measureNativeSpeech(
++  pcm: Float32Array,
++  vadPath: string,
++  signal: AbortSignal,
++  moduleUrl?: string,
++) {
++  signal.throwIfAborted();
++  const child = NodeChildProcess.spawn(process.execPath, speechWorkerArgs("model"), {
++    stdio: ["ignore", "ignore", "pipe", "ipc"],
++    serialization: "advanced",
++    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", TRANSCRIBE_BACKENDS: "cpu" },
++  });
++  const stderrTail = keepStderrTail(child.stderr);
++  const kill = () => void child.kill("SIGKILL");
++  signal.addEventListener("abort", kill, { once: true });
++  try {
++    return await new Promise<number>((resolve, reject) => {
++      child.on("message", (message: unknown) => {
++        const reply = message as Reply;
++        if (reply?.type !== "t3-speech-reply") return;
++        if (reply.ok && typeof reply.keptSamples === "number") resolve(reply.keptSamples);
++        else reject(new Error(reply.error ?? "Invalid speech process response."));
++      });
++      child.once("error", reject);
++      child.once("close", (code, exitSignal) =>
++        reject(
++          new Error(`Speech process exited (${exitSignal ?? code}).`, { cause: stderrTail() }),
++        ),
++      );
++      child.send({ kind: "measure", pcm, vadPath, moduleUrl }, (error) => {
++        if (error) reject(error);
++      });
++    });
++  } finally {
++    signal.removeEventListener("abort", kill);
++    kill();
++  }
++}
++
+ /** Loads a model in an isolated process. "auto" retries on the CPU when GPU setup fails. */
+ export async function loadNativeSpeechModel(
+   path: string,
+@@ -269,10 +310,10 @@ async function loadNativeSpeechModelOnce(
+       options: NativeSpeechOptions,
+       filterSilence: boolean,
+       vadPath?: string,
+-    ) => {
++    ): Promise<{ readonly text: string; readonly keptSamples?: number | undefined }> => {
+       const result = await send({ kind: "transcribe", pcm, options, filterSilence, vadPath });
+       if (typeof result.text !== "string") throw new Error("Invalid speech process response.");
+-      return { text: result.text };
++      return { text: result.text, keptSamples: result.keptSamples };
+     },
+     dispose,
+   };
