@@ -47,6 +47,11 @@ holds the change from nightlies to stables.
   - `88-boot-fence`, holding automatic wakes for threads handed off to another
     server, approved on 2026-12-06 in
     [t3code-patches issue 88](https://github.com/Mgdev-25/t3code-patches/issues/88).
+    It also holds the quiet move, an opt-in `quiet` option of the thread handoff
+    that starts no turn at the destination, requested by Morgan on 2027-01-01 in
+    [t3code-patches issue 181](https://github.com/Mgdev-25/t3code-patches/issues/181),
+    because both serve threads that move to another server and the list is at its
+    cap of 30.
   - `104-google-gemini-tts`, direct Google Gemini TTS (`gemini-3.8-flash-tts`,
     `gemini-3.8-flash-lite-tts`) as a hosted Read Aloud provider across server,
     web/desktop, and mobile (without a database migration), authorized by Morgan

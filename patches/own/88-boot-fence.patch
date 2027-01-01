@@ -1027,3 +1027,499 @@ index 0000000000..074908eadc
 +    provide: Effect.provideService(HostProcess.Environment, { T3CODE_BOOT_FENCE_FILE: path }),
 +  };
 +}).pipe(Effect.provide(NodeFileSystem.layer));
+diff --git a/apps/server/src/orchestration-v2/ThreadImportService.test.ts b/apps/server/src/orchestration-v2/ThreadImportService.test.ts
+index 41c0a20dc27..03c25ac1a21 100644
+--- a/apps/server/src/orchestration-v2/ThreadImportService.test.ts
++++ b/apps/server/src/orchestration-v2/ThreadImportService.test.ts
+@@ -229,6 +229,22 @@ it.effect("an import writes the conversation as imported history, once", () =>
+   }),
+ );
+ 
++it.effect("a quiet import ignores even an explicit continuation prompt", () =>
++  Effect.gen(function* () {
++    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
++    yield* Effect.gen(function* () {
++      const imports = yield* ThreadImportService.ThreadImportService;
++      const projections = yield* ProjectionStore.ProjectionStoreV2;
++      const { threadId, runId } = yield* imports.importThread({ ...request, quiet: true });
++      const projection = yield* projections.getThreadProjection(threadId);
++      assert.isNull(runId);
++      assert.isEmpty(projection.runs);
++      assert.equal(projection.messages.length, history.length);
++      assert.isEmpty(yield* Ref.get(dispatched));
++    }).pipe(Effect.provide(layerFor(dispatched)));
++  }),
++);
++
+ it.effect("a moved thread's shell names the thread it came from", () =>
+   Effect.gen(function* () {
+     const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+diff --git a/apps/server/src/orchestration-v2/ThreadImportService.ts b/apps/server/src/orchestration-v2/ThreadImportService.ts
+index 9340e6efe0b..18a1563d9dd 100644
+--- a/apps/server/src/orchestration-v2/ThreadImportService.ts
++++ b/apps/server/src/orchestration-v2/ThreadImportService.ts
+@@ -304,7 +304,7 @@ const make = Effect.gen(function* () {
+ 
+   /** Sends the continuation prompt once; a retry replays the same command. */
+   const startContinuation = (threadId: ThreadId, input: ImportInput): Effect.Effect<RunId | null> =>
+-    input.continuationPrompt === undefined
++    input.quiet || input.continuationPrompt === undefined
+       ? Effect.succeed(null)
+       : threads
+           .dispatch({
+diff --git a/apps/server/src/peer/handoff/ThreadHandoff.test.ts b/apps/server/src/peer/handoff/ThreadHandoff.test.ts
+index 89db948873f..f73e2e1d1a0 100644
+--- a/apps/server/src/peer/handoff/ThreadHandoff.test.ts
++++ b/apps/server/src/peer/handoff/ThreadHandoff.test.ts
+@@ -758,6 +758,8 @@ it.live.each([
+         // On the box: the thread, its history, its first run with that context.
+         const there = yield* idle(b.orchestrator, moved.threadId);
+         expect(there.thread.historyOrigin).toBe("v1_import");
++        expect(there.runs).toHaveLength(1);
++        expect(there.messages.filter((message) => message.runId !== null)).toHaveLength(1);
+         expect(pinnedAt).toBeDefined();
+         expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
+         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
+@@ -815,6 +817,198 @@ it.live.each([
+     ).pipe(Effect.provide(layerTestHost)),
+ );
+ 
++const sendAfterMove = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId) =>
++  orchestrator.dispatch({
++    type: "message.dispatch",
++    createdBy: "user",
++    creationSource: "web",
++    commandId: CommandId.make("command:send:after-move"),
++    threadId: id,
++    messageId: MessageId.make("message:after-move"),
++    text: "What did you find?",
++    attachments: [],
++    dispatchMode: { type: "start_immediately" },
++  });
++
++it.live.each([{ lost: 0 }, { lost: 2 }])(
++  "a quiet move waits for the next message after $lost lost import replies",
++  ({ lost }) =>
++    Effect.scoped(
++      Effect.gen(function* () {
++        const path = yield* Path.Path;
++        const { root, laptopRepo, boxRepo } = yield* makeRepos;
++        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
++        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
++        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
++        const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, yield* Ref.make(lost));
++        yield* linkTo(a.links, b, "full-access");
++        yield* seedThread(a, laptopRepo);
++
++        const files = yield* FileSystem.FileSystem;
++        yield* files.writeFileString(path.join(laptopRepo, "notes.md"), "# findings");
++        const start = a.handoff.start({ threadId, environmentId: box.environmentId, quiet: true });
++        if (lost) {
++          yield* Effect.flip(start);
++          const here = yield* a.orchestrator.getThreadProjection(threadId);
++          expect(here.thread.handoff).toMatchObject({
++            state: "departing",
++            quiet: true,
++            confirmingImport: true,
++          });
++          yield* a.handoff.settle(threadId);
++        } else {
++          yield* start;
++        }
++        const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
++        if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
++        expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
++        const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
++        expect(yield* files.readFileString(path.join(there.thread.worktreePath!, "notes.md"))).toBe(
++          "# findings",
++        );
++        expect(there.runs).toHaveLength(0);
++        expect(there.messages.map(({ role, text }) => [role, text])).toEqual([
++          ["user", "LAPTOP_QUESTION: why does the login test flake?"],
++          ["assistant", "laptop replied."],
++        ]);
++        expect(yield* Ref.get(boxTurns)).toEqual([]);
++
++        yield* sendAfterMove(b.orchestrator, moved.threadId);
++        yield* idle(b.orchestrator, moved.threadId);
++        const turns = yield* Ref.get(boxTurns);
++        expect(turns).toHaveLength(1);
++        expect(turns[0]?.text).toContain("LAPTOP_QUESTION");
++        expect(turns[0]?.text).toContain("What did you find?");
++      }),
++    ).pipe(Effect.provide(layerTestHost)),
++);
++
++it.live.each([{ lost: 0 }, { lost: 1 }])(
++  "an older receiver refuses a quiet move after $lost lost import replies",
++  ({ lost }) =>
++    Effect.scoped(
++      Effect.gen(function* () {
++        const path = yield* Path.Path;
++        const { root, laptopRepo, boxRepo } = yield* makeRepos;
++        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
++        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
++        const a = yield* makeLaptop(
++          laptopRepo,
++          turns,
++          undefined,
++          yield* Ref.make(lost),
++          undefined,
++          undefined,
++          undefined,
++          undefined,
++          "quiet",
++        );
++        yield* linkTo(a.links, b, "full-access");
++        yield* seedThread(a, laptopRepo);
++
++        const failed = yield* Effect.flip(
++          a.handoff.start({ threadId, environmentId: box.environmentId, quiet: true }),
++        );
++        expect(failed.message).toBe("Update T3 Code on the other machine before a quiet move.");
++        const here = yield* a.orchestrator.getThreadProjection(threadId);
++        expect(here.thread.handoff).toMatchObject({ state: "failed", lastError: failed.message });
++        expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
++        yield* sendAfterMove(a.orchestrator, threadId);
++        expect((yield* idle(a.orchestrator, threadId)).runs.at(-1)?.status).toBe("completed");
++      }),
++    ).pipe(Effect.provide(layerTestHost)),
++);
++
++it.live("a quiet move leaves work and unanswered cards on the source", () =>
++  Effect.scoped(
++    Effect.gen(function* () {
++      const path = yield* Path.Path;
++      const { root, laptopRepo, boxRepo } = yield* makeRepos;
++      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
++      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
++      const release = yield* Deferred.make<void>();
++      const a = yield* makeLaptop(laptopRepo, turns, Deferred.await(release));
++      yield* linkTo(a.links, b, "full-access");
++      const refused = Effect.fnUntraced(function* (turnItemId?: TurnItemId) {
++        const error = yield* Effect.flip(
++          a.handoff.start({ threadId, environmentId: box.environmentId, quiet: true, turnItemId }),
++        );
++        expect(error.reason).toBe("refused");
++        expect(
++          (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff,
++        ).toBeUndefined();
++        expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
++        return error.message;
++      });
++
++      const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
++      const run = (yield* until(a.orchestrator, threadId, (projection) =>
++        projection.runs.some((run) => run.status === "running"),
++      )).runs[0]!;
++      yield* refused();
++      const card = { threadId, runId: run.id, nodeId: run.rootNodeId! };
++      const secret = {
++        ...card,
++        type: "secret_request.record" as const,
++        turnItemId: TurnItemId.make("secret:detached"),
++        label: "Test credential",
++        reason: "Test pending input",
++      };
++      yield* a.orchestrator.dispatch({
++        ...secret,
++        commandId: CommandId.make("command:secret:open"),
++        secretStatus: "pending",
++        detached: true,
++        expiresAt: DateTime.add(yield* DateTime.now, { hours: 1 }),
++      });
++      yield* Deferred.succeed(release, undefined);
++      yield* Fiber.join(seeding);
++      expect(yield* refused()).toContain("open request");
++      expect((yield* a.threads.getThreadShell(threadId))?.pendingRuntimeRequest?.id).toBe(
++        secret.turnItemId,
++      );
++      yield* a.orchestrator.dispatch({
++        ...secret,
++        commandId: CommandId.make("command:secret:close"),
++        secretStatus: "cancelled",
++      });
++
++      const turnItemId = TurnItemId.make("move:pending");
++      yield* a.orchestrator.dispatch({
++        ...card,
++        type: "handoff_request.record",
++        commandId: CommandId.make("command:move:open"),
++        turnItemId,
++        handoffStatus: "pending",
++      });
++      expect(yield* refused(turnItemId)).toContain("cannot answer");
++      expect(yield* refused()).toContain("open move request");
++      yield* a.handoff.cancel({ threadId, turnItemId });
++
++      // The held queue alone blocks the move, even with no live turn.
++      yield* a.sink.write({
++        events: [
++          {
++            type: "run.updated",
++            id: EventId.make("event:queue:held"),
++            threadId,
++            runId: run.id,
++            occurredAt: yield* DateTime.now,
++            payload: {
++              ...run,
++              status: "queued",
++              queueHeld: true,
++              startedAt: null,
++              completedAt: null,
++            },
++          },
++        ],
++      });
++      yield* refused();
++    }),
++  ).pipe(Effect.provide(layerTestHost)),
++);
++
+ it.live("a move to an older machine leaves the context behind, not the messages", () =>
+   Effect.scoped(
+     Effect.gen(function* () {
+@@ -1576,9 +1770,13 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
+   ).pipe(Effect.provide(layerTestHost)),
+ );
+ 
+-it.live.each([{ lost: 0 }, { lost: 1 }])(
+-  "a move refused because the branch diverged releases the source thread after $lost lost import replies",
+-  ({ lost }) =>
++it.live.each([
++  { lost: 0, quiet: false },
++  { lost: 1, quiet: false },
++  { lost: 0, quiet: true },
++])(
++  "a move refused because the branch diverged releases the source thread after $lost lost import replies (quiet: $quiet)",
++  ({ lost, quiet }) =>
+     Effect.scoped(
+       Effect.gen(function* () {
+         const fileSystem = yield* FileSystem.FileSystem;
+@@ -1603,7 +1801,7 @@ it.live.each([{ lost: 0 }, { lost: 1 }])(
+         yield* git(boxRepo, ["checkout", "--quiet", "main"]);
+ 
+         const failed = yield* a.handoff
+-          .start({ threadId, environmentId: box.environmentId })
++          .start({ threadId, environmentId: box.environmentId, quiet })
+           .pipe(Effect.flip);
+         expect(failed.message).toContain("commits the handed-off work lacks");
+         const here = yield* a.orchestrator.getThreadProjection(threadId);
+@@ -1620,6 +1818,7 @@ it.live.each([{ lost: 0 }, { lost: 1 }])(
+           attachments: [],
+           dispatchMode: { type: "start_immediately" },
+         });
++        expect((yield* idle(a.orchestrator, threadId)).runs.at(-1)?.status).toBe("completed");
+         // Nothing was created on the box.
+         expect(
+           (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
+diff --git a/apps/server/src/peer/handoff/ThreadHandoff.ts b/apps/server/src/peer/handoff/ThreadHandoff.ts
+index e2f20cdbe63..d6219be9207 100644
+--- a/apps/server/src/peer/handoff/ThreadHandoff.ts
++++ b/apps/server/src/peer/handoff/ThreadHandoff.ts
+@@ -116,6 +116,8 @@ export class ThreadHandoff extends Context.Service<
+       readonly threadId: ThreadId;
+       readonly environmentId: EnvironmentId;
+       readonly projectId?: ProjectId | undefined;
++      /** The thread stays idle there: no continuation message and no run. */
++      readonly quiet?: boolean | undefined;
+       readonly turnItemId?: TurnItemId | undefined;
+     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
+     /**
+@@ -205,10 +207,12 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
+       ? "Update T3 Code on the other machine before moving a No project thread."
+       : refusesArgument(cause, "subagentBranches")
+         ? "Update T3 Code on the other machine before moving a thread with subagent branches."
+-        : // A lost transport's message ends in retry advice for an agent; a user reads this one.
+-          isPeerTransportFailure(cause)
+-          ? cause.diagnosis
+-          : cause.message,
++        : refusesArgument(cause, "quiet")
++          ? "Update T3 Code on the other machine before a quiet move."
++          : // A lost transport's message ends in retry advice for an agent; a user reads this one.
++            isPeerTransportFailure(cause)
++            ? cause.diagnosis
++            : cause.message,
+     cause,
+   });
+ 
+@@ -960,13 +964,13 @@ const make = Effect.gen(function* () {
+           : extras.some((extra) => extra.commit !== null && extra.lfs)
+             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+             : "";
+-      const promptWith = (notice: string) =>
+-        continuation.slice(0, 120_000 - notice.length) + notice;
+-      const messagesToMove = yield* conversation(
+-        threadId,
+-        handoff,
+-        subagentReports(subagents, extras),
+-      );
++      const continuationArgs = (notice: string) =>
++        handoff.quiet
++          ? { quiet: true }
++          : { continuationPrompt: continuation.slice(0, 120_000 - notice.length) + notice };
++      const reports = subagentReports(subagents, extras);
++      if (handoff.quiet && !saved && lfsNotice) reports.push(lfsNotice.trim());
++      const messagesToMove = yield* conversation(threadId, handoff, reports);
+       const importArgs = {
+         source: {
+           environmentId: hereId,
+@@ -979,7 +983,7 @@ const make = Effect.gen(function* () {
+         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
+         interactionMode: thread.interactionMode,
+         messages: messagesToMove(true),
+-        continuationPrompt: promptWith(lfsNotice),
++        ...continuationArgs(lfsNotice),
+         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
+         ...(bundle === undefined ? {} : { bundle }),
+       };
+@@ -990,7 +994,7 @@ const make = Effect.gen(function* () {
+           : {}),
+         ...(importArgs.messages.some((message) => message.context) ? { messageContext: true } : {}),
+       };
+-      const importWith = (args: typeof importArgs & typeof optional) =>
++      const importWith = (args: OrchestratorMcpThreadImportInput) =>
+         Effect.suspend(() =>
+           forwarding.call(
+             scope,
+@@ -1005,6 +1009,7 @@ const make = Effect.gen(function* () {
+             (refusesArgument(error, "group") ||
+               refusesArgument(error, "pin") ||
+               refusesArgument(error, "messageContext")) &&
++            !refusesArgument(error, "quiet") &&
+             !refusesArgument(error, "subagentBranches"),
+           (error) => {
+             const { group, pin, messageContext } = optional;
+@@ -1015,7 +1020,7 @@ const make = Effect.gen(function* () {
+               ...(refusesArgument(error, "messageContext")
+                 ? {
+                     messages: messagesToMove(false),
+-                    continuationPrompt: promptWith(lfsNotice + CONTEXT_LEFT_NOTICE),
++                    ...continuationArgs(lfsNotice + CONTEXT_LEFT_NOTICE),
+                   }
+                 : messageContext
+                   ? { messageContext }
+@@ -1024,8 +1029,8 @@ const make = Effect.gen(function* () {
+           },
+         ),
+       );
+-      // Older importers treated a failed shell lookup as absence. Their workspace
+-      // refusals need an independent read of this exact move before releasing the source.
++      // Older importers can refuse quiet before lookup or treat a failed lookup as absence.
++      // Independently read this exact move before releasing the source after a lost reply.
+       const importThere = sendImport.pipe(
+         Effect.catchIf(
+           (failure) =>
+@@ -1036,7 +1041,8 @@ const make = Effect.gen(function* () {
+             Effect.gen(function* () {
+               // Git and submodule failures have variable messages. A non-pending id
+               // can confirm an import but cannot prepare a new checkout.
+-              if (!isLegacyWorkspaceRefusal(failure.message)) {
++              const quietRefused = refusesArgument(failure, "quiet");
++              if (!quietRefused && !isLegacyWorkspaceRefusal(failure.message)) {
+                 if (!bundle) return yield* failure;
+                 const probe = yield* Effect.result(
+                   importWith({
+@@ -1065,7 +1071,7 @@ const make = Effect.gen(function* () {
+                 read.failure.message === `Thread ${id} is no longer available.`;
+               return yield* new OrchestratorMcpFailure({
+                 code: missing ? "thread_not_found" : "orchestration_error",
+-                message: failure.message,
++                message: missing && quietRefused ? fromRemote(failure).message : failure.message,
+               });
+             }),
+         ),
+@@ -1329,6 +1335,25 @@ const make = Effect.gen(function* () {
+       );
+   type RequestCard = Effect.Success<ReturnType<typeof requestCards>>[number];
+ 
++  /** What a quiet move would strand or answer for the user, or null when the thread is idle. */
++  const quietBlocker = (threadId: ThreadId) =>
++    Effect.all([threads.getThreadShell(threadId), requestCards(threadId)]).pipe(
++      Effect.map(([shell, cards]) =>
++        shell === null
++          ? "Could not check whether the thread is idle. Try the quiet move again."
++          : shell.pendingRuntimeRequest !== null
++            ? "Answer the open request before a quiet move."
++            : (shell.pendingGuestMessageCount ?? 0) > 0
++              ? "Handle the waiting guest messages before a quiet move."
++              : cards.some((card) => card.handoffStatus === "pending")
++                ? "Answer the open move request before a quiet move."
++                : null,
++      ),
++      Effect.orElseSucceed(
++        () => "Could not check whether the thread is idle. Try the quiet move again.",
++      ),
++    );
++
+   const recordRequest = (
+     card: Pick<
+       RequestCard,
+@@ -1485,6 +1510,12 @@ const make = Effect.gen(function* () {
+           message: `This thread's move is already ${current}.`,
+         });
+       }
++      if (input.quiet && input.turnItemId !== undefined) {
++        return yield* new ThreadHandoffError({
++          reason: "refused",
++          message: "A quiet move cannot answer an agent's move request.",
++        });
++      }
+       const request =
+         input.turnItemId === undefined
+           ? undefined
+@@ -1563,7 +1594,15 @@ const make = Effect.gen(function* () {
+             message: SUBAGENTS_STILL_WORK,
+           });
+         }
+-        const moving: OrchestrationV2ThreadHandoff = { state: "departing", ...base };
++        const blocker = input.quiet ? yield* quietBlocker(input.threadId) : null;
++        if (blocker !== null) {
++          return yield* new ThreadHandoffError({ reason: "refused", message: blocker });
++        }
++        const moving: OrchestrationV2ThreadHandoff = {
++          state: "departing",
++          ...base,
++          ...(input.quiet ? { quiet: true } : {}),
++        };
+         yield* setHandoff(input.threadId, current, moving, "departing", undefined, request?.id);
+         if (request === undefined) {
+           yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
+diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
+index 2e9a820b131..ad940700008 100644
+--- a/packages/contracts/src/orchestrationV2.ts
++++ b/packages/contracts/src/orchestrationV2.ts
+@@ -230,6 +230,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
+     label: Schema.String,
+     projectId: Schema.optional(ProjectId),
+     continuationPrompt: Schema.optional(Schema.String),
++    quiet: Schema.optionalKey(Schema.Literal(true)),
+     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
+     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
+     sentScratch: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+diff --git a/packages/contracts/src/orchestratorMcp.ts b/packages/contracts/src/orchestratorMcp.ts
+index bcf0198a2b9..4f2eb2219e0 100644
+--- a/packages/contracts/src/orchestratorMcp.ts
++++ b/packages/contracts/src/orchestratorMcp.ts
+@@ -981,6 +981,8 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
+   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
+   /** Set when a message has `context`, so an older receiver refuses instead of dropping it. */
+   messageContext: Schema.optional(Schema.Boolean),
++  /** Set for a quiet move so an older receiver refuses instead of losing the intent. */
++  quiet: Schema.optional(Schema.Boolean),
+   /** Sent as the thread's first message here, so its agent picks up where it left off. */
+   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
+ });
+diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
+index bac70a22b35..b08692062a6 100644
+--- a/packages/contracts/src/rpc.ts
++++ b/packages/contracts/src/rpc.ts
+@@ -1107,6 +1107,8 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
+     threadId: ThreadId,
+     environmentId: EnvironmentId,
+     projectId: Schema.optional(ProjectId),
++    /** The thread stays idle there: no continuation message and no run. */
++    quiet: Schema.optional(Schema.Boolean),
+     /** The agent's request this accepts, when the move answers one. */
+     turnItemId: Schema.optional(TurnItemId),
+   }),
