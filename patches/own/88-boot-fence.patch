@@ -1068,7 +1068,7 @@ index 9340e6efe0b..18a1563d9dd 100644
        : threads
            .dispatch({
 diff --git a/apps/server/src/peer/handoff/ThreadHandoff.test.ts b/apps/server/src/peer/handoff/ThreadHandoff.test.ts
-index 89db948873f..538a69e9cb0 100644
+index 89db948873f..103cd851867 100644
 --- a/apps/server/src/peer/handoff/ThreadHandoff.test.ts
 +++ b/apps/server/src/peer/handoff/ThreadHandoff.test.ts
 @@ -758,6 +758,8 @@ it.live.each([
@@ -1080,7 +1080,7 @@ index 89db948873f..538a69e9cb0 100644
          expect(pinnedAt).toBeDefined();
          expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
          expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
-@@ -815,6 +817,223 @@ it.live.each([
+@@ -815,6 +817,269 @@ it.live.each([
      ).pipe(Effect.provide(layerTestHost)),
  );
  
@@ -1230,6 +1230,52 @@ index 89db948873f..538a69e9cb0 100644
 +      });
 +      yield* Deferred.succeed(release, undefined);
 +      yield* Fiber.join(seeding);
++
++      // A provider's own subagent works in its thread without a run.
++      const child = ThreadId.make("thread:native-subagent");
++      const source = yield* a.orchestrator.getThreadProjection(threadId);
++      const occurredAt = yield* DateTime.now;
++      yield* a.sink.write({
++        events: [
++          {
++            type: "thread.created",
++            id: EventId.make("event:subagent:thread"),
++            threadId: child,
++            occurredAt,
++            payload: {
++              ...source.thread,
++              id: child,
++              creationSource: "provider",
++              activeProviderThreadId: null,
++              lineage: {
++                parentThreadId: threadId,
++                relationshipToParent: "subagent",
++                rootThreadId: threadId,
++              },
++            },
++          },
++          {
++            type: "node.updated",
++            id: EventId.make("event:subagent:turn"),
++            threadId: child,
++            occurredAt,
++            payload: {
++              ...source.nodes.find((node) => node.id === run.rootNodeId)!,
++              id: NodeId.make("node:native-subagent"),
++              threadId: child,
++              runId: null,
++              rootNodeId: NodeId.make("node:native-subagent"),
++              status: "running",
++              completedAt: null,
++            },
++          },
++        ],
++      });
++      const working = yield* Effect.flip(
++        a.handoff.start({ threadId: child, environmentId: box.environmentId, quiet: true }),
++      );
++      expect(working.message).toContain("still working");
++
 +      expect(yield* refused()).toContain("open request");
 +      expect((yield* a.threads.getThreadShell(threadId))?.pendingRuntimeRequest?.id).toBe(
 +        secret.turnItemId,
@@ -1304,7 +1350,7 @@ index 89db948873f..538a69e9cb0 100644
  it.live("a move to an older machine leaves the context behind, not the messages", () =>
    Effect.scoped(
      Effect.gen(function* () {
-@@ -1576,9 +1795,13 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
+@@ -1576,9 +1841,13 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
    ).pipe(Effect.provide(layerTestHost)),
  );
  
@@ -1321,7 +1367,7 @@ index 89db948873f..538a69e9cb0 100644
      Effect.scoped(
        Effect.gen(function* () {
          const fileSystem = yield* FileSystem.FileSystem;
-@@ -1603,7 +1826,7 @@ it.live.each([{ lost: 0 }, { lost: 1 }])(
+@@ -1603,7 +1872,7 @@ it.live.each([{ lost: 0 }, { lost: 1 }])(
          yield* git(boxRepo, ["checkout", "--quiet", "main"]);
  
          const failed = yield* a.handoff
@@ -1330,7 +1376,7 @@ index 89db948873f..538a69e9cb0 100644
            .pipe(Effect.flip);
          expect(failed.message).toContain("commits the handed-off work lacks");
          const here = yield* a.orchestrator.getThreadProjection(threadId);
-@@ -1620,6 +1843,7 @@ it.live.each([{ lost: 0 }, { lost: 1 }])(
+@@ -1620,6 +1889,7 @@ it.live.each([{ lost: 0 }, { lost: 1 }])(
            attachments: [],
            dispatchMode: { type: "start_immediately" },
          });
@@ -1339,7 +1385,7 @@ index 89db948873f..538a69e9cb0 100644
          expect(
            (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
 diff --git a/apps/server/src/peer/handoff/ThreadHandoff.ts b/apps/server/src/peer/handoff/ThreadHandoff.ts
-index e2f20cdbe63..23aedb40e66 100644
+index e2f20cdbe63..65e98c9a648 100644
 --- a/apps/server/src/peer/handoff/ThreadHandoff.ts
 +++ b/apps/server/src/peer/handoff/ThreadHandoff.ts
 @@ -116,6 +116,8 @@ export class ThreadHandoff extends Context.Service<
@@ -1384,7 +1430,7 @@ index e2f20cdbe63..23aedb40e66 100644
 +          ? { quiet: true }
 +          : { continuationPrompt: continuation.slice(0, 120_000 - notice.length) + notice };
 +      const reports = subagentReports(subagents, extras);
-+      if (handoff.quiet && !saved && lfsNotice) reports.push(lfsNotice.trim());
++      if (handoff.quiet && lfsNotice) reports.push(lfsNotice.trim());
 +      const messagesToMove = yield* conversation(threadId, handoff, reports);
        const importArgs = {
          source: {
@@ -1454,7 +1500,7 @@ index e2f20cdbe63..23aedb40e66 100644
                });
              }),
          ),
-@@ -1329,6 +1335,35 @@ const make = Effect.gen(function* () {
+@@ -1329,6 +1335,37 @@ const make = Effect.gen(function* () {
        );
    type RequestCard = Effect.Success<ReturnType<typeof requestCards>>[number];
  
@@ -1471,16 +1517,18 @@ index e2f20cdbe63..23aedb40e66 100644
 +      Effect.map(([shell, { turnItems }]) =>
 +        shell === null
 +          ? "Could not check whether the thread is idle. Try the quiet move again."
-+          : shell.pendingRuntimeRequest !== null ||
-+              turnItems.some(
-+                (item) =>
-+                  (item.type === "handoff_request" && item.handoffStatus === "pending") ||
-+                  (item.type === "feedback_request" && item.feedbackStatus === "pending"),
-+              )
-+            ? "Answer the open request before a quiet move."
-+            : (shell.pendingGuestMessageCount ?? 0) > 0
-+              ? "Handle the waiting guest messages before a quiet move."
-+              : null,
++          : shell.activityRunStatus
++            ? "The thread is still working. Move it once it is idle."
++            : shell.pendingRuntimeRequest !== null ||
++                turnItems.some(
++                  (item) =>
++                    (item.type === "handoff_request" && item.handoffStatus === "pending") ||
++                    (item.type === "feedback_request" && item.feedbackStatus === "pending"),
++                )
++              ? "Answer the open request before a quiet move."
++              : (shell.pendingGuestMessageCount ?? 0) > 0
++                ? "Handle the waiting guest messages before a quiet move."
++                : null,
 +      ),
 +      Effect.orElseSucceed(
 +        () => "Could not check whether the thread is idle. Try the quiet move again.",
@@ -1490,7 +1538,7 @@ index e2f20cdbe63..23aedb40e66 100644
    const recordRequest = (
      card: Pick<
        RequestCard,
-@@ -1485,6 +1520,12 @@ const make = Effect.gen(function* () {
+@@ -1485,6 +1522,12 @@ const make = Effect.gen(function* () {
            message: `This thread's move is already ${current}.`,
          });
        }
@@ -1503,7 +1551,7 @@ index e2f20cdbe63..23aedb40e66 100644
        const request =
          input.turnItemId === undefined
            ? undefined
-@@ -1563,7 +1604,15 @@ const make = Effect.gen(function* () {
+@@ -1563,7 +1606,15 @@ const make = Effect.gen(function* () {
              message: SUBAGENTS_STILL_WORK,
            });
          }
